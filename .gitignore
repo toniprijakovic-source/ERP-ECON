@@ -11,3 +11,8 @@ most/proba-izlaz/
 most/*.log
 most/*.log.old
 most/provjera-prava.txt
+
+# termostat: lozinke i lokalni podaci
+termostat/postavke.json
+termostat/.tajna
+termostat/dijagnostika.txt

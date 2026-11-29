@@ -1,0 +1,15 @@
+{
+  "veza": "oblak",
+  "oblak": {
+    "email": "tvoj.email@primjer.hr",
+    "lozinka": "lozinka iz aplikacije Thermostat"
+  },
+  "lokalno": {
+    "ip": "192.168.1.50"
+  },
+  "pin": "1234",
+  "port": 8080,
+  "nazivi": {
+    "ID uređaja iz dijagnostike": "Dnevna soba"
+  }
+}

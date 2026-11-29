@@ -1,1 +1,2 @@
 frontend/public/*.cmd text eol=crlf
+termostat/*.bat text eol=crlf

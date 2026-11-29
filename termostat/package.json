@@ -1,0 +1,13 @@
+{
+  "name": "termostat",
+  "version": "1.0.0",
+  "description": "Aplikacija za upravljanje Saswell termostatom (T19WHB-7-RF-APP) s mobitela",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "dijagnostika": "node dijagnostika.js",
+    "test": "node test/termostat.test.js"
+  }
+}

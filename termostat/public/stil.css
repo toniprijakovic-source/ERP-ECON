@@ -1,0 +1,187 @@
+:root {
+  --pozadina: #f5f1ec;
+  --kartica: #ffffff;
+  --tekst: #231d18;
+  --tekst-2: #74695f;
+  --crta: #e7dfd6;
+  --staza: #ece5dd;
+  --toplo-1: #f7b538;
+  --toplo-2: #e8590c;
+  --mirno-1: #c9b8a6;
+  --mirno-2: #a8917b;
+  --ugaseno-1: #c3c7cc;
+  --ugaseno-2: #9aa1a9;
+  --zeleno: #2f9e44;
+  --crveno: #c92a2a;
+  --gumb: #f0e9e1;
+  --gumb-aktivan: #231d18;
+  --gumb-aktivan-tekst: #ffffff;
+  --sjena: 0 1px 2px rgb(60 40 20 / 6%), 0 8px 24px rgb(60 40 20 / 8%);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --pozadina: #151210;
+    --kartica: #201b18;
+    --tekst: #f3ede7;
+    --tekst-2: #a89c90;
+    --crta: #332b25;
+    --staza: #2e2722;
+    --mirno-1: #6f6154;
+    --mirno-2: #8d7b6a;
+    --ugaseno-1: #4a4f55;
+    --ugaseno-2: #5e646b;
+    --gumb: #2a2420;
+    --gumb-aktivan: #f3ede7;
+    --gumb-aktivan-tekst: #151210;
+    --sjena: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 25%);
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+.skriveno { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+html, body { margin: 0; }
+body {
+  background: var(--pozadina);
+  color: var(--tekst);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  min-height: 100dvh;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--toplo-1); outline-offset: 2px; }
+
+.okvir {
+  max-width: 440px;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 24px);
+}
+
+/* ---------- prijava ---------- */
+.prijava { display: flex; flex-direction: column; align-items: center; padding-top: 12vh; text-align: center; }
+.prijava-ikona { border-radius: 18px; box-shadow: var(--sjena); }
+.prijava h1 { font-size: 28px; margin: 16px 0 28px; letter-spacing: -0.02em; }
+.prijava form { width: 100%; max-width: 280px; display: flex; flex-direction: column; gap: 10px; text-align: left; }
+.prijava label { font-size: 14px; color: var(--tekst-2); }
+.prijava input {
+  font-size: 24px; letter-spacing: 0.3em; text-align: center; padding: 14px; border-radius: 14px;
+  border: 1px solid var(--crta); background: var(--kartica); color: var(--tekst);
+}
+.gumb-glavni {
+  border: 0; border-radius: 14px; padding: 15px; font-size: 17px; font-weight: 600;
+  background: var(--gumb-aktivan); color: var(--gumb-aktivan-tekst);
+}
+.gumb-glavni:disabled { opacity: 0.5; }
+.greska { color: var(--crveno); min-height: 1.4em; font-size: 15px; margin: 4px 0 0; text-align: center; }
+
+/* ---------- zaglavlje ---------- */
+.zaglavlje { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.zaglavlje h1 { margin: 2px 0 0; font-size: 30px; line-height: 1.15; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.nadnaslov { margin: 0; font-size: 14px; color: var(--tekst-2); display: flex; align-items: center; gap: 7px; }
+.tocka { width: 8px; height: 8px; border-radius: 50%; background: var(--tekst-2); flex: none; }
+.nadnaslov.ok .tocka { background: var(--zeleno); }
+.nadnaslov.lose .tocka { background: var(--crveno); }
+.gumb-ikona {
+  width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--gumb);
+  display: grid; place-items: center; flex: none;
+}
+.gumb-ikona.vrti svg { animation: vrti 0.9s linear infinite; }
+@keyframes vrti { to { transform: rotate(360deg); } }
+
+.uredjaji { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 12px; scrollbar-width: none; }
+.uredjaji button {
+  flex: none; border: 1px solid var(--crta); background: var(--kartica); border-radius: 999px;
+  padding: 8px 14px; font-size: 15px; white-space: nowrap;
+}
+.uredjaji button[aria-pressed="true"] { background: var(--gumb-aktivan); color: var(--gumb-aktivan-tekst); border-color: transparent; }
+
+.poruka {
+  background: var(--kartica); border-left: 4px solid var(--toplo-2); border-radius: 12px;
+  padding: 12px 14px; margin-bottom: 12px; font-size: 15px; line-height: 1.4; box-shadow: var(--sjena);
+}
+.poruka code { font-size: 13px; overflow-wrap: anywhere; }
+
+/* ---------- kartica s brojčanikom ---------- */
+.kartica { background: var(--kartica); border-radius: 28px; box-shadow: var(--sjena); padding: 8px 20px 22px; }
+.brojcanik { position: relative; width: 100%; max-width: 320px; margin: 0 auto; aspect-ratio: 1; }
+.luk { width: 100%; height: 100%; display: block; }
+.luk-staza { fill: none; stroke: var(--staza); stroke-width: 18; stroke-linecap: round; }
+.luk-vrijednost { fill: none; stroke: url(#gradijent); stroke-width: 18; stroke-linecap: round; transition: d 0.35s ease; }
+.luk-trenutna { fill: var(--kartica); stroke: var(--tekst); stroke-width: 3.5; transition: cx 0.35s ease, cy 0.35s ease; }
+.stop-1 { stop-color: var(--mirno-1); }
+.stop-2 { stop-color: var(--mirno-2); }
+.grije .stop-1 { stop-color: var(--toplo-1); }
+.grije .stop-2 { stop-color: var(--toplo-2); }
+.ugaseno .stop-1 { stop-color: var(--ugaseno-1); }
+.ugaseno .stop-2 { stop-color: var(--ugaseno-2); }
+
+.sredina {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; pointer-events: none; padding-top: 6px;
+}
+.oznaka { margin: 0; font-size: 14px; color: var(--tekst-2); }
+.zeljena { margin: 0; font-size: 76px; font-weight: 300; letter-spacing: -0.04em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.zeljena .stupanj { font-size: 40px; vertical-align: top; margin-left: 2px; position: relative; top: 8px; }
+.ugaseno .zeljena { color: var(--tekst-2); }
+.stanje {
+  margin: 8px 0 0; display: inline-flex; align-items: center; gap: 5px; font-size: 14px; font-weight: 600;
+  padding: 5px 11px; border-radius: 999px; background: var(--gumb); color: var(--tekst-2);
+}
+.grije .stanje { background: color-mix(in srgb, var(--toplo-2) 14%, transparent); color: var(--toplo-2); }
+.saljem .stanje { color: var(--tekst); }
+
+.podesavanje { display: flex; align-items: center; justify-content: space-between; margin-top: -44px; position: relative; }
+.gumb-okrugli {
+  width: 64px; height: 64px; border-radius: 50%; border: 0; background: var(--gumb);
+  display: grid; place-items: center; transition: transform 0.08s ease, background 0.2s;
+  touch-action: manipulation;
+}
+.gumb-okrugli:active { transform: scale(0.92); }
+.gumb-okrugli:disabled { opacity: 0.35; }
+.trenutna { display: flex; flex-direction: column; align-items: center; font-size: 22px; font-variant-numeric: tabular-nums; }
+.trenutna strong { font-weight: 600; }
+
+/* ---------- načini ---------- */
+.nacini { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; }
+.nacini button {
+  border: 0; background: var(--kartica); border-radius: 18px; padding: 12px 4px 10px; box-shadow: var(--sjena);
+  display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 13px; font-weight: 500;
+  color: var(--tekst-2); transition: background 0.2s, color 0.2s; touch-action: manipulation; min-width: 0;
+}
+.nacini button[aria-checked="true"] { background: var(--gumb-aktivan); color: var(--gumb-aktivan-tekst); }
+.nacini button:disabled { opacity: 0.45; }
+.nacini span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.objasnjenje { font-size: 14px; color: var(--tekst-2); text-align: center; margin: 12px 8px 0; min-height: 1.3em; line-height: 1.4; }
+
+/* ---------- podnožje ---------- */
+.podnozje { margin-top: 18px; text-align: center; font-size: 13px; color: var(--tekst-2); }
+.podnozje p { margin: 0 0 10px; }
+.podnozje details { text-align: left; }
+.podnozje summary { text-align: center; cursor: pointer; list-style: none; padding: 6px; }
+.podnozje summary::-webkit-details-marker { display: none; }
+.podnozje dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0; font-size: 13px; }
+.podnozje dt { color: var(--tekst-2); }
+.podnozje dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, monospace; color: var(--tekst); }
+.gumb-tekst { border: 0; background: none; color: var(--crveno); padding: 8px; display: block; margin: 0 auto; }
+
+/* ---------- stanja kartice ---------- */
+.izvan-mreze .kartica, .izvan-mreze .nacini { opacity: 0.55; }
+
+/* ---------- obavijest ---------- */
+.obavijest {
+  position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 20px); transform: translate(-50%, 20px);
+  background: var(--gumb-aktivan); color: var(--gumb-aktivan-tekst); padding: 12px 16px; border-radius: 14px;
+  font-size: 15px; line-height: 1.35; max-width: min(400px, calc(100vw - 32px)); width: max-content;
+  opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; box-shadow: var(--sjena);
+}
+.obavijest.vidljiva { opacity: 1; transform: translate(-50%, 0); }
+.obavijest.greska-obavijest { background: var(--crveno); color: #fff; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}

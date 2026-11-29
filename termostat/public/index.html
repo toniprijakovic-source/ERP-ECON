@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="hr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Termostat</title>
+  <meta name="theme-color" content="#f5f1ec" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151210" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Termostat">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="ikona.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="ikona-180.png">
+  <link rel="stylesheet" href="stil.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <svg class="skriveno" aria-hidden="true">
+    <symbol id="i-plamen" viewBox="0 0 24 24"><path d="M12 2.5c.6 3.2-1.4 5-2.9 6.6C7.6 10.7 6.5 12.4 6.5 14.6A5.5 5.5 0 0 0 12 20a5.5 5.5 0 0 0 5.5-5.4c0-2-1-3.6-2-4.7-.3 1.5-1.1 2.5-2.1 2.9.5-3.4-.3-7.4-1.4-10.3Z" fill="currentColor"/></symbol>
+    <symbol id="i-ruka" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-sat" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M5 19c0-8 5-13 15-14-1 10-6 15-14 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M5 19 13 11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-gasi" viewBox="0 0 24 24"><path d="M12 3v8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.1 6.6a7.5 7.5 0 1 0 9.8 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-osvjezi" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9M4 13a8 8 0 0 0 14.3 4.9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M5 2.5v4h4M19 21.5v-4h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M6 12h12" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+  </svg>
+
+  <main class="okvir">
+    <!-- Prijava -->
+    <section id="prijava" class="prijava" hidden>
+      <img src="ikona.svg" alt="" width="72" height="72" class="prijava-ikona">
+      <h1>Termostat</h1>
+      <form id="prijava-forma" autocomplete="on">
+        <label for="pin">PIN</label>
+        <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" required>
+        <button type="submit" class="gumb-glavni">Uđi</button>
+        <p id="prijava-greska" class="greska" role="alert"></p>
+      </form>
+    </section>
+
+    <!-- Glavni zaslon -->
+    <section id="glavno" hidden>
+      <header class="zaglavlje">
+        <div>
+          <p class="nadnaslov" id="veza"><span class="tocka"></span><span id="veza-tekst">Spajanje…</span></p>
+          <h1 id="naziv">Termostat</h1>
+        </div>
+        <button id="osvjezi" class="gumb-ikona" type="button" aria-label="Osvježi">
+          <svg width="22" height="22"><use href="#i-osvjezi"/></svg>
+        </button>
+      </header>
+
+      <nav id="uredjaji" class="uredjaji" hidden></nav>
+
+      <div id="poruka" class="poruka" hidden></div>
+
+      <article id="kartica" class="kartica">
+        <div class="brojcanik" id="brojcanik">
+          <svg viewBox="0 0 300 300" class="luk" aria-hidden="true">
+            <defs>
+              <linearGradient id="gradijent" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0" class="stop-1"/>
+                <stop offset="1" class="stop-2"/>
+              </linearGradient>
+            </defs>
+            <path id="luk-staza" class="luk-staza" d=""/>
+            <path id="luk-vrijednost" class="luk-vrijednost" d=""/>
+            <circle id="luk-trenutna" class="luk-trenutna" r="7" cx="-20" cy="-20"/>
+          </svg>
+          <div class="sredina">
+            <p class="oznaka" id="oznaka-zeljena">Željena</p>
+            <p class="zeljena"><span id="zeljena">--</span><span class="stupanj">°</span></p>
+            <p class="stanje" id="stanje"><svg width="16" height="16" id="stanje-ikona" hidden><use href="#i-plamen"/></svg><span id="stanje-tekst">—</span></p>
+          </div>
+        </div>
+
+        <div class="podesavanje">
+          <button id="manje" class="gumb-okrugli" type="button" aria-label="Smanji za 0,5°">
+            <svg width="26" height="26"><use href="#i-minus"/></svg>
+          </button>
+          <div class="trenutna">
+            <span class="oznaka">U sobi</span>
+            <span><strong id="trenutna">--</strong>°</span>
+          </div>
+          <button id="vise" class="gumb-okrugli" type="button" aria-label="Povećaj za 0,5°">
+            <svg width="26" height="26"><use href="#i-plus"/></svg>
+          </button>
+        </div>
+      </article>
+
+      <div class="nacini" id="nacini" role="radiogroup" aria-label="Način rada">
+        <button type="button" role="radio" data-nacin="rucno"><svg width="22" height="22"><use href="#i-ruka"/></svg><span>Ručno</span></button>
+        <button type="button" role="radio" data-nacin="raspored"><svg width="22" height="22"><use href="#i-sat"/></svg><span>Raspored</span></button>
+        <button type="button" role="radio" data-nacin="odsutan"><svg width="22" height="22"><use href="#i-list"/></svg><span>Odsutan</span></button>
+        <button type="button" role="radio" data-nacin="iskljuceno"><svg width="22" height="22"><use href="#i-gasi"/></svg><span>Isključeno</span></button>
+      </div>
+      <p class="objasnjenje" id="objasnjenje"></p>
+
+      <footer class="podnozje">
+        <p id="azurirano">&nbsp;</p>
+        <details>
+          <summary>Detalji</summary>
+          <dl id="detalji"></dl>
+          <button id="odjava" type="button" class="gumb-tekst" hidden>Odjava</button>
+        </details>
+      </footer>
+    </section>
+  </main>
+
+  <div id="obavijest" class="obavijest" role="status" aria-live="polite"></div>
+</body>
+</html>
