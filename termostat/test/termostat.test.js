@@ -1,6 +1,7 @@
 // Testovi bez pravog termostata: lažni Saswell oblak (HTTP) i lažni termostat (TCP 2000) na localhostu.
 // Pokretanje: npm test  (ili node test/termostat.test.js)
 
+import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { procitajStatus, formatTemperature, napraviUredjaj, naredbaProvedena } from "../lib/status.js";
@@ -8,7 +9,7 @@ import { SaswellOblak, UpravljacOblak, GreskaOblaka, potpisi, md5 } from "../lib
 import { UpravljacLokalno, procitajRedak } from "../lib/lokalno.js";
 import { UpravljacDemo } from "../lib/demo.js";
 import { postaviNacin, postaviTemperaturu, nacinUredjaja } from "../lib/naredbe.js";
-import { napraviServer } from "../lib/server.js";
+import { napraviObradu, napraviServer } from "../lib/server.js";
 import { EMAIL, LOZINKA, lazniOblak, lazniTermostat, slusaj } from "./lazni.js";
 
 const mapa = path.dirname(fileURLToPath(import.meta.url));
@@ -213,6 +214,64 @@ const ID = "1038ACCF230EB5AC";
 
   await up.zaustavi();
   server.close();
+}
+
+// ======================================================================= Vercel (bez računala)
+
+{
+  // ucitajPostavke: s e-mailom je zadana veza oblak
+  const { ucitajPostavke, tajnaBezDiska } = await import("../lib/postavke.js");
+  const pv = ucitajPostavke("/nema-te-mape", { SASWELL_EMAIL: "a@b.c", SASWELL_LOZINKA: "x", TERMOSTAT_PIN: "12345678" });
+  provjeri(pv.veza === "oblak" && ucitajPostavke("/nema-te-mape", {}).veza === "demo", "postavke: s e-mailom zadano oblak, bez njega demo");
+  provjeri(tajnaBezDiska(pv).length === 64 && tajnaBezDiska(pv) !== tajnaBezDiska({ ...pv, pin: "87654321" }), "tajna bez diska ovisi o PIN-u");
+
+  // prekratak PIN na internetu → API odbija raditi
+  const kratki = napraviObradu({ upravljac: new UpravljacDemo(), pin: "1234", tajna: "t".repeat(64), minDuljinaPina: 8 });
+  const sk = http.createServer(kratki);
+  const pk = await slusaj(sk);
+  const rk = await fetch(`http://127.0.0.1:${pk}/api/stanje`);
+  provjeri(rk.status === 500 && /barem 8 znakova/.test((await rk.json()).greska), "na internetu se kratki PIN odbije");
+  sk.close();
+
+  // Funkcija api/index.js iza lažnog "Vercela": tijelo već pročitano u req.body, /api/* preusmjeren na /api/index?__put=
+  Object.assign(process.env, { SASWELL_EMAIL: EMAIL, SASWELL_LOZINKA: LOZINKA, SASWELL_ADRESA: adresa, TERMOSTAT_PIN: "tajni-pin-9" });
+  delete process.env.TERMOSTAT_VEZA;
+  const { default: funkcija } = await import("../api/index.js");
+  const vercel = http.createServer(async (req, res) => {
+    let tekst = "";
+    for await (const d of req) tekst += d;
+    if ((req.headers["content-type"] || "").includes("application/json")) req.body = tekst ? JSON.parse(tekst) : {};
+    const u = new URL(req.url, "http://x");
+    req.url = `/api/index?__put=${encodeURIComponent(u.pathname.replace(/^\/api\//, "")).replace(/%2F/g, "/")}`;
+    req.headers["x-forwarded-proto"] = "https";
+    req.headers["x-real-ip"] = "203.0.113.7";
+    return funkcija(req, res);
+  });
+  const pvz = await slusaj(vercel);
+  const v = (metoda, put, tijelo, kolacic) =>
+    fetch(`http://127.0.0.1:${pvz}${put}`, {
+      method: metoda,
+      headers: { ...(tijelo ? { "Content-Type": "application/json" } : {}), ...(kolacic ? { Cookie: kolacic } : {}) },
+      body: tijelo ? JSON.stringify(tijelo) : undefined,
+    });
+
+  provjeri((await v("GET", "/api/stanje")).status === 401, "Vercel: bez prijave → 401");
+  const pr = await v("POST", "/api/prijava", { pin: "tajni-pin-9" });
+  const kol = pr.headers.get("set-cookie") || "";
+  provjeri(pr.status === 200 && /; Secure/.test(kol), "Vercel: prijava, kolačić samo preko HTTPS-a (Secure)");
+  const k = kol.split(";")[0];
+  const sv = await v("GET", "/api/stanje", null, k);
+  const svj = await sv.json();
+  const tv = svj.uredjaji?.find((x) => x.id === ID);
+  provjeri(sv.status === 200 && svj.veza === "oblak" && tv?.podrzan, "Vercel: hladni start sam pita oblak i vrati termostat");
+  const nv = await v("POST", `/api/uredjaji/${ID}/temperatura`, { temperatura: 22.5 }, k);
+  const nvj = await nv.json();
+  provjeri(nv.status === 200 && nvj.uredjaj?.zeljena === 22.5, "Vercel: postavljanje temperature (tijelo iz req.body)");
+  const dv = await v("GET", "/api/dijagnostika", null, k);
+  const dtekst = await dv.text();
+  provjeri(dv.status === 200 && dtekst.includes("Thermostat-0EB5AC") && dtekst.includes("k***@primjer.hr"), "Vercel: dijagnostika vraća sirovi popis uređaja");
+  provjeri(!dtekst.includes("tok-") && !dtekst.includes(EMAIL) && !dtekst.includes(LOZINKA), "Vercel: dijagnostika bez tokena, e-maila i lozinke");
+  vercel.close();
 }
 
 oblakLazni.server.close();

@@ -1,4 +1,5 @@
-// HTTP server: aplikacija za mobitel (mapa public/) i mali API za upravljanje termostatom.
+// HTTP dio: aplikacija za mobitel (mapa public/) i mali API za upravljanje termostatom.
+// napraviObradu() se koristi i na vlastitom računalu (server.js) i na Vercelu (api/index.js).
 
 import http from "node:http";
 import fs from "node:fs";
@@ -15,10 +16,13 @@ const VRSTE = {
   ".png": "image/png",
   ".webmanifest": "application/manifest+json",
 };
+export const CSP =
+  "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const KOLACIC = "termostat";
 const TRAJANJE_PRIJAVE_S = 180 * 24 * 3600;
 const MAX_POGRESNIH = 5;
 const BLOKADA_MS = 5 * 60 * 1000;
+const MAKS_STAROST_MS = 20000; // stariji podaci iz oblaka se osvježe prije odgovora
 
 const hmac = (tajna, tekst) => crypto.createHmac("sha256", tajna).update(tekst).digest("hex");
 const jednako = (a, b) => {
@@ -46,10 +50,23 @@ async function procitajTijelo(req) {
   const vrsta = req.headers["content-type"] || "";
   if (!vrsta.includes("application/json")) throw Object.assign(new Error("Očekujem JSON."), { status: 415 });
   let tekst = "";
-  for await (const dio of req) {
-    tekst += dio;
-    if (tekst.length > 10_000) throw Object.assign(new Error("Prevelik zahtjev."), { status: 413 });
+  // Vercel tijelo pročita sam i stavi ga u req.body.
+  let gotovo;
+  try {
+    gotovo = req.body;
+  } catch {
+    throw Object.assign(new Error("Neispravan JSON."), { status: 400 });
   }
+  if (gotovo !== undefined && gotovo !== null) {
+    if (typeof gotovo === "object" && !Buffer.isBuffer(gotovo)) return gotovo;
+    tekst = String(gotovo);
+  } else {
+    for await (const dio of req) {
+      tekst += dio;
+      if (tekst.length > 10_000) throw Object.assign(new Error("Prevelik zahtjev."), { status: 413 });
+    }
+  }
+  if (tekst.length > 10_000) throw Object.assign(new Error("Prevelik zahtjev."), { status: 413 });
   if (!tekst) return {};
   try {
     return JSON.parse(tekst);
@@ -60,25 +77,41 @@ async function procitajTijelo(req) {
 
 function ucitajDatoteke(mapa) {
   const datoteke = new Map();
+  if (!mapa) return datoteke;
   for (const ime of fs.readdirSync(mapa)) {
     const vrsta = VRSTE[path.extname(ime)];
     if (!vrsta) continue;
     datoteke.set(`/${ime}`, { sadrzaj: fs.readFileSync(path.join(mapa, ime)), vrsta });
   }
-  datoteke.set("/", datoteke.get("/index.html"));
+  if (datoteke.has("/index.html")) datoteke.set("/", datoteke.get("/index.html"));
   return datoteke;
 }
 
 /**
  * @param {object} o
- * @param {object} o.upravljac   oblak / lokalno / demo upravljač
- * @param {string} o.pin         prazno = bez prijave
- * @param {string} o.tajna       tajna za potpis kolačića
- * @param {object} [o.nazivi]    { "<id uređaja>": "Dnevna soba" }
- * @param {string} o.javnaMapa   mapa s aplikacijom (public/)
+ * @param {object} o.upravljac      oblak / lokalno / demo upravljač
+ * @param {string} o.pin            prazno = bez prijave
+ * @param {string} o.tajna          tajna za potpis kolačića
+ * @param {object} [o.nazivi]       { "<id uređaja>": "Dnevna soba" }
+ * @param {string} [o.javnaMapa]    mapa s aplikacijom (public/); bez nje se poslužuje samo API
+ * @param {boolean} [o.izaProxyja]  IP klijenta iz x-real-ip / x-forwarded-for (Vercel)
+ * @param {number} [o.minDuljinaPina] kraći PIN se odbije (za aplikaciju na internetu)
  */
-export function napraviServer({ upravljac, pin = "", tajna, nazivi = {}, javnaMapa, kasnjenjePogreskeMs = 600 }) {
+export function napraviObradu({
+  upravljac,
+  pin = "",
+  tajna,
+  nazivi = {},
+  javnaMapa = null,
+  izaProxyja = false,
+  minDuljinaPina = 0,
+  kasnjenjePogreskeMs = 600,
+}) {
   if (!tajna) throw new Error("Nedostaje tajna za prijavu.");
+  const greskaPostavki =
+    minDuljinaPina && pin.length < minDuljinaPina
+      ? `Aplikacija je na internetu, pa TERMOSTAT_PIN mora imati barem ${minDuljinaPina} znakova.`
+      : null;
   const datoteke = ucitajDatoteke(javnaMapa);
   const otisakPina = hmac(tajna, `pin|${pin}`); // promjena PIN-a poništi stare prijave
   const pogresni = new Map(); // ip → { broj, do }
@@ -90,10 +123,15 @@ export function napraviServer({ upravljac, pin = "", tajna, nazivi = {}, javnaMa
     return p;
   };
 
+  const ipKlijenta = (req) =>
+    (izaProxyja && (req.headers["x-real-ip"] || String(req.headers["x-forwarded-for"] || "").split(",")[0].trim())) ||
+    req.socket?.remoteAddress ||
+    "?";
+
   const napraviKolacic = (req) => {
     const istek = Math.floor(Date.now() / 1000) + TRAJANJE_PRIJAVE_S;
     const vrijednost = `${istek}.${hmac(tajna, `${istek}|${otisakPina}`)}`;
-    const sigurno = req.headers["x-forwarded-proto"] === "https" || req.socket.encrypted ? "; Secure" : "";
+    const sigurno = req.headers["x-forwarded-proto"] === "https" || req.socket?.encrypted ? "; Secure" : "";
     return `${KOLACIC}=${vrijednost}; Max-Age=${TRAJANJE_PRIJAVE_S}; Path=/; HttpOnly; SameSite=Strict${sigurno}`;
   };
 
@@ -106,17 +144,19 @@ export function napraviServer({ upravljac, pin = "", tajna, nazivi = {}, javnaMa
     return jednako(potpis, hmac(tajna, `${istek}|${otisakPina}`));
   };
 
+  const zaOdgovor = (u) => (u ? { ...u, naziv: nazivi[u.id] || u.naziv, nacinRada: nacinUredjaja(u) } : null);
   const stanje = () => ({
     veza: upravljac.vrsta,
     greska: upravljac.greska || null,
     azurirano: upravljac.azurirano || null,
-    uredjaji: upravljac.popis().map((u) => ({ ...u, naziv: nazivi[u.id] || u.naziv, nacinRada: nacinUredjaja(u) })),
+    uredjaji: upravljac.popis().map(zaOdgovor),
   });
-
-  const uredjajZaOdgovor = (u) => (u ? { ...u, naziv: nazivi[u.id] || u.naziv, nacinRada: nacinUredjaja(u) } : null);
+  // Na Vercelu nema stalnog osvježavanja u pozadini, pa se oblak pita kad podaci zastare.
+  const svjeze = () => (upravljac.svjez ? uRed(() => upravljac.svjez(MAKS_STAROST_MS)).catch(() => {}) : null);
 
   async function api(req, res, url) {
-    const ip = req.socket.remoteAddress || "?";
+    const ip = ipKlijenta(req);
+    if (greskaPostavki) return posaljiJson(res, 500, { greska: greskaPostavki });
 
     if (url.pathname === "/api/prijava" && req.method === "POST") {
       const b = pogresni.get(ip);
@@ -141,31 +181,40 @@ export function napraviServer({ upravljac, pin = "", tajna, nazivi = {}, javnaMa
     if (!prijavljen(req)) return posaljiJson(res, 401, { greska: "Potrebna je prijava.", prijava: true });
 
     if (url.pathname === "/api/stanje" && req.method === "GET") {
+      await svjeze();
       return posaljiJson(res, 200, { ...stanje(), pinPostoji: Boolean(pin) });
     }
 
     if (url.pathname === "/api/osvjezi" && req.method === "POST") {
       await procitajTijelo(req);
       await uRed(() => upravljac.osvjezi()).catch(() => {});
-      return posaljiJson(res, 200, stanje());
+      return posaljiJson(res, 200, { ...stanje(), pinPostoji: Boolean(pin) });
+    }
+
+    if (url.pathname === "/api/dijagnostika" && req.method === "GET") {
+      if (!upravljac.dijagnostika) {
+        return posaljiJson(res, 200, { veza: upravljac.vrsta, podaci: stanje() });
+      }
+      return posaljiJson(res, 200, { veza: upravljac.vrsta, podaci: await uRed(() => upravljac.dijagnostika()) });
     }
 
     const m = /^\/api\/uredjaji\/([0-9A-Za-z]{1,40})\/(temperatura|nacin)$/.exec(url.pathname);
     if (m && req.method === "POST") {
       const [, id, sto] = m;
       const tijelo = await procitajTijelo(req);
+      await svjeze();
       const rezultat = await uRed(() =>
         sto === "temperatura"
           ? postaviTemperaturu(upravljac, id, Number(tijelo.temperatura))
           : postaviNacin(upravljac, id, String(tijelo.nacin)),
       );
-      return posaljiJson(res, 200, { uredjaj: uredjajZaOdgovor(rezultat.uredjaj), napomena: rezultat.napomena || null });
+      return posaljiJson(res, 200, { uredjaj: zaOdgovor(rezultat.uredjaj), napomena: rezultat.napomena || null });
     }
 
     return posaljiJson(res, 404, { greska: "Nepoznata adresa." });
   }
 
-  return http.createServer(async (req, res) => {
+  return async function obrada(req, res) {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Frame-Options", "DENY");
@@ -186,8 +235,7 @@ export function napraviServer({ upravljac, pin = "", tajna, nazivi = {}, javnaMa
       res.writeHead(200, {
         "Content-Type": d.vrsta,
         "Cache-Control": d.vrsta.startsWith("image/") ? "public, max-age=86400" : "no-cache",
-        "Content-Security-Policy":
-          "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        "Content-Security-Policy": CSP,
       });
       return res.end(req.method === "HEAD" ? undefined : d.sadrzaj);
     } catch (e) {
@@ -196,5 +244,10 @@ export function napraviServer({ upravljac, pin = "", tajna, nazivi = {}, javnaMa
       if (!res.headersSent) posaljiJson(res, status, { greska: e.message || "Greška." });
       else res.end();
     }
-  });
+  };
+}
+
+/** Server za vlastito računalo. */
+export function napraviServer(opcije) {
+  return http.createServer(napraviObradu(opcije));
 }

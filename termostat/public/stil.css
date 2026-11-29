@@ -167,6 +167,16 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px 
 .podnozje dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0; font-size: 13px; }
 .podnozje dt { color: var(--tekst-2); }
 .podnozje dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, monospace; color: var(--tekst); }
+.gumb-sporedni {
+  display: block; width: 100%; margin: 10px 0 0; padding: 12px; border: 0; border-radius: 12px;
+  background: var(--gumb); font-size: 15px; font-weight: 500;
+}
+.dijagnostika-uputa { margin: 12px 0 6px !important; text-align: left; }
+#dijagnostika-tekst {
+  margin: 0; padding: 10px; border-radius: 10px; background: var(--kartica); border: 1px solid var(--crta);
+  font-size: 11px; line-height: 1.35; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  color: var(--tekst); text-align: left;
+}
 .gumb-tekst { border: 0; background: none; color: var(--crveno); padding: 8px; display: block; margin: 0 auto; }
 
 /* ---------- stanja kartice ---------- */

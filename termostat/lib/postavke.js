@@ -20,10 +20,11 @@ export function ucitajPostavke(mapa, env = process.env) {
       throw new Error(`postavke.json nije ispravan JSON: ${e.message}`);
     }
   }
+  const email = env.SASWELL_EMAIL || p.oblak?.email || "";
   const postavke = {
-    veza: env.TERMOSTAT_VEZA || p.veza || "demo",
+    veza: env.TERMOSTAT_VEZA || p.veza || (email ? "oblak" : "demo"),
     oblak: {
-      email: env.SASWELL_EMAIL || p.oblak?.email || "",
+      email,
       lozinka: env.SASWELL_LOZINKA || p.oblak?.lozinka || "",
       adresa: env.SASWELL_ADRESA || p.oblak?.adresa || ADRESA_OBLAKA,
       intervalSekundi: Number(p.oblak?.intervalSekundi) || 60,
@@ -58,6 +59,16 @@ export function tajnaSesije(mapa, postavke) {
     /* npr. disk samo za čitanje: prijava tada vrijedi do ponovnog pokretanja */
   }
   return nova;
+}
+
+/**
+ * Tajna kad nema diska (Vercel): TERMOSTAT_TAJNA ako je zadana, inače izvedena iz lozinke za Saswell i PIN-a
+ * (tajna je tada jaka koliko i ta lozinka; promjena lozinke ili PIN-a odjavi sve mobitele).
+ */
+export function tajnaBezDiska(postavke) {
+  if (postavke.tajna) return postavke.tajna;
+  const izvor = `termostat|${postavke.oblak.email}|${postavke.oblak.lozinka}|${postavke.pin}`;
+  return crypto.createHash("sha256").update(izvor).digest("hex");
 }
 
 export function napraviUpravljac(postavke) {

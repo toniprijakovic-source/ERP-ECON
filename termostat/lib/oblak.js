@@ -51,6 +51,20 @@ function vrijemeZahtjeva(d = new Date()) {
 
 const spavaj = (ms) => new Promise((r) => setTimeout(r, ms));
 
+export const sakrijEmail = (e) => String(e).replace(/^(.)[^@]*(@.*)$/, "$1***$2");
+
+/** Kopija podataka bez tokena, lozinke, cijelog e-maila i javne IP adrese (za dijagnostiku). */
+export function sakrijOsjetljivo(vrijednost, email) {
+  return JSON.parse(
+    JSON.stringify(vrijednost ?? null, (k, v) => {
+      if (["token", "access_token", "password", "passwd"].includes(k)) return "***";
+      if (k === "ip" && typeof v === "string") return v.replace(/\.\d+\.\d+$/, ".x.x");
+      if (typeof v === "string" && email && v.toLowerCase() === String(email).toLowerCase()) return sakrijEmail(v);
+      return v;
+    }),
+  );
+}
+
 /** Niska razina: prijava i pozivi API-ja. */
 export class SaswellOblak {
   constructor({ email, lozinka, adresa = ADRESA_OBLAKA, timeoutMs = 20000, odgodaPonavljanjaMs = 3000 }) {
@@ -202,6 +216,36 @@ export class UpravljacOblak extends EventEmitter {
     } finally {
       this.emit("promjena");
     }
+  }
+
+  /** Osvježi samo ako su podaci stariji od `maksStarostMs` (ili ih još nema). */
+  async svjez(maksStarostMs) {
+    const starost = this.azurirano ? Date.now() - Date.parse(this.azurirano) : Infinity;
+    if (starost > maksStarostMs || this.greska) await this.osvjezi();
+  }
+
+  /** Sirovi odgovori Saswella (bez tokena, lozinke i e-maila) — za provjeru kad nešto ne radi. */
+  async dijagnostika() {
+    const ispis = { vrijeme: new Date().toISOString(), racun: sakrijEmail(this.oblak.email) };
+    try {
+      ispis.popis = sakrijOsjetljivo(await this.oblak.sirovPopis(), this.oblak.email);
+      const uredjaji = await this.oblak.popisUredjaja();
+      ispis.razumijem = uredjaji.map((u) => ({
+        id: u.id, naziv: u.naziv, tip: u.tip, tvrtka: u.tvrtka, online: u.online, podrzan: u.podrzan,
+        ukljucen: u.ukljucen, trenutna: u.trenutna, zeljena: u.zeljena, odsutan: u.odsutan, nacin: u.nacin,
+      }));
+      ispis.status = {};
+      for (const u of uredjaji) {
+        try {
+          ispis.status[u.id] = sakrijOsjetljivo(await this.oblak.statusUredjaja(u.id), this.oblak.email);
+        } catch (e) {
+          ispis.status[u.id] = { greska: e.message };
+        }
+      }
+    } catch (e) {
+      ispis.greska = `${e.message}${e.kod ? ` (kod ${e.kod})` : ""}`;
+    }
+    return ispis;
   }
 
   popis() {

@@ -4,7 +4,7 @@ const VIS_MIN = 5; // raspon prikaza na brojčaniku
 const VIS_MAX = 30;
 const KORAK = 0.5;
 const ODGODA_SLANJA_MS = 900; // čeka da korisnik završi s tipkanjem +/−
-const OSVJEZAVANJE_MS = 5000;
+const OSVJEZAVANJE_MS = { oblak: 15000, lokalno: 5000, demo: 5000 }; // oblak ionako kasni do ~1 min
 
 const NAZIV_VEZE = { oblak: "Saswell oblak", lokalno: "Kućna mreža", demo: "Probni način" };
 const OBJASNJENJE = {
@@ -23,7 +23,8 @@ const el = {
   oznakaZeljena: $("oznaka-zeljena"), zeljena: $("zeljena"), stanje: $("stanje"), stanjeIkona: $("stanje-ikona"),
   stanjeTekst: $("stanje-tekst"), manje: $("manje"), vise: $("vise"), trenutna: $("trenutna"),
   nacini: $("nacini"), objasnjenje: $("objasnjenje"), azurirano: $("azurirano"), detalji: $("detalji"),
-  odjava: $("odjava"), obavijest: $("obavijest"),
+  odjava: $("odjava"), obavijest: $("obavijest"), dijagnostika: $("dijagnostika"),
+  dijagnostikaOkvir: $("dijagnostika-okvir"), dijagnostikaTekst: $("dijagnostika-tekst"), dijagnostikaKopiraj: $("dijagnostika-kopiraj"),
 };
 
 const st = {
@@ -32,6 +33,7 @@ const st = {
   cekaTemp: null, // temperatura koju je korisnik namjestio, a još nije poslana
   saljem: false,
   saljemNacin: false,
+  zadnjeUcitavanje: 0,
   timerSlanja: null,
   greskaVeze: null,
 };
@@ -66,6 +68,7 @@ async function api(metoda, putanja, tijelo) {
 }
 
 async function ucitaj() {
+  st.zadnjeUcitavanje = Date.now();
   try {
     const podaci = await api("GET", "/api/stanje");
     st.podaci = podaci;
@@ -339,11 +342,43 @@ el.osvjezi.addEventListener("click", async () => {
   }
 });
 
+// ------------------------------------------------------------------ dijagnostika
+
+el.dijagnostika.addEventListener("click", async () => {
+  el.dijagnostika.disabled = true;
+  el.dijagnostika.textContent = "Pitam Saswell…";
+  try {
+    const r = await api("GET", "/api/dijagnostika");
+    el.dijagnostikaTekst.textContent = JSON.stringify(r, null, 2);
+    el.dijagnostikaOkvir.hidden = false;
+  } catch (e) {
+    if (e instanceof PotrebnaPrijava) return prikaziPrijavu();
+    obavijest(e.message, true);
+  } finally {
+    el.dijagnostika.disabled = false;
+    el.dijagnostika.textContent = "Dijagnostika (što javlja Saswell)";
+  }
+});
+
+el.dijagnostikaKopiraj.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(el.dijagnostikaTekst.textContent);
+    obavijest("Kopirano.");
+  } catch {
+    // stariji preglednici: označi tekst pa ga korisnik kopira sam
+    getSelection().selectAllChildren(el.dijagnostikaTekst);
+    obavijest("Tekst je označen — kopiraj ga.");
+  }
+});
+
+// ------------------------------------------------------------------ periodično osvježavanje
+
 setInterval(() => {
   if (document.visibilityState !== "visible" || el.glavno.hidden) return;
   if (st.saljem || st.cekaTemp !== null) return;
+  if (Date.now() - st.zadnjeUcitavanje < (OSVJEZAVANJE_MS[st.podaci?.veza] || 5000)) return;
   ucitaj();
-}, OSVJEZAVANJE_MS);
+}, 1000);
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && !st.saljem && st.cekaTemp === null) ucitaj();

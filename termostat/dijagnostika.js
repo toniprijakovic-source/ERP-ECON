@@ -9,7 +9,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SaswellOblak } from "./lib/oblak.js";
+import { SaswellOblak, sakrijEmail, sakrijOsjetljivo } from "./lib/oblak.js";
 import { procitajStatus } from "./lib/status.js";
 import { ucitajPostavke } from "./lib/postavke.js";
 
@@ -20,19 +20,7 @@ const pisi = (t = "") => {
   izlaz.push(t);
 };
 
-const sakrijEmail = (e) => String(e).replace(/^(.)[^@]*(@.*)$/, "$1***$2");
-function ocisti(vrijednost, email) {
-  return JSON.stringify(
-    vrijednost,
-    (k, v) => {
-      if (["token", "access_token", "password", "passwd"].includes(k)) return "***";
-      if (k === "ip" && typeof v === "string") return v.replace(/\.\d+\.\d+$/, ".x.x");
-      if (typeof v === "string" && email && v.toLowerCase() === email.toLowerCase()) return sakrijEmail(v);
-      return v;
-    },
-    2,
-  );
-}
+const ocisti = (vrijednost, email) => JSON.stringify(sakrijOsjetljivo(vrijednost, email), null, 2);
 
 let postavke;
 try {
