@@ -2657,6 +2657,9 @@ const dokumentiProjekta = require("./dokumenti-projekta").registrirajDokumente(a
 // Nesukladnosti i popravne radnje (ISO 9001): kartica Kontrola kvalitete → Nesukladnosti, PDF i slike na Z: preko mosta, podsjetnici kao zadaci (nesukladnosti.js).
 const nesukladnosti = require("./nesukladnosti").registrirajNesukladnosti(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, ucitajKljuc, mostAutentikacija });
 
+// PDF dokumenti (ponude, upiti, narudžbenice, otpremnice, CMR) u zajedničke mape na Z: preko mosta — ime i mapu određuje poslužitelj (dokumenti-z.js).
+const dokumentiZ = require("./dokumenti-z").registrirajDokumenteZ(app, { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, ucitajKljuc, mostAutentikacija });
+
 // Zajednički error handler: greške iz ruta (vidi omotač async ruta gore) i neispravan JSON u tijelu zahtjeva vraćaju se kao JSON,
 // a poslužitelj ostaje živ.
 app.use((err, req, res, next) => {
@@ -2680,6 +2683,7 @@ app.listen(PORT, () => {
   utovar.pripremi();
   montaza.pripremi();
   nesukladnosti.pripremi();
+  dokumentiZ.pripremi();
   mostVeza.pripremi().then(() => dokumentiProjekta.pripremi());
   pripremiAktivnost();
   setInterval(pripremiAktivnost, 6 * 60 * 60 * 1000);

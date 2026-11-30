@@ -24,6 +24,8 @@ const nsSlike = [];
 const nsPdf = new Map();
 const nsPostavke = new Map();
 const nsJavni = (x) => ({ ...x, podaci: klon(x.podaci) });
+// Tablica dokumenti_z (dokumenti-z.js).
+const dokumentiZ = [];
 const klon = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 async function query(sql, params = []) {
   const s = String(sql);
@@ -155,6 +157,23 @@ async function query(sql, params = []) {
   if (/FROM potrosni_dnevnik WHERE zaposlenik_id/.test(s)) return odgovor(dnevnikPM.filter((x) => x.zaposlenik_id === params[0] && x.vrijeme >= params[1] && x.vrijeme < params[2]).sort((a, b) => b.vrijeme.localeCompare(a.vrijeme)).map((x) => ({ ...x })));
   if (/FROM potrosni_dnevnik WHERE id = \$1/.test(s)) return odgovor(dnevnikPM.filter((x) => x.id === params[0]).map((x) => ({ ...x })));
   if (/^\s*UPDATE potrosni_dnevnik SET storno/.test(s)) { const x = dnevnikPM.find((y) => y.id === params[0]); if (x) x.storno = true; return odgovor(x ? [x] : []); }
+  // Tablica dokumenti_z (dokumenti-z.js): PDF-ovi koji čekaju most, stanje po dokumentu i potvrde mosta.
+  if (/^\s*DELETE FROM dokumenti_z WHERE vrsta = \$1 AND dokument_id = \$2 AND spremljeno_z IS NULL/.test(s)) { for (let i = dokumentiZ.length - 1; i >= 0; i--) if (dokumentiZ[i].vrsta === params[0] && dokumentiZ[i].dokument_id === params[1] && !dokumentiZ[i].spremljeno_z) dokumentiZ.splice(i, 1); return odgovor([]); }
+  if (/^\s*INSERT INTO dokumenti_z/.test(s)) {
+    const [id, vrsta, dokument_id, broj, naziv, mapa, godina, nacin, kreirao, kreirao_ime, velicina, pdf] = params;
+    dokumentiZ.push({ id, vrsta, dokument_id, broj, naziv, mapa, godina, nacin, kreirao, kreirao_ime, velicina, pdf, kreirano: new Date(Date.now() + dokumentiZ.length).toISOString(), spremljeno_z: null, z_putanja: "", z_status: "", z_greska: "", z_pokusaj: null, pokusaja: 0 });
+    return odgovor([]);
+  }
+  if (/SELECT DISTINCT ON \(dokument_id\)[^]*FROM dokumenti_z WHERE vrsta = \$1/.test(s)) {
+    const zadnji = new Map();
+    dokumentiZ.filter((x) => x.vrsta === params[0]).forEach((x) => { const p = zadnji.get(x.dokument_id); if (!p || x.kreirano > p.kreirano) zadnji.set(x.dokument_id, x); });
+    return odgovor([...zadnji.values()].map((x) => ({ ...x, pdf: undefined })));
+  }
+  if (/FROM dokumenti_z\s+WHERE spremljeno_z IS NULL AND pdf IS NOT NULL/.test(s)) return odgovor(dokumentiZ.filter((x) => !x.spremljeno_z && x.pdf && x.pokusaja < 12 && !x.z_pokusaj).slice(0, 20).map((x) => ({ ...x, pdf: undefined })));
+  if (/^\s*SELECT id, pdf FROM dokumenti_z WHERE id = \$1/.test(s)) return odgovor(dokumentiZ.filter((x) => x.id === params[0]).map((x) => ({ id: x.id, pdf: x.pdf })));
+  if (/^\s*UPDATE dokumenti_z SET spremljeno_z = now\(\)/.test(s)) { const x = dokumentiZ.find((y) => y.id === params[0]); if (x) Object.assign(x, { spremljeno_z: new Date().toISOString(), z_putanja: params[1], z_status: params[2], z_greska: params[3], z_pokusaj: new Date().toISOString() }); return odgovor(x ? [x] : []); }
+  if (/^\s*UPDATE dokumenti_z SET z_greska/.test(s)) { const x = dokumentiZ.find((y) => y.id === params[0]); if (x) Object.assign(x, { z_greska: params[1], z_status: "greska", z_pokusaj: new Date().toISOString(), pokusaja: x.pokusaja + 1 }); return odgovor(x ? [x] : []); }
+  if (/^\s*UPDATE dokumenti_z SET pdf = NULL/.test(s)) return odgovor([]);
   let m = s.match(/SELECT value FROM app_data WHERE key = '([^']+)'/);
   if (m) return odgovor(store[m[1]] === undefined ? [] : [{ value: klon(store[m[1]]) }]);
   if (/SELECT value FROM app_data WHERE key = \$1/.test(s)) return odgovor(store[params[0]] === undefined ? [] : [{ value: klon(store[params[0]]) }]);
