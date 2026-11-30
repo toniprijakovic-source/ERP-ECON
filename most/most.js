@@ -1,4 +1,4 @@
-// ECON most: povezuje ERP (na internetu) s mapom Fakture na Z:. Samo se JAVLJA ERP-u (izlazna veza), ne otvara nikakav ulaz.
+// ECON most: povezuje ERP (na internetu) s mapama na Z:. Samo se JAVLJA ERP-u (izlazna veza), ne otvara nikakav ulaz.
 // Svakih nekoliko sekundi pita ERP ima li zadataka "Kreiraj XRechnung", obradi ih lokalno i vrati rezultat.
 // Pokretanje: node most.js   (postavke u .env, vidi .env.example)
 import fs from "node:fs";
@@ -16,6 +16,7 @@ import { prikupiStanje } from "./lib/stanje.js";
 import { uskladiMapeProjekata } from "./lib/mape-projekata.js";
 import { uskladiStrukturu, pratiDokumente } from "./lib/dokumenti.js";
 import { uskladiArhivu } from "./lib/arhiva.js";
+import { obradiDokumenteZ } from "./lib/dokumenti-z.js";
 
 const mapaMosta = path.dirname(fileURLToPath(import.meta.url));
 try { process.loadEnvFile(path.join(mapaMosta, ".env")); } catch { /* .env nije obavezan ako su varijable već postavljene */ }
@@ -42,6 +43,8 @@ const okolina = {
 };
 // Mapa nesukladnosti (ISO zapisi): KORIJEN_NESUKLADNOSTI iz .env ili postavke.json → mapaNesukladnosti (mora postojati; most stvara samo podmape godine i nesukladnosti).
 okolina.korijenNesukladnosti = process.env.KORIJEN_NESUKLADNOSTI || okolina.postavke.mapaNesukladnosti || "";
+// PDF dokumenti iz ERP-a (ponude, upiti, narudžbenice, otpremnice, CMR): korijen godine (zadano Z:/ECON_{godina}/ECON_{godina}), vidi lib/dokumenti-z.js.
+okolina.korijenDokumenata = process.env.KORIJEN_DOKUMENATA || okolina.postavke.korijenDokumenata || "";
 // Mapa sigurnosnih kopija (ista kao BACKUP_MAPA programa za kopije) — most iz nje samo čita stanje kopija za ERP (Stanje servera).
 const mapaKopija = process.env.MAPA_KOPIJA || okolina.postavke.mapaKopija || "";
 const pokrenut = new Date().toISOString();
@@ -110,6 +113,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) process.on(sig
 log(`ECON most pokrenut. ERP: ${API} | Korijen: ${okolina.korijen.join(" ; ")} | Java: ${okolina.java}${mapaKopija ? ` | Kopije: ${mapaKopija}` : ""}${okolina.probno ? " | PROBNI NAČIN" : ""}${mapiranja.length ? ` | Pogoni: ${mapiranja.map((m) => `${m.slovo}=${m.cilj}`).join(" ; ")}` : ""}`);
 let greskaPrijavljena = false;
 let greskaUtovaraPrijavljena = false;
+let greskaDokumenataZPrijavljena = false;
 // Izvještaj o serveru svake minute, traženje mapa projekata svakih 10 minuta, struktura mapa novih projekata svake minute i pregled
 // mapa aktivnih projekata svakih 5 minuta, uz premještanje mapa arhiviranih projekata u Arhivu (greška se u zapisnik upisuje jednom, do oporavka).
 let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0;
@@ -133,6 +137,14 @@ for (;;) {
   } catch (e) {
     if (!greskaUtovaraPrijavljena && !greskaPrijavljena) log("Fotografije (utovar/montaža): veza s ERP-om nije uspjela:", e.message);
     greskaUtovaraPrijavljena = true;
+  }
+  // PDF dokumenti iz ERP-a u zajedničke mape na Z: (zasebno, da greška ne zaustavi fotografije ni zadatke).
+  try {
+    await obradiDokumenteZ(api, apiBajtovi, okolina, log);
+    greskaDokumenataZPrijavljena = false;
+  } catch (e) {
+    if (!greskaDokumenataZPrijavljena && !greskaPrijavljena) log("PDF dokumenti na Z:: veza s ERP-om nije uspjela:", e.message);
+    greskaDokumenataZPrijavljena = true;
   }
   if (Date.now() - zadnjeStanje >= 60_000) {
     zadnjeStanje = Date.now();
