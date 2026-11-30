@@ -94,7 +94,7 @@ const DOZVOLJENI_KLJUCEVI = [
   "postavkePlaca", "praznici", "kvaliteteMaterijala", "ponudeLasera", "doplaciPlaca",
   "satiPoNalogu", "izdatnice", "cmr", "slobodniZadaci", "planProizvodnje", "nedovrsenaProizvodnja", "rezervacije", "maticnaKnjiga", "upitiTransporta", "narudzbeTransporta", "godisnjiOdmor", "xrechnungPostavke",
   "kadrovskiPodaci", "radnaMjesta", "uputnice", "pregledi", "zastitaPostavke", "prijedlozi", "statistikaIsporuka", "potrosniMaterijal", "potrosniPostavke",
-  "korekcijeSati",
+  "korekcijeSati", "cjenikLasera",
 ];
 
 // Svaki modul (isti "moduli" popis kao u pozicijeZaposlenika) dijeli se na kartice — iste
@@ -152,7 +152,8 @@ const KARTICE_MODULA = {
   },
   ponude: {
     ponude: { citanje: ["cjenikRada", "katalogProfila", "materijali", "ponude", "kupci", "kvaliteteMaterijala", "narudzbenice"], pisanje: ["ponude", "cjenikRada", "materijali", "projekti", "radniNalozi"] },
-    laser: { citanje: ["ponudeLasera", "kupci", "kvaliteteMaterijala", "postavkeTvrtke"], pisanje: ["ponudeLasera"] },
+    // Cjenik rada za laser (cjenikLasera) je zaseban i neovisan o cjeniku običnih ponuda (cjenikRada): nova ponuda za laser preuzima satnice iz njega.
+    laser: { citanje: ["ponudeLasera", "kupci", "kvaliteteMaterijala", "postavkeTvrtke", "cjenikLasera"], pisanje: ["ponudeLasera", "cjenikLasera"] },
   },
   otpremnice: {
     otpremnice: { citanje: ["otpremnice", "projekti", "kupci", "narudzbe", "podlogeZaFakturu"], pisanje: ["otpremnice"] },
@@ -243,7 +244,7 @@ const filtrirajPrijedloge = (prijedlozi, pozicija, zaposlenikId) => (Array.isArr
 const UVIJEK_CITLJIVO = ["zaposlenici", "pozicijeZaposlenika", "postavkeTvrtke", "prijedlozi"];
 
 // Ključevi čija je vrijednost objekt (ne niz) — koristi se za ispravan "prazan" placeholder.
-const OBJEKT_KLJUCEVI = new Set(["cjenikRada", "postavkeTvrtke", "normativi", "postavkePlaca", "planProizvodnje", "nedovrsenaProizvodnja", "godisnjiOdmor", "xrechnungPostavke", "zastitaPostavke", "statistikaIsporuka", "potrosniPostavke"]);
+const OBJEKT_KLJUCEVI = new Set(["cjenikRada", "cjenikLasera", "postavkeTvrtke", "normativi", "postavkePlaca", "planProizvodnje", "nedovrsenaProizvodnja", "godisnjiOdmor", "xrechnungPostavke", "zastitaPostavke", "statistikaIsporuka", "potrosniPostavke"]);
 // Popisi koji se spremaju SAMO ciljano (PUT /api/<ključ>/patch): zastarjeli preglednik ne smije cijelim popisom prepisati uputnice (brojevi, snimke
 // izdanih uputnica) ni osobne podatke radnika. Ostalo (zastitaPostavke) se sprema kao cijeli objekt.
 // Potrošni materijal (artikli i odgovorna osoba): stanje mijenjaju samo rute /api/potrosni/* i kiosk, nikad cijeli popis iz preglednika (vidi potrosni-rute.js).
@@ -1871,6 +1872,20 @@ app.get("/api/data/:key", autentikacija, async (req, res) => {
 // koji nemaju vlastiti zapis u poProjektima; projekt s vlastitim zapisom koristi njega. Promjena zadanog normativa NIKAD ne mijenja postojeće projekte:
 // prije promjene svaki projekt po normativu koji još nema vlastiti normativ "zamrzava" se na dosadašnjim vrijednostima (ista transakcija).
 // To vrijedi i za stare preglednike koji cijeli normativ spremaju običnim PUT /api/data/normativi (poProjektima im ne treba, ostaje u bazi).
+// Cjenik rada za ponude za laser: samo poznata polja, brojevi ≥ 0, dodatak najviše 100 %.
+const POLJA_CJENIKA_LASERA = ["plocastiEurH", "pripremaPlocastiEurH", "cijevniEurH", "pripremaCijevniEurH", "savijanjeEurH", "dodatakPct"];
+function provjeriCjenikLasera(c) {
+  if (!c || typeof c !== "object" || Array.isArray(c)) return "Neispravan cjenik.";
+  for (const k of Object.keys(c)) if (!POLJA_CJENIKA_LASERA.includes(k)) return `Nepoznato polje cjenika: ${k}.`;
+  for (const k of POLJA_CJENIKA_LASERA) {
+    if (c[k] === undefined) continue;
+    const v = c[k];
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return "Satnice i dodatak moraju biti brojevi veći ili jednaki 0.";
+  }
+  if (c.dodatakPct !== undefined && c.dodatakPct > 100) return "Dodatak može biti najviše 100 %.";
+  return null;
+}
+
 function provjeriNormativ(n) {
   if (!n || typeof n !== "object" || !Array.isArray(n.grupe) || n.grupe.length === 0) return "Neispravan normativ.";
   for (const g of n.grupe) {
@@ -1967,6 +1982,10 @@ app.put("/api/data/:key", autentikacija, async (req, res, next) => {
       client.release();
     }
     return res.json({ ok: true });
+  }
+  if (req.params.key === "cjenikLasera") {
+    const greska = provjeriCjenikLasera(req.body);
+    if (greska) return res.status(400).json({ error: greska });
   }
   // Ponude, narudžbe kupaca, podloge, kapaciteti, katalog i dodaci na plaću iz preglednika sa starom verzijom aplikacije (cijeli popis): zapisi koji su na poslužitelju,
   // a nema ih u poslanom popisu, ostaju — nova verzija briše samo izričito, preko /api/<ključ>/patch (remove).
