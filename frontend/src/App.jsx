@@ -31,6 +31,9 @@ import { napraviPdfNesukladnosti } from "./pdfNesukladnosti";
 import { imaTermine, sortiraniTermini, rokIzTermina, stanjaTermina, projektSEfektivnimRokom, rokoviDijelova, posloviPoTerminima, redoviKalendara, grupirajPoTjednima, pocetakTjedna, dodajDane as dodajDaneISO } from "./terminiIsporuke";
 import { fakturiranjeOtpremnice, otpremniceZaObracun, redoviPodloge, obuhvatPodloge } from "./podlogeZaFakturu";
 import { porukaZaStatus } from "./porukaSpremanja";
+import { razlikaGodisnjeg, primijeniRazlikuGodisnjeg } from "./godisnjiPatch";
+import { stavkeBezMase, prijedlogMase, provjeriPorezniBroj } from "./kvalitetaPodataka";
+import { DANA_ZA_PODSJETNIK, RAZLOZI_ODBIJANJA, danaCekanja, cekajuOdgovor, sNovimStatusom, zadnjiBrojUsluge } from "./ponudeStatus";
 // Tekst poruke za odbijeno spremanje (pročita { error } iz odgovora poslužitelja).
 const porukaNeuspjelogSpremanja = async (res, opca) => porukaZaStatus(res.status, (await res.json().catch(() => ({})))?.error, opca);
 import { slobodneIsporuke, dvostrukeIsporuke, pripremiStavkeNormativa, prekoNarucenogPoNarudzbi, ogranicenjeStavke, pocetnaKolicina, visakStavke, zatvoriIsporuke, vratiZatvoreneIsporuke } from "./otpremniceKontrola";
@@ -1420,6 +1423,49 @@ const StatusPonudeIzbor = ({ ponuda, onPromijeni, disabled }) => (disabled ? <Ba
   </select>
 ));
 
+// Razlog odbijanja ponude (obavezan uz status "Odbijena") — u obrascu ponude i ponude za laser.
+const RazlogOdbijanjaPolje = ({ form, setForm }) => (
+  <Field label="Razlog odbijanja">
+    <select className="select" value={form.razlogOdbijanja || ""} onChange={(e) => setForm({ ...form, razlogOdbijanja: e.target.value })}>
+      <option value="">— odaberi —</option>
+      {RAZLOZI_ODBIJANJA.map((r) => <option key={r} value={r}>{r}</option>)}
+    </select>
+    <input className="input" style={{ marginTop: 6 }} placeholder="Napomena (neobavezno), npr. „konkurencija 12 % jeftinija”" value={form.razlogOdbijanjaNapomena || ""} onChange={(e) => setForm({ ...form, razlogOdbijanjaNapomena: e.target.value })} />
+  </Field>
+);
+// Uz status u popisu ponuda: koliko dana "Poslana" čeka odgovor (crveno od 14 dana) ili razlog odbijanja.
+const PodStatusomPonude = ({ ponuda }) => {
+  const dana = danaCekanja(ponuda, todayISO());
+  if (dana !== null && dana >= 0) return <div style={{ fontSize: 10.5, marginTop: 2, color: dana >= DANA_ZA_PODSJETNIK ? "var(--rust)" : "var(--ink-faint)", fontWeight: dana >= DANA_ZA_PODSJETNIK ? 600 : 400 }}>čeka odgovor {dana} d</div>;
+  if (ponuda.status === "Odbijena" && ponuda.razlogOdbijanja) return <div style={{ fontSize: 10.5, marginTop: 2, color: "var(--ink-faint)", maxWidth: 160 }} title={ponuda.razlogOdbijanjaNapomena || ""}>{ponuda.razlogOdbijanja}{ponuda.razlogOdbijanjaNapomena ? " …" : ""}</div>;
+  return null;
+};
+
+// Traka iznad popisa ponuda: poslane ponude bez odgovora dulje od 14 dana (nazvati kupca) i, kod lasera, prihvaćene ponude bez projekta.
+const PodsjetnikPonuda = ({ ponude, kupacNaziv, bezProjekta = [] }) => {
+  const cekaju = cekajuOdgovor(ponude, todayISO());
+  if (!cekaju.length && !bezProjekta.length) return null;
+  const oznaka = { display: "inline-block", padding: "2px 8px", margin: "2px 6px 2px 0", borderRadius: 4, background: "var(--surface-alt)", border: "1px solid var(--line)", fontSize: 12 };
+  return (
+    <div className="card" style={{ padding: "10px 14px", marginBottom: 12, borderLeft: "3px solid var(--accent)" }}>
+      {cekaju.length > 0 && (
+        <div style={{ marginBottom: bezProjekta.length ? 8 : 0 }}>
+          <strong style={{ fontSize: 13 }}>Čeka odgovor kupca dulje od {DANA_ZA_PODSJETNIK} dana: {cekaju.length}</strong>
+          <span style={{ fontSize: 11.5, color: "var(--ink-faint)", marginLeft: 8 }}>javiti se kupcu, pa postaviti Prihvaćena ili Odbijena (s razlogom)</span>
+          <div style={{ marginTop: 4 }}>{cekaju.map(({ ponuda: p, dana }) => <span key={p.id} style={oznaka}><span className="f-mono">{p.broj}</span> · {kupacNaziv(p.kupacId)} · <strong>{dana} d</strong></span>)}</div>
+        </div>
+      )}
+      {bezProjekta.length > 0 && (
+        <div>
+          <strong style={{ fontSize: 13 }}>Prihvaćene bez projekta: {bezProjekta.length}</strong>
+          <span style={{ fontSize: 11.5, color: "var(--ink-faint)", marginLeft: 8 }}>„Pretvori u projekt” u retku ponude otvara projekt RN 40-04-… (trošak i sati se tek tada vežu uz posao)</span>
+          <div style={{ marginTop: 4 }}>{bezProjekta.map((p) => <span key={p.id} style={oznaka}><span className="f-mono">{p.broj}</span> · {kupacNaziv(p.kupacId)}</span>)}</div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 /* ============================== SEED DATA ============================== */
 
 // Kvaliteta materijala — korisnički uređivana lista (Skladište → Kvaliteta materijala), spremljena
@@ -2740,7 +2786,7 @@ export default function App() {
       body: JSON.stringify({ upsert, remove, ...(redoslijed ? { redoslijed } : {}) }),
     }).then(async (res) => {
       if (!res.ok) {
-        const opca = { programiRezanja: "Greška pri spremanju programa rezanja.", cmr: "Greška pri spremanju CMR-a.", slobodniZadaci: "Greška pri spremanju zadatka.", radniNalozi: "Greška pri spremanju radnog naloga.", materijali: "Greška pri spremanju materijala.", rezervacije: "Greška pri spremanju rezervacija.", maticnaKnjiga: "Greška pri spremanju matične knjige.", upitiTransporta: "Greška pri spremanju upita za transport.", narudzbeTransporta: "Greška pri spremanju narudžbe za transport.", narudzbenice: "Greška pri spremanju narudžbenice.", satiPoNalogu: "Greška pri spremanju sati.", ponude: "Greška pri spremanju ponude.", ponudeLasera: "Greška pri spremanju ponude za laser.", izdatnice: "Greška pri spremanju izdatnice.", narudzbe: "Greška pri spremanju narudžbe kupca.", podlogeZaFakturu: "Greška pri spremanju podloge za fakturu." }[kljuc] || "Greška pri spremanju otpremnice.";
+        const opca = { programiRezanja: "Greška pri spremanju programa rezanja.", cmr: "Greška pri spremanju CMR-a.", slobodniZadaci: "Greška pri spremanju zadatka.", radniNalozi: "Greška pri spremanju radnog naloga.", materijali: "Greška pri spremanju materijala.", rezervacije: "Greška pri spremanju rezervacija.", maticnaKnjiga: "Greška pri spremanju matične knjige.", upitiTransporta: "Greška pri spremanju upita za transport.", narudzbeTransporta: "Greška pri spremanju narudžbe za transport.", narudzbenice: "Greška pri spremanju narudžbenice.", satiPoNalogu: "Greška pri spremanju sati.", ponude: "Greška pri spremanju ponude.", ponudeLasera: "Greška pri spremanju ponude za laser.", izdatnice: "Greška pri spremanju izdatnice.", narudzbe: "Greška pri spremanju narudžbe kupca.", podlogeZaFakturu: "Greška pri spremanju podloge za fakturu.", kapacitetiDana: "Greška pri spremanju kapaciteta stroja.", katalogProfila: "Greška pri spremanju kataloga profila.", doplaciPlaca: "Greška pri spremanju dodatka na plaću." }[kljuc] || "Greška pri spremanju otpremnice.";
         const poruka = await porukaNeuspjelogSpremanja(res, opca);
         showToast(poruka, 9000);
         // Prikaz se vraća na stvarno stanje u bazi (lokalno je izmjena već prikazana, a nije spremljena).
@@ -2750,6 +2796,28 @@ export default function App() {
       const data = await res.json();
       setDb((prev) => ({ ...prev, [kljuc]: data[kljuc], ...(data.projekti ? { projekti: data.projekti } : {}) }));
       (data.promijenjeniBrojevi || []).forEach((p) => showToast(`Broj ${p.staro} je već bio zauzet — spremljeno kao ${p.novo}.`));
+      return { ok: true };
+    }).catch(() => { showToast("Promjena NIJE spremljena — provjeri internetsku vezu.", 9000); return { ok: false, greska: "Promjena NIJE spremljena — provjeri internetsku vezu." }; });
+  };
+
+  // Godišnji odmor: šalju se samo promijenjena polja (godina / zaposlenik), poslužitelj ih upisuje u trenutno stanje — vidi godisnjiPatch.js.
+  const patchGodisnji = (novo) => {
+    const promjene = razlikaGodisnjeg(db.godisnjiOdmor, novo);
+    if (promjene.length === 0) return Promise.resolve({ ok: true });
+    setDb((prev) => ({ ...prev, godisnjiOdmor: primijeniRazlikuGodisnjeg(prev.godisnjiOdmor, promjene) }));
+    return fetch(`${API_URL}/api/godisnjiOdmor/patch`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("erp_token")}` },
+      body: JSON.stringify({ promjene }),
+    }).then(async (res) => {
+      if (!res.ok) {
+        const poruka = await porukaNeuspjelogSpremanja(res, "Greška pri spremanju godišnjeg odmora.");
+        showToast(poruka, 9000);
+        refetchKljuc("godisnjiOdmor").catch(() => {});
+        return { ok: false, greska: poruka };
+      }
+      const data = await res.json();
+      setDb((prev) => ({ ...prev, godisnjiOdmor: data.godisnjiOdmor }));
       return { ok: true };
     }).catch(() => { showToast("Promjena NIJE spremljena — provjeri internetsku vezu.", 9000); return { ok: false, greska: "Promjena NIJE spremljena — provjeri internetsku vezu." }; });
   };
@@ -2775,7 +2843,8 @@ export default function App() {
 
   // dodatnaZaglavlja: npr. razlog korekcije za povijest korekcija (X-Korekcija-Razlog, X-Korekcija-Zaposlenik — vidi poslužitelj).
   const update = (key, newArr, dodatnaZaglavlja = {}) => {
-    if (key === "otpremnice" || key === "cmr" || key === "slobodniZadaci" || key === "radniNalozi" || key === "materijali" || key === "rezervacije" || key === "maticnaKnjiga" || key === "upitiTransporta" || key === "narudzbeTransporta" || key === "narudzbenice" || key === "satiPoNalogu" || key === "ponude" || key === "ponudeLasera" || key === "programiRezanja" || key === "izdatnice" || key === "narudzbe" || key === "podlogeZaFakturu") { return patchOtpremnice(newArr, key); }
+    if (key === "otpremnice" || key === "cmr" || key === "slobodniZadaci" || key === "radniNalozi" || key === "materijali" || key === "rezervacije" || key === "maticnaKnjiga" || key === "upitiTransporta" || key === "narudzbeTransporta" || key === "narudzbenice" || key === "satiPoNalogu" || key === "ponude" || key === "ponudeLasera" || key === "programiRezanja" || key === "izdatnice" || key === "narudzbe" || key === "podlogeZaFakturu" || key === "kapacitetiDana" || key === "katalogProfila" || key === "doplaciPlaca") { return patchOtpremnice(newArr, key); }
+    if (key === "godisnjiOdmor") return patchGodisnji(newArr);
     setDb((prev) => ({ ...prev, [key]: newArr }));
     // Poslužitelj može odbiti spremanje (istekla prijava, nema ovlaštenja, greška): prije se to nije vidjelo, pa je korisnik mislio da je
     // spremljeno. Sada se pokaže poruka, a prikaz se vrati na ono što je stvarno u bazi.
@@ -10678,6 +10747,9 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
 
   const spremi = () => {
     if (!form.broj.trim()) { showToast("Unesi broj narudžbe kupca."); return; }
+    // Masa je obavezna (otpremnice, CMR i statistika isporuka računaju težinu iz nje); usluge i transport označe se "bez mase".
+    const bezMase = stavkeBezMase(form.stavke);
+    if (bezMase.length) { showToast(`Upiši masu (kg/kom) za ${bezMase.length === 1 ? "stavku" : "stavke"} ${bezMase.join(", ")} — ili označi „bez mase” ako je usluga ili transport.`, 7000); return; }
     const payload = { ...form, stavke: form.stavke.map((s) => ({ ...s, cijena: Number(s.cijena) || 0, cijenaKg: Number(s.cijenaKg) || 0 })) };
     if (form.id) update("narudzbe", db.narudzbe.map((n) => (n.id === form.id ? payload : n)));
     else update("narudzbe", [...db.narudzbe, { ...payload, id: uid("nar") }]);
@@ -10723,7 +10795,16 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
                 <td><input className="input" style={{ padding: "5px 8px" }} value={s.naziv} onChange={(e) => azurirajStavku(i, { naziv: e.target.value })} /></td>
                 <td><input className="input" style={{ padding: "5px 8px" }} value={s.jm} onChange={(e) => azurirajStavku(i, { jm: e.target.value })} /></td>
                 <td><input className="input f-mono" type="number" step="1" style={{ padding: "5px 8px" }} value={s.kolicina || 0} onChange={(e) => azurirajStavku(i, { kolicina: e.target.value })} /></td>
-                <td><input className="input f-mono" type="number" step="0.1" style={{ padding: "5px 8px" }} value={s.masaJed || 0} onChange={(e) => azurirajStavku(i, { masaJed: e.target.value })} /></td>
+                <td>
+                  <input className="input f-mono" type="number" step="0.1" style={{ padding: "5px 8px", ...(!s.bezMase && !(Number(s.masaJed) > 0) ? { borderColor: "var(--rust)" } : {}) }} disabled={!!s.bezMase} value={s.bezMase ? "" : (s.masaJed || 0)} onChange={(e) => azurirajStavku(i, { masaJed: e.target.value })} />
+                  {!s.bezMase && !(Number(s.masaJed) > 0) && (() => {
+                    const p = prijedlogMase(s, db.narudzbe, form.id);
+                    return p ? <button type="button" className="btn-link" style={{ fontSize: 10.5, display: "block", marginTop: 2, background: "none", border: "none", padding: 0, color: "var(--steel)", cursor: "pointer", textAlign: "left" }} title={`Masa s iste stavke u narudžbi ${p.broj}`} onClick={() => azurirajStavku(i, { masaJed: p.masa })}>prijedlog {String(p.masa).replace(".", ",")} kg</button> : null;
+                  })()}
+                  <label style={{ display: "flex", alignItems: "center", gap: 3, fontSize: 10.5, color: "var(--ink-faint)", marginTop: 2, whiteSpace: "nowrap" }} title="Usluga, transport i sl. — stavka nema težinu">
+                    <input type="checkbox" checked={!!s.bezMase} onChange={(e) => azurirajStavku(i, e.target.checked ? { bezMase: true, masaJed: 0 } : { bezMase: false })} />bez mase
+                  </label>
+                </td>
                 <td>
                   <div style={{ display: "flex", gap: 4 }}>
                     <select className="select" style={{ padding: "5px 2px", fontSize: 11, width: 58 }} value={s.nacinCijene || "rucno"} onChange={(e) => azurirajStavku(i, { nacinCijene: e.target.value })}>
@@ -13794,6 +13875,7 @@ function PonudaLaseraModal({ form, setForm, db, onSave, onClose, onRevizija }) {
       </div>
       <div style={{ display: "flex", gap: 24, alignItems: "flex-end", flexWrap: "wrap" }}>
         <Field label="Status"><select className="select" style={{ maxWidth: 220 }} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>{STATUSI_PONUDE.map((s) => <option key={s}>{s}</option>)}</select></Field>
+        {form.status === "Odbijena" && <RazlogOdbijanjaPolje form={form} setForm={setForm} />}
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, paddingBottom: 14, cursor: "pointer" }}>
           <input type="checkbox" checked={!!form.sPdv} onChange={(e) => setForm({ ...form, sPdv: e.target.checked })} />
           Na ispisu obračunaj PDV
@@ -14680,15 +14762,19 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   const vratiUAktivne = (projekt) => promijeniStatusProjekta(projekt, projekt.statusPrijeZavrsetka || "U izradi", "Projekt vraćen u aktivne.");
   const savePon = () => {
     if (!ponForm.naziv.trim()) return;
-    if (ponForm.id) update("ponude", db.ponude.map((p) => (p.id === ponForm.id ? ponForm : p)));
-    else update("ponude", [...db.ponude, { ...ponForm, id: uid("pon") }]);
+    const zaSpremiti = pripremiPonuduZaSpremanje(ponForm, ponForm.id ? db.ponude.find((p) => p.id === ponForm.id) : null);
+    if (!zaSpremiti) return;
+    if (ponForm.id) update("ponude", db.ponude.map((p) => (p.id === ponForm.id ? zaSpremiti : p)));
+    else update("ponude", [...db.ponude, { ...zaSpremiti, id: uid("pon") }]);
     setModal(null);
     showToast("Ponuda spremljena.");
   };
   const saveLaser = () => {
     if (!laserForm.naziv.trim()) return;
-    if (laserForm.id) update("ponudeLasera", db.ponudeLasera.map((p) => (p.id === laserForm.id ? laserForm : p)));
-    else update("ponudeLasera", [...db.ponudeLasera, { ...laserForm, id: uid("las") }]);
+    const zaSpremiti = pripremiPonuduZaSpremanje(laserForm, laserForm.id ? db.ponudeLasera.find((p) => p.id === laserForm.id) : null);
+    if (!zaSpremiti) return;
+    if (laserForm.id) update("ponudeLasera", db.ponudeLasera.map((p) => (p.id === laserForm.id ? zaSpremiti : p)));
+    else update("ponudeLasera", [...db.ponudeLasera, { ...zaSpremiti, id: uid("las") }]);
     setModal(null);
     showToast("Ponuda za laser spremljena.");
   };
@@ -14728,11 +14814,25 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     showToast(`Ponuda za laser kopirana kao ${kopija.broj}.`);
   };
   // Promjena statusa izravno iz popisa (bez otvaranja ponude); sprema se po ponudi (patch), kao i ostale izmjene ponuda.
-  const promijeniStatusPonude = (ponuda, status, laser = false) => {
+  // "Odbijena" prvo pita za razlog (prozor odbijanje); "Poslana" bilježi datum slanja za podsjetnik nakon 14 dana (ponudeStatus.js).
+  const [odbijanje, setOdbijanje] = useState(null); // { ponuda, laser, razlog, napomena }
+  const promijeniStatusPonude = (ponuda, status, laser = false, razlog = null) => {
     if (!status || status === ponuda.status) return;
+    if (status === "Odbijena" && !razlog) { setOdbijanje({ ponuda, laser, razlog: "", napomena: "" }); return; }
     const kljuc = laser ? "ponudeLasera" : "ponude";
-    update(kljuc, (db[kljuc] || []).map((p) => (p.id === ponuda.id ? { ...p, status } : p)));
+    update(kljuc, (db[kljuc] || []).map((p) => (p.id === ponuda.id ? sNovimStatusom(p, status, todayISO(), razlog) : p)));
     showToast(`Ponuda ${ponuda.broj}: status „${status}“.`);
+  };
+  const potvrdiOdbijanje = () => {
+    if (!odbijanje.razlog) { showToast("Odaberi razlog odbijanja."); return; }
+    promijeniStatusPonude(odbijanje.ponuda, "Odbijena", odbijanje.laser, { razlog: odbijanje.razlog, napomena: odbijanje.napomena.trim() });
+    setOdbijanje(null);
+  };
+  // Obrazac ponude: status promijenjen u obrascu dobiva iste datume kao promjena iz popisa; za "Odbijena" razlog je obavezan.
+  const pripremiPonuduZaSpremanje = (forma, postojeca) => {
+    if (forma.status === "Odbijena" && !forma.razlogOdbijanja) { showToast("Odaberi razlog odbijanja ponude."); return null; }
+    if (!postojeca || postojeca.status === forma.status) return forma;
+    return sNovimStatusom({ ...forma, status: postojeca.status }, forma.status, todayISO(), forma.status === "Odbijena" ? { razlog: forma.razlogOdbijanja, napomena: forma.razlogOdbijanjaNapomena || "" } : null);
   };
   const saveCjenik = (novi) => {
     const cleaned = Object.fromEntries(Object.entries(novi).map(([k, v]) => [k, Number(v) || 0]));
@@ -14859,7 +14959,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   // Gumbi uz prihvaćenu ponudu bez projekta: novi projekt ili dodatak postojećem (tip: "standard" | "laser").
   const gumbiPrihvacene = (r, tip) => (
     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-      <Btn size="sm" icon={FolderInput} onClick={() => setPretvorba({ ponuda: r, tip, broj: "", naziv: r.naziv })}>Pretvori u projekt</Btn>
+      <Btn size="sm" icon={FolderInput} onClick={() => setPretvorba({ ponuda: r, tip, broj: tip === "laser" ? "RN 40-04-" : "", naziv: r.naziv })}>Pretvori u projekt</Btn>
       <Btn size="sm" variant="ghost" onClick={() => setPridruzivanje({ ponuda: r, tip, projektId: "", radim: false })}>Pridruži postojećem</Btn>
     </div>
   );
@@ -14868,6 +14968,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     const sifra = pretvorba.broj.trim();
     const naziv = pretvorba.naziv.trim();
     if (!sifra) { showToast("Upiši broj naloga."); return; }
+    if (/^RN\s*40-04-?\s*$/i.test(sifra)) { showToast("Dopiši broj usluge (RN 40-04-NN)."); return; }
     if (!naziv) { showToast("Upiši naziv projekta."); return; }
     if (db.projekti.some((p) => p.sifra.trim().toLowerCase() === sifra.toLowerCase())) { showToast(`Broj naloga ${sifra} je već iskorišten na drugom projektu.`); return; }
     if (pretvorba.tip === "laser") pretvoriUProjektLaser(pretvorba.ponuda, sifra, naziv);
@@ -14995,6 +15096,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
         </>
       )}
 
+      {tab === "ponude" && <PodsjetnikPonuda ponude={db.ponude} kupacNaziv={kupacNaziv} />}
       {tab === "ponude" && (
         <EntityPage
           title="" data={db.ponude}
@@ -15008,7 +15110,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
             { key: "kupac", label: "Kupac", render: (r) => kupacNaziv(r.kupacId) },
             { key: "sati", label: "Sati", render: (r) => <span className="f-mono">{fmtSatiPonude(izracunPonude(r, db.materijali, db.cjenikRada, db.katalogProfila, db.kvaliteteMaterijala).ukupnoSati)} h</span> },
             { key: "ukupno", label: "Vrijednost", render: (r) => <span className="f-mono">{fmtCurDec(izracunPonude(r, db.materijali, db.cjenikRada, db.katalogProfila, db.kvaliteteMaterijala).cijenaKonacna)}</span> },
-            { key: "status", label: "Status", render: (r) => <StatusPonudeIzbor ponuda={r} disabled={!mozePonude} onPromijeni={promijeniStatusPonude} /> },
+            { key: "status", label: "Status", render: (r) => <><StatusPonudeIzbor ponuda={r} disabled={!mozePonude} onPromijeni={promijeniStatusPonude} /><PodStatusomPonude ponuda={r} /></> },
             { key: "pdf", label: "", render: (r) => <Btn size="sm" icon={Eye} onClick={() => setPrintPonuda(r)}>PDF ponude</Btn> },
             { key: "email", label: "", render: (r) => <Btn size="sm" variant="ghost" icon={Mail} onClick={() => setSlanjePonude(r)}>E-mail kupcu</Btn> },
             { key: "kopiraj", label: "", render: (r) => <Btn size="sm" variant="ghost" icon={Copy} onClick={() => kopirajPonudu(r)}>Kopiraj</Btn> },
@@ -15023,6 +15125,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
         />
       )}
 
+      {tab === "laser" && <PodsjetnikPonuda ponude={db.ponudeLasera} kupacNaziv={kupacNaziv} bezProjekta={db.ponudeLasera.filter((p) => p.status === "Prihvaćena" && !(p.projektId && db.projekti.some((x) => x.id === p.projektId)))} />}
       {tab === "laser" && (
         <EntityPage
           title="" data={db.ponudeLasera}
@@ -15035,7 +15138,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
             { key: "naziv", label: "Naziv posla" },
             { key: "kupac", label: "Kupac", render: (r) => kupacNaziv(r.kupacId) },
             { key: "ukupno", label: "Vrijednost", render: (r) => <span className="f-mono">{fmtCurDec(izracunPonudeLasera(r, db.kvaliteteMaterijala).cijenaKonacna)}</span> },
-            { key: "status", label: "Status", render: (r) => <StatusPonudeIzbor ponuda={r} disabled={!mozeLaser} onPromijeni={(p, s) => promijeniStatusPonude(p, s, true)} /> },
+            { key: "status", label: "Status", render: (r) => <><StatusPonudeIzbor ponuda={r} disabled={!mozeLaser} onPromijeni={(p, s) => promijeniStatusPonude(p, s, true)} /><PodStatusomPonude ponuda={r} /></> },
             { key: "pdf", label: "", render: (r) => <Btn size="sm" icon={Eye} onClick={() => setPrintLaser(r)}>PDF ponude</Btn> },
             { key: "email", label: "", render: (r) => <Btn size="sm" variant="ghost" icon={Mail} onClick={() => setSlanjeLasera(r)}>E-mail kupcu</Btn> },
             { key: "kopiraj", label: "", render: (r) => <Btn size="sm" variant="ghost" icon={Copy} onClick={() => kopirajLaser(r)}>Kopiraj</Btn> },
@@ -15105,6 +15208,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
               <Field label="Status"><select className="select" value={ponForm.status} onChange={(e) => setPonForm({ ...ponForm, status: e.target.value })}>{STATUSI_PONUDE.map((s) => <option key={s}>{s}</option>)}</select></Field>
+              {ponForm.status === "Odbijena" && <RazlogOdbijanjaPolje form={ponForm} setForm={setPonForm} />}
               <Field label="Izradio (potpis na ponudi)">
                 <select className="select" value={ponForm.izradioId || ""} onChange={(e) => setPonForm({ ...ponForm, izradioId: e.target.value })}>
                   <option value="">— odaberi —</option>
@@ -15211,7 +15315,26 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
           <Field label="Naziv projekta">
             <input className="input" value={pretvorba.naziv} onChange={(e) => setPretvorba({ ...pretvorba, naziv: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") potvrdiPretvorbu(); }} />
           </Field>
-          <p style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>Broj naloga je šifra pod kojom će se voditi projekt i svi njegovi radni nalozi (npr. RN 170-322/1, /2, …) — upiši ga po vašoj uobičajenoj numeraciji.</p>
+          {pretvorba.tip === "laser" ? (
+            <p style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>Usluge lasera vode se kao <span className="f-mono">RN 40-04-NN</span> — zadnji u ERP-u je <strong className="f-mono">RN 40-04-{zadnjiBrojUsluge(db.projekti)}</strong>. Ako posao već ima mapu „NN-…” u <em>RN 40-04_Usluge radione</em> na Z:, upiši njezin broj (most tada poveže tu mapu); inače prvi broj koji nema ni projekt ni mapu.</p>
+          ) : (
+            <p style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>Broj naloga je šifra pod kojom će se voditi projekt i svi njegovi radni nalozi (npr. RN 170-322/1, /2, …) — upiši ga po vašoj uobičajenoj numeraciji.</p>
+          )}
+        </Modal>
+      )}
+      {odbijanje && (
+        <Modal title={`Ponuda ${odbijanje.ponuda.broj} — odbijena`} onClose={() => setOdbijanje(null)}
+          footer={<><Btn onClick={() => setOdbijanje(null)}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={potvrdiOdbijanje}>Spremi</Btn></>}>
+          <Field label="Zašto je kupac odbio?">
+            <select className="select" autoFocus value={odbijanje.razlog} onChange={(e) => setOdbijanje({ ...odbijanje, razlog: e.target.value })}>
+              <option value="">— odaberi —</option>
+              {RAZLOZI_ODBIJANJA.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </Field>
+          <Field label="Napomena (neobavezno)">
+            <input className="input" placeholder="npr. „konkurencija 12 % jeftinija”, „rok 3 tjedna prekratak”" value={odbijanje.napomena} onChange={(e) => setOdbijanje({ ...odbijanje, napomena: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") potvrdiOdbijanje(); }} />
+          </Field>
+          <p style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>Razlog ostaje zapisan uz ponudu i vidi se u popisu ponuda — iz razloga se kasnije vidi gdje gubimo poslove (cijena, rok, konkurencija).</p>
         </Modal>
       )}
       {pridruzivanje && (() => {
@@ -19284,6 +19407,14 @@ function PartneriPage({ db, update, showToast, mojaPozicija }) {
   const openEdit = (row) => { setForm(row); setModal("edit"); };
   const save = () => {
     if (!form.naziv.trim()) return;
+    // Kupac: OIB (ili PDV ID stranog kupca) obavezan za novog kupca; kod izmjene se provjerava samo ako je promijenjen.
+    if (tab === "kupci") {
+      const prije = modal === "edit" ? (db.kupci.find((k) => k.id === form.id)?.oib || "") : null;
+      if (modal === "add" || (String(form.oib || "").trim() && form.oib !== prije)) {
+        const greska = provjeriPorezniBroj(form.oib, form.drzava);
+        if (greska) { showToast(greska, 7000); return; }
+      }
+    }
     if (modal === "add") update(key, [...db[key], { ...form, id: uid(tab === "kupci" ? "kup" : "dob") }]);
     else update(key, db[key].map((r) => (r.id === form.id ? form : r)));
     setModal(null);
@@ -19348,7 +19479,7 @@ function PartneriPage({ db, update, showToast, mojaPozicija }) {
             </>
           )}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-            <Field label="OIB"><input className="input f-mono" value={form.oib} onChange={(e) => setForm({ ...form, oib: e.target.value })} /></Field>
+            <Field label={tab === "kupci" ? "OIB / PDV ID (strani kupac)" : "OIB"}><input className="input f-mono" placeholder={tab === "kupci" ? "11 znamenki ili npr. DE123456789" : ""} value={form.oib} onChange={(e) => setForm({ ...form, oib: e.target.value })} /></Field>
             <Field label="Kontakt osoba"><input className="input" value={form.kontaktOsoba} onChange={(e) => setForm({ ...form, kontaktOsoba: e.target.value })} /></Field>
             <Field label="Telefon"><input className="input" value={form.telefon} onChange={(e) => setForm({ ...form, telefon: e.target.value })} /></Field>
             <Field label="E-mail"><input className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
