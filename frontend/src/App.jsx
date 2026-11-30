@@ -30,6 +30,9 @@ import { ZAVRSNI_NS, IZVORI_NS, MJERE_NS, BOJA_STATUSA_NS, prazniPodaciNs, novaA
 import { napraviPdfNesukladnosti } from "./pdfNesukladnosti";
 import { imaTermine, sortiraniTermini, rokIzTermina, stanjaTermina, projektSEfektivnimRokom, rokoviDijelova, posloviPoTerminima, redoviKalendara, grupirajPoTjednima, pocetakTjedna, dodajDane as dodajDaneISO } from "./terminiIsporuke";
 import { fakturiranjeOtpremnice, otpremniceZaObracun, redoviPodloge, obuhvatPodloge } from "./podlogeZaFakturu";
+import { porukaZaStatus } from "./porukaSpremanja";
+// Tekst poruke za odbijeno spremanje (pročita { error } iz odgovora poslužitelja).
+const porukaNeuspjelogSpremanja = async (res, opca) => porukaZaStatus(res.status, (await res.json().catch(() => ({})))?.error, opca);
 import { slobodneIsporuke, dvostrukeIsporuke, pripremiStavkeNormativa, prekoNarucenogPoNarudzbi, ogranicenjeStavke, pocetnaKolicina, visakStavke, zatvoriIsporuke, vratiZatvoreneIsporuke } from "./otpremniceKontrola";
 import { VRSTE_PREGLEDA, SKOLSKE_SPREME, KUCICE, TERETI, OCJENA_ZADANO, prazniTereti, prazanPredlozak, predlosciIzProcjene, nazivVrste, ocistiOib, provjeriOib, parsirajTocke, formatirajTocke, godineUGodineMjesece, zadnjiPregled, sljedeciPregled, statusRoka, sljedeciRedniBroj, trebaPocetniBroj, nazivDatotekeUputnice, nedostajuciPodaci, izradiPoljaUputnice, provjeriUputnicu, imePrezime } from "./zastitaNaRadu";
 
@@ -2679,6 +2682,7 @@ export default function App() {
     } catch { showToast("Greška pri spremanju — provjeri internetsku vezu."); }
   };
   const dbRef = useRef(null);
+  const toastTimer = useRef(null);
   useEffect(() => { dbRef.current = db; }, [db]);
   useEffect(() => {
     if (!prijavljenId || potrebnaPrijava) { poznateObavijesti.current = null; setObavijesti([]); return undefined; }
@@ -2736,18 +2740,18 @@ export default function App() {
       body: JSON.stringify({ upsert, remove, ...(redoslijed ? { redoslijed } : {}) }),
     }).then(async (res) => {
       if (!res.ok) {
-        const podaci = await res.json().catch(() => ({}));
-        const opca = { programiRezanja: "Greška pri spremanju programa rezanja.", cmr: "Greška pri spremanju CMR-a.", slobodniZadaci: "Greška pri spremanju zadatka.", radniNalozi: "Greška pri spremanju radnog naloga.", materijali: "Greška pri spremanju materijala.", rezervacije: "Greška pri spremanju rezervacija.", maticnaKnjiga: "Greška pri spremanju matične knjige.", upitiTransporta: "Greška pri spremanju upita za transport.", narudzbeTransporta: "Greška pri spremanju narudžbe za transport.", narudzbenice: "Greška pri spremanju narudžbenice.", satiPoNalogu: "Greška pri spremanju sati.", ponude: "Greška pri spremanju ponude.", ponudeLasera: "Greška pri spremanju ponude za laser.", izdatnice: "Greška pri spremanju izdatnice." }[kljuc] || "Greška pri spremanju otpremnice.";
-        const poruka = res.status === 409 && podaci.error ? podaci.error : opca;
-        showToast(poruka);
-        if (res.status === 409) { refetchKljuc(kljuc).catch(() => {}); if (kljuc === "otpremnice") refetchKljuc("projekti").catch(() => {}); }
+        const opca = { programiRezanja: "Greška pri spremanju programa rezanja.", cmr: "Greška pri spremanju CMR-a.", slobodniZadaci: "Greška pri spremanju zadatka.", radniNalozi: "Greška pri spremanju radnog naloga.", materijali: "Greška pri spremanju materijala.", rezervacije: "Greška pri spremanju rezervacija.", maticnaKnjiga: "Greška pri spremanju matične knjige.", upitiTransporta: "Greška pri spremanju upita za transport.", narudzbeTransporta: "Greška pri spremanju narudžbe za transport.", narudzbenice: "Greška pri spremanju narudžbenice.", satiPoNalogu: "Greška pri spremanju sati.", ponude: "Greška pri spremanju ponude.", ponudeLasera: "Greška pri spremanju ponude za laser.", izdatnice: "Greška pri spremanju izdatnice.", narudzbe: "Greška pri spremanju narudžbe kupca.", podlogeZaFakturu: "Greška pri spremanju podloge za fakturu." }[kljuc] || "Greška pri spremanju otpremnice.";
+        const poruka = await porukaNeuspjelogSpremanja(res, opca);
+        showToast(poruka, 9000);
+        // Prikaz se vraća na stvarno stanje u bazi (lokalno je izmjena već prikazana, a nije spremljena).
+        refetchKljuc(kljuc).catch(() => {}); if (kljuc === "otpremnice") refetchKljuc("projekti").catch(() => {});
         return { ok: false, greska: poruka };
       }
       const data = await res.json();
       setDb((prev) => ({ ...prev, [kljuc]: data[kljuc], ...(data.projekti ? { projekti: data.projekti } : {}) }));
       (data.promijenjeniBrojevi || []).forEach((p) => showToast(`Broj ${p.staro} je već bio zauzet — spremljeno kao ${p.novo}.`));
       return { ok: true };
-    }).catch(() => { showToast("Greška pri spremanju — provjeri internetsku vezu."); return { ok: false, greska: "Greška pri spremanju — provjeri internetsku vezu." }; });
+    }).catch(() => { showToast("Promjena NIJE spremljena — provjeri internetsku vezu.", 9000); return { ok: false, greska: "Promjena NIJE spremljena — provjeri internetsku vezu." }; });
   };
 
   // Matični brojevi se dodjeljuju na poslužitelju (od 3700, bez dupliciranja), pa se kod zaprimanja
@@ -2771,13 +2775,19 @@ export default function App() {
 
   // dodatnaZaglavlja: npr. razlog korekcije za povijest korekcija (X-Korekcija-Razlog, X-Korekcija-Zaposlenik — vidi poslužitelj).
   const update = (key, newArr, dodatnaZaglavlja = {}) => {
-    if (key === "otpremnice" || key === "cmr" || key === "slobodniZadaci" || key === "radniNalozi" || key === "materijali" || key === "rezervacije" || key === "maticnaKnjiga" || key === "upitiTransporta" || key === "narudzbeTransporta" || key === "narudzbenice" || key === "satiPoNalogu" || key === "ponude" || key === "ponudeLasera" || key === "programiRezanja" || key === "izdatnice") { return patchOtpremnice(newArr, key); }
+    if (key === "otpremnice" || key === "cmr" || key === "slobodniZadaci" || key === "radniNalozi" || key === "materijali" || key === "rezervacije" || key === "maticnaKnjiga" || key === "upitiTransporta" || key === "narudzbeTransporta" || key === "narudzbenice" || key === "satiPoNalogu" || key === "ponude" || key === "ponudeLasera" || key === "programiRezanja" || key === "izdatnice" || key === "narudzbe" || key === "podlogeZaFakturu") { return patchOtpremnice(newArr, key); }
     setDb((prev) => ({ ...prev, [key]: newArr }));
+    // Poslužitelj može odbiti spremanje (istekla prijava, nema ovlaštenja, greška): prije se to nije vidjelo, pa je korisnik mislio da je
+    // spremljeno. Sada se pokaže poruka, a prikaz se vrati na ono što je stvarno u bazi.
     fetch(`${API_URL}/api/data/${key}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("erp_token")}`, ...dodatnaZaglavlja },
       body: JSON.stringify(newArr),
-    }).catch(() => showToast("Greška pri spremanju — provjeri internetsku vezu."));
+    }).then(async (res) => {
+      if (res.ok) return;
+      showToast(await porukaNeuspjelogSpremanja(res), 9000);
+      refetchKljuc(key).catch(() => {});
+    }).catch(() => showToast("Promjena NIJE spremljena — provjeri internetsku vezu.", 9000));
   };
 
   // Ciljana izmjena evidencijaRada — za razliku od update(), ne šalje CIJELI (potencijalno
@@ -2988,7 +2998,8 @@ export default function App() {
     }
   };
 
-  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 2600); };
+  // trajanje: poruke o neuspjelom spremanju ostaju dulje. Nova poruka poništava odbrojavanje prethodne (inače bi je stari brojač prerano sakrio).
+  const showToast = (msg, trajanje = 2600) => { setToast(msg); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(null), trajanje); };
 
   const urlParametri = new URLSearchParams(window.location.search);
   // ?kiosk=1 = evidencija dolaska/odlaska (s tipkom Potrošni materijal); ?kiosk=potrosni = zaslon SAMO za potrošni materijal (tablet u skladištu):
@@ -15532,7 +15543,9 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
   const toggleRed = (kljuc) => setIskljuceno((prev) => (prev.includes(kljuc) ? prev.filter((x) => x !== kljuc) : [...prev, kljuc]));
   const sviRedoviUkljuceni = brojIskljucenih === 0;
 
-  const spremi = () => {
+  const [sprema, setSprema] = useState(false);
+  const spremi = async () => {
+    if (sprema) return;
     if (!projekt) { showToast("Odaberi projekt."); return; }
     if (odabraneOtp.length === 0) { showToast("Odaberi barem jednu otpremnicu."); return; }
     if (obuhvat.otpremniceIds.length === 0) { showToast("Označi barem jednu stavku s otpremnica."); return; }
@@ -15544,13 +15557,18 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
       narudzbaId: prvaOtp?.narudzbaId || narudzba?.id || null,
       datum, vorkasa: Number(vorkasa) || 0, stavke, zbroj, zaPlatiti,
     };
-    update("podlogeZaFakturu", [...db.podlogeZaFakturu, nova]);
+    // Poslužitelj odbija podlogu čija je stavka otpremnice već u drugoj podlozi (npr. netko ju je upravo izradio u drugom prozoru) — tada
+    // obrazac ostaje otvoren s porukom, a popis podloga se osvježi.
+    setSprema(true);
+    const rez = await update("podlogeZaFakturu", [...db.podlogeZaFakturu, nova]);
+    setSprema(false);
+    if (rez && rez.ok === false) return;
     showToast(brojIskljucenih ? `Podloga za fakturu kreirana. Odznačene stavke (${brojIskljucenih}) ostaju za sljedeću podlogu.` : "Podloga za fakturu kreirana.");
     onClose();
   };
 
   return (
-    <Modal wide title="Nova podloga za fakturu" onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={spremi}>Kreiraj podlogu</Btn></>}>
+    <Modal wide title="Nova podloga za fakturu" onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={spremi} disabled={sprema}>{sprema ? "Spremam…" : "Kreiraj podlogu"}</Btn></>}>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
         <Field label="Projekt">
           <select className="select" value={projektId} onChange={(e) => { setProjektId(e.target.value); setOdabraneOtpId(zaObracunProjekta(e.target.value)); setIskljuceno([]); }}>
