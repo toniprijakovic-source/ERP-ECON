@@ -420,6 +420,21 @@ const izracunPonude = (ponuda, materijali, cjenikRadaZadani, katalog = [], kvali
    dodaju se nakon toga bez dodatka (isto kao u predlošku iz kojeg je ovo preuzeto — Excel
    kalkulacija laserskog rezanja). */
 const prazniCjenikLasera = () => ({ plocastiEurH: 150, pripremaPlocastiEurH: 40, cijevniEurH: 250, pripremaCijevniEurH: 150, savijanjeEurH: 40, dodatakPct: 10 });
+// Cjenik rada za ponude za laser (ključ cjenikLasera, gumb "Cjenik rada" na kartici Ponude - Laser) — zaseban i neovisan o cjeniku običnih ponuda
+// (cjenikRada). Nova ponuda za laser preuzima satnice iz njega; spremljena ponuda zadržava svoje, pa promjena cjenika ne mijenja postojeće ponude.
+const POLJA_CJENIKA_LASERA = [
+  { key: "plocastiEurH", label: "Pločasti laser (€/h)" }, { key: "pripremaPlocastiEurH", label: "Priprema pločasti (€/h)" },
+  { key: "cijevniEurH", label: "Cijevni laser (€/h)" }, { key: "pripremaCijevniEurH", label: "Priprema cijevni (€/h)" },
+  { key: "savijanjeEurH", label: "Savijanje (€/h)" }, { key: "dodatakPct", label: "Dodatak (%)" },
+];
+const zadaniCjenikLasera = (cjenikLasera) => {
+  const c = prazniCjenikLasera();
+  POLJA_CJENIKA_LASERA.forEach(({ key }) => {
+    const v = cjenikLasera?.[key];
+    if (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0) c[key] = Number(v);
+  });
+  return c;
+};
 
 // Savijanje ponude za laser: popis redaka { id, opis, brojPregiba, minPoKom } (trošak = pregiba × min po komadu ÷ 60 × €/h savijanja). Stare ponude imaju
 // jedan zapis savijanje { brojPregiba, minPoKom } — čita se kao jedan redak bez opisa (bez migracije baze, cijena ostaje ista); čim se ponuda spremi iz
@@ -1667,7 +1682,7 @@ const generirajRfidKod = (ime, prezime, postojeciKodovi) => {
 };
 
 // Namjerno nema ključeva Zaštite na radu (osobni i zdravstveni podaci) ni prijedloga — ne idu u ručni izvoz; pokrivaju ih sigurnosne kopije poslužitelja.
-const STORAGE_KEYS = ["kupci", "dobavljaci", "materijali", "projekti", "narudzbenice", "ponude", "radniNalozi", "fakture", "cjenikRada", "katalogProfila", "pozicijeZaposlenika", "zaposlenici", "standardniZadaci", "programiRezanja", "kapacitetiDana", "postavkeTvrtke", "upitiNabave", "radniCentri", "evidencijaRada", "narudzbe", "otpremnice", "podlogeZaFakturu", "normativi", "postavkePlaca", "praznici", "kvaliteteMaterijala", "ponudeLasera", "doplaciPlaca", "satiPoNalogu", "izdatnice", "cmr", "slobodniZadaci", "planProizvodnje", "nedovrsenaProizvodnja", "rezervacije", "maticnaKnjiga", "upitiTransporta", "narudzbeTransporta", "godisnjiOdmor"];
+const STORAGE_KEYS = ["kupci", "dobavljaci", "materijali", "projekti", "narudzbenice", "ponude", "radniNalozi", "fakture", "cjenikRada", "katalogProfila", "pozicijeZaposlenika", "zaposlenici", "standardniZadaci", "programiRezanja", "kapacitetiDana", "postavkeTvrtke", "upitiNabave", "radniCentri", "evidencijaRada", "narudzbe", "otpremnice", "podlogeZaFakturu", "normativi", "postavkePlaca", "praznici", "kvaliteteMaterijala", "ponudeLasera", "doplaciPlaca", "satiPoNalogu", "izdatnice", "cmr", "slobodniZadaci", "planProizvodnje", "nedovrsenaProizvodnja", "rezervacije", "maticnaKnjiga", "upitiTransporta", "narudzbeTransporta", "godisnjiOdmor", "cjenikLasera"];
 
 /* ============================== SMALL UI PRIMITIVES ============================== */
 const Btn = ({ variant = "ghost", size, icon: Icon, children, className = "", ...rest }) => (
@@ -12497,6 +12512,22 @@ function CjenikRadaModal({ cjenikRada, onSave, onClose }) {
   );
 }
 
+function CjenikLaseraModal({ cjenikLasera, onSave, onClose }) {
+  const [form, setForm] = useState(() => zadaniCjenikLasera(cjenikLasera));
+  return (
+    <Modal title="Cjenik rada — ponude za laser" onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={() => onSave(form)}>Spremi cjenik</Btn></>}>
+      <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 12 }}>Satnice i dodatak koje dobiva svaka nova ponuda za laser. Ovaj cjenik je zaseban — cjenik rada običnih ponuda se ne mijenja. Već spremljene ponude zadržavaju svoje satnice; u ponudi u izradi mogu se preuzeti gumbom „Preuzmi iz cjenika“.</p>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        {POLJA_CJENIKA_LASERA.map((o) => (
+          <Field key={o.key} label={o.label}>
+            <input className="input f-mono" type="number" min="0" max={o.key === "dodatakPct" ? 100 : undefined} step={o.key === "dodatakPct" ? "0.5" : "1"} value={form[o.key]} onChange={(e) => setForm({ ...form, [o.key]: e.target.value })} />
+          </Field>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
 function StandardniZadaciModal({ standardniZadaci, update, showToast, onClose }) {
   const [noviNaziv, setNoviNaziv] = useState("");
   const dodaj = () => {
@@ -14059,7 +14090,18 @@ function PonudaLaseraModal({ form, setForm, db, onSave, onClose, onRevizija }) {
         <input className="input" type="text" placeholder={db.kupci.find((k) => k.id === form.kupacId)?.email || "ime@tvrtka.hr — na tu adresu se šalje ponuda (gumb „E-mail kupcu“ u popisu ponuda za laser)"} value={form.emailKupca || ""} onChange={(e) => setForm({ ...form, emailKupca: e.target.value })} />
       </Field>
 
-      <div className="label" style={{ marginTop: 6 }}>Satnice, dodatak i popust (vrijede za ovu ponudu)</div>
+      {(() => {
+        const izCjenika = zadaniCjenikLasera(db.cjenikLasera);
+        const jednako = POLJA_CJENIKA_LASERA.every(({ key }) => Number(form.cjenik?.[key] ?? 0) === izCjenika[key]);
+        return (
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6 }}>
+            <div className="label" style={{ margin: 0 }}>Satnice, dodatak i popust (vrijede za ovu ponudu)</div>
+            {jednako
+              ? <span style={{ fontSize: 11, color: "var(--ink-faint)" }}>kao u cjeniku rada za laser</span>
+              : <><span style={{ fontSize: 11, color: "var(--ink-soft)" }}>razlikuju se od cjenika rada za laser</span><Btn size="sm" variant="ghost" onClick={() => setForm({ ...form, cjenik: { ...form.cjenik, ...izCjenika } })}>Preuzmi iz cjenika</Btn></>}
+          </div>
+        );
+      })()}
       <div className="card" style={{ padding: 14, background: "var(--surface-alt)", marginBottom: 14 }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
           <Field label="Pločasti laser (€/h)"><input className="input f-mono" type="number" min="0" step="1" value={form.cjenik?.plocastiEurH ?? 0} onChange={(e) => azurirajCjenik({ plocastiEurH: Number(e.target.value) || 0 })} /></Field>
@@ -14833,6 +14875,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   const emptyPon = () => ({ id: null, broj: sljedeciBroj(db.ponude, "broj", prefiksGodine("PON")), naziv: "", kupacId: db.kupci[0]?.id || "", kontaktOsoba: db.kupci[0]?.kontaktOsoba || "", kontaktOsobaTitula: "herr", datum: todayISO(), status: "U izradi", napomena: "", projektId: null, izradioId: mojId || "", pozicije: [], sirovineStavke: [], satnicaMontaza: 0, satniceRada: {}, otpadLimPoTipu: {}, postotakMarze: 0, postotakPopusta: 0, napomenaNjemacki: NJEMACKI_UVJETI_ZADANO, trziste: zadanoTrziste({ kupacId: db.kupci[0]?.id }, db.kupci[0], db.ponude) });
   const [ponForm, setPonForm] = useState(emptyPon());
   const [cjenikOpen, setCjenikOpen] = useState(false);
+  const [cjenikLaseraOpen, setCjenikLaseraOpen] = useState(false);
   const [zadaciOpen, setZadaciOpen] = useState(false);
   const [detalj, setDetalj] = useState(null);
   // Klik na zadatak na nadzornoj ploči otvara detalje baš tog projekta (a ne samo popis projekata).
@@ -14868,7 +14911,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     setTimeout(() => osvjeziStanjeZ(vrsta), 15000);
   };
 
-  const emptyLaser = () => ({ id: null, broj: sljedeciBroj(db.ponudeLasera, "broj", prefiksGodine("LAS")), naziv: "", kupacId: db.kupci[0]?.id || "", datum: todayISO(), status: "U izradi", napomena: "", cjenik: prazniCjenikLasera(), stavke: [], ostaleStavke: [], projektId: null }); // bez "savijanja": nedefinirano = nema redaka, a stara ponuda zadržava svoj zapis savijanje (vidi savijanjaPonude)
+  const emptyLaser = () => ({ id: null, broj: sljedeciBroj(db.ponudeLasera, "broj", prefiksGodine("LAS")), naziv: "", kupacId: db.kupci[0]?.id || "", datum: todayISO(), status: "U izradi", napomena: "", cjenik: zadaniCjenikLasera(db.cjenikLasera), stavke: [], ostaleStavke: [], projektId: null }); // bez "savijanja": nedefinirano = nema redaka, a stara ponuda zadržava svoj zapis savijanje (vidi savijanjaPonude)
   const [laserForm, setLaserForm] = useState(emptyLaser());
   const [printLaser, setPrintLaser] = useState(null);
   const [slanjeLasera, setSlanjeLasera] = useState(null); // ponuda za laser za koju se priprema e-mail kupcu
@@ -15053,6 +15096,13 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     update("cjenikRada", cleaned);
     setCjenikOpen(false);
     showToast("Cjenik rada ažuriran.");
+  };
+  const saveCjenikLasera = (novi) => {
+    const cisto = Object.fromEntries(POLJA_CJENIKA_LASERA.map(({ key }) => [key, Math.max(0, Number(novi[key]) || 0)]));
+    if (cisto.dodatakPct > 100) { showToast("Dodatak može biti najviše 100 %."); return; }
+    update("cjenikLasera", cisto);
+    setCjenikLaseraOpen(false);
+    showToast("Cjenik rada za laser ažuriran — vrijedi za nove ponude za laser.");
   };
   // Što ponuda donosi projektu: vrijednost, planirani sati po fazama, pozicije/materijal/ostale stavke i popis radnih naloga (jedan po fazi).
   // Isti izračun služi za novi projekt ("Pretvori u projekt") i za pridruživanje ponude postojećem projektu (dodatak), da se ne računa na dva načina.
@@ -15259,6 +15309,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
             <Btn variant="ghost" size="sm" icon={Settings} onClick={() => setCjenikOpen(true)}>Cjenik rada</Btn>
           </div>
         )}
+        {tab === "laser" && mozeLaser && <Btn variant="ghost" size="sm" icon={Settings} onClick={() => setCjenikLaseraOpen(true)}>Cjenik rada</Btn>}
         {tab === "projekti" && (
           <div style={{ display: "flex", gap: 8 }}>
             <Btn variant="ghost" size="sm" icon={Printer} onClick={() => ispisiProjekte(projektiSortirani, "Popis projekata")}>Ispis / PDF</Btn>
@@ -15520,6 +15571,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
       })()}
 
       {cjenikOpen && <CjenikRadaModal cjenikRada={db.cjenikRada} onSave={saveCjenik} onClose={() => setCjenikOpen(false)} />}
+      {cjenikLaseraOpen && <CjenikLaseraModal cjenikLasera={db.cjenikLasera} onSave={saveCjenikLasera} onClose={() => setCjenikLaseraOpen(false)} />}
       {zadaciOpen && <StandardniZadaciModal standardniZadaci={db.standardniZadaci} update={update} showToast={showToast} onClose={() => setZadaciOpen(false)} />}
       {detalj && <ProjektDetaljModal projekt={db.projekti.find((p) => p.id === detalj.id) || detalj} db={db} update={update} spremiNormativ={spremiNormativ} patchProjekt={patchProjekt} patchUpiti={patchUpiti} showToast={showToast} setPage={setPage} onClose={() => setDetalj(null)} mojId={mojId} otvoriKvalitetu={otvoriKvalitetu} spremiProjekt={spremiPodatkeProjekta} mozeUredjivati={mozeProjekti} />}
 
