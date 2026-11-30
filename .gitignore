@@ -11,3 +11,5 @@ most/proba-izlaz/
 most/*.log
 most/*.log.old
 most/provjera-prava.txt
+most/*-stanje.json
+most/*-stanje.json.tmp

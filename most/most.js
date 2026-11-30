@@ -17,6 +17,7 @@ import { uskladiMapeProjekata } from "./lib/mape-projekata.js";
 import { uskladiStrukturu, pratiDokumente } from "./lib/dokumenti.js";
 import { uskladiArhivu } from "./lib/arhiva.js";
 import { obradiDokumenteZ } from "./lib/dokumenti-z.js";
+import { obradiUlazneRacune, obradiOvjereneRacune } from "./lib/ulazni-racuni.js";
 
 const mapaMosta = path.dirname(fileURLToPath(import.meta.url));
 try { process.loadEnvFile(path.join(mapaMosta, ".env")); } catch { /* .env nije obavezan ako su varijable već postavljene */ }
@@ -45,6 +46,9 @@ const okolina = {
 okolina.korijenNesukladnosti = process.env.KORIJEN_NESUKLADNOSTI || okolina.postavke.mapaNesukladnosti || "";
 // PDF dokumenti iz ERP-a (ponude, upiti, narudžbenice, otpremnice, CMR): korijen godine (zadano Z:/ECON_{godina}/ECON_{godina}), vidi lib/dokumenti-z.js.
 okolina.korijenDokumenata = process.env.KORIJEN_DOKUMENATA || okolina.postavke.korijenDokumenata || "";
+// Ulazni računi: Konplastova mapa Kipos_dokumenti\1 (SAMO ČITANJE; zadano \\192.168.100.250\Konplast\podaci\Kipos_dokumenti\1) i stanje preuzimanja (lib/ulazni-racuni.js).
+okolina.korijenKonplasta = process.env.KORIJEN_KONPLASTA || okolina.postavke.korijenKonplasta || "";
+okolina.datotekaStanjaUlaznih = path.join(mapaMosta, "ulazni-racuni-stanje.json");
 // Mapa sigurnosnih kopija (ista kao BACKUP_MAPA programa za kopije) — most iz nje samo čita stanje kopija za ERP (Stanje servera).
 const mapaKopija = process.env.MAPA_KOPIJA || okolina.postavke.mapaKopija || "";
 const pokrenut = new Date().toISOString();
@@ -65,6 +69,13 @@ const log = (...a) => {
 async function api(metoda, ruta, tijelo) {
   const res = await fetch(`${API}${ruta}`, { method: metoda, headers: { "Content-Type": "application/json", "X-Most-Token": TOKEN }, body: tijelo ? JSON.stringify(tijelo) : undefined });
   if (!res.ok) throw new Error(`${metoda} ${ruta} → ${res.status} ${(await res.text()).slice(0, 200)}`);
+  return res.json();
+}
+
+// Slanje PDF-a (original ulaznog računa) kao bajtovi.
+async function apiPdf(ruta, bajtovi) {
+  const res = await fetch(`${API}${ruta}`, { method: "PUT", headers: { "Content-Type": "application/pdf", "X-Most-Token": TOKEN }, body: bajtovi });
+  if (!res.ok) throw new Error(`PUT ${ruta} → ${res.status} ${(await res.text()).slice(0, 200)}`);
   return res.json();
 }
 
@@ -116,7 +127,8 @@ let greskaUtovaraPrijavljena = false;
 let greskaDokumenataZPrijavljena = false;
 // Izvještaj o serveru svake minute, traženje mapa projekata svakih 10 minuta, struktura mapa novih projekata svake minute i pregled
 // mapa aktivnih projekata svakih 5 minuta, uz premještanje mapa arhiviranih projekata u Arhivu (greška se u zapisnik upisuje jednom, do oporavka).
-let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0;
+let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0;
+let greskaUlaznih = false, greskaOvjerenih = false;
 let greskaStanja = false, greskaMapa = false, greskaStrukture = false, greskaDokumenata = false, greskaArhive = false;
 for (;;) {
   provjeriPogone();
@@ -145,6 +157,27 @@ for (;;) {
   } catch (e) {
     if (!greskaDokumenataZPrijavljena && !greskaPrijavljena) log("PDF dokumenti na Z:: veza s ERP-om nije uspjela:", e.message);
     greskaDokumenataZPrijavljena = true;
+  }
+  // Ulazni računi iz Konplasta → ERP (svake 2 minute) i ovjereni s pečatom → Z: (svakih 30 s); zasebno, da greška ne zaustavi ostalo.
+  if (Date.now() - zadnjiUlazni >= 2 * 60_000) {
+    zadnjiUlazni = Date.now();
+    try {
+      await obradiUlazneRacune(api, apiPdf, okolina, log);
+      greskaUlaznih = false;
+    } catch (e) {
+      if (!greskaUlaznih && !greskaPrijavljena) log("Ulazni računi iz Konplasta: nije uspjelo:", e.message);
+      greskaUlaznih = true;
+    }
+  }
+  if (Date.now() - zadnjiOvjereni >= 30_000) {
+    zadnjiOvjereni = Date.now();
+    try {
+      await obradiOvjereneRacune(api, apiBajtovi, okolina, log);
+      greskaOvjerenih = false;
+    } catch (e) {
+      if (!greskaOvjerenih && !greskaPrijavljena) log("Ovjereni računi na Z:: nije uspjelo:", e.message);
+      greskaOvjerenih = true;
+    }
   }
   if (Date.now() - zadnjeStanje >= 60_000) {
     zadnjeStanje = Date.now();

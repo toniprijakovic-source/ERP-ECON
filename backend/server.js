@@ -128,6 +128,9 @@ const KARTICE_MODULA = {
     narudzbenice: { citanje: ["narudzbenice", "dobavljaci", "katalogProfila", "materijali", "projekti", "kvaliteteMaterijala", "rezervacije", "postavkeTvrtke", "maticnaKnjiga", "potrosniMaterijal", "izdatnice", "upitiNabave"], pisanje: ["narudzbenice", "materijali", "rezervacije", "maticnaKnjiga", "izdatnice"] },
     upiti: { citanje: ["upitiNabave", "dobavljaci", "materijali", "kvaliteteMaterijala", "katalogProfila", "projekti", "narudzbenice"], pisanje: ["upitiNabave", "narudzbenice", "materijali"] },
     postavke: { citanje: ["postavkeTvrtke"], pisanje: ["postavkeTvrtke"] },
+    // Ulazni računi iz Konplasta i njihova ovjera (ulazni-racuni.js): računi su u SQL tablici i idu rutama /api/ulazni-racuni/* (ovlast = ova kartica;
+    // ovjeravatelj vidi svoje račune i bez nje). Ovdje samo podaci za izbornike i procjenu s narudžbenica (veza stavke računa ↔ stavke narudžbenice).
+    ulazniracuni: { citanje: ["dobavljaci", "narudzbenice", "projekti", "narudzbeTransporta", "upitiNabave", "materijali", "katalogProfila", "kvaliteteMaterijala"], pisanje: [] },
   },
   proizvodnja: {
     tablica: { citanje: ["radniNalozi", "projekti", "materijali", "katalogProfila", "narudzbenice", "satiPoNalogu", "izdatnice", "zaposlenici", "rezervacije", "maticnaKnjiga"], pisanje: ["radniNalozi", "materijali", "izdatnice", "rezervacije"] },
@@ -1851,6 +1854,8 @@ app.get("/api/data", autentikacija, async (req, res) => {
   rezultat.slobodniZadaci = filtrirajSlobodneZadatke(rezultat.slobodniZadaci, pozicija, req.zaposlenikId);
   rezultat.prijedlozi = filtrirajPrijedloge(rezultat.prijedlozi, pozicija, req.zaposlenikId);
   rezultat.zaposlenici = zaposleniciZaKlijenta(rezultat.zaposlenici, pisivo.has("zaposlenici"), smijeObracun(pozicija));
+  // Trošak projekata iz ovjerenih ulaznih računa (ulazni-racuni.js) — vide ga oni koji vide narudžbenice.
+  rezultat.troskoviRacuna = citljivo.has("narudzbenice") ? await ulazniRacuni.troskoviZaPodatke() : [];
   res.json(rezultat);
 });
 
@@ -2679,6 +2684,10 @@ const nesukladnosti = require("./nesukladnosti").registrirajNesukladnosti(app, {
 // PDF dokumenti (ponude, upiti, narudžbenice, otpremnice, CMR) u zajedničke mape na Z: preko mosta — ime i mapu određuje poslužitelj (dokumenti-z.js).
 const dokumentiZ = require("./dokumenti-z").registrirajDokumenteZ(app, { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, ucitajKljuc, mostAutentikacija });
 
+// Ulazni računi iz Konplasta (most) i njihova ovjera: ovjeravatelj, raspodjela po količini na projekte / opće RN-ove / skladište, trošak projekta,
+// ovjereni PDF s pečatom na Z: (ulazni-racuni.js).
+const ulazniRacuni = require("./ulazni-racuni").registrirajUlazneRacune(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, izracunajDozvoljeneKljuceve, ucitajKljuc, mostAutentikacija, pozicijeNadzor: POZICIJE_SVI_ZADACI });
+
 // Zajednički error handler: greške iz ruta (vidi omotač async ruta gore) i neispravan JSON u tijelu zahtjeva vraćaju se kao JSON,
 // a poslužitelj ostaje živ.
 app.use((err, req, res, next) => {
@@ -2703,6 +2712,7 @@ app.listen(PORT, () => {
   montaza.pripremi();
   nesukladnosti.pripremi();
   dokumentiZ.pripremi();
+  ulazniRacuni.pripremi();
   mostVeza.pripremi().then(() => dokumentiProjekta.pripremi());
   pripremiAktivnost();
   setInterval(pripremiAktivnost, 6 * 60 * 60 * 1000);

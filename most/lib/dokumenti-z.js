@@ -21,6 +21,8 @@ export const MAPE_DOKUMENATA = {
   nabava: "Econ_{godina}_Nabava",
   otpremnice: "Econ_{godina}_Podloge/Otpremnice/{godina}",
   cmr: "Econ_{godina}_Podloge/CMR-ispunjeno",
+  // Ovjereni ulazni računi (original + pečat + stranica raspodjele, lib/ulazni-racuni.js), po mjesecu datuma računa.
+  ovjereniRacuni: "Econ_{godina}_Fakture/Ovjereni računi/{godina}-{mjesec}",
 };
 const NAZIV = /^[^\\/:*?"<>|\u0000-\u001F]{1,140}\.pdf$/i;
 const REZERVIRANA = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
@@ -38,12 +40,15 @@ export function spremiDokument(d, bajtovi, okolina) {
   const mape = { ...MAPE_DOKUMENATA, ...(okolina.postavke?.mapeDokumenata || {}) };
   const rel = Object.prototype.hasOwnProperty.call(mape, d?.mapa) ? mape[d.mapa] : null;
   if (!rel) throw new Greska(`Nepoznata mapa dokumenta: ${String(d?.mapa).slice(0, 40)}`);
+  const mjesec = String(d?.mjesec ?? "");
+  if (rel.includes("{mjesec}") && !/^(0[1-9]|1[0-2])$/.test(mjesec)) throw new Greska(`Neispravan mjesec: ${mjesec.slice(0, 10)}`);
+  const relGodine = uGodinu(rel, godina).split("{mjesec}").join(mjesec);
 
   const korijenGodine = okolina.probno
     ? path.join(okolina.probnoIzlaz, "dokumenti", String(godina))
     : path.normalize(uGodinu(okolina.korijenDokumenata || okolina.postavke?.korijenDokumenata || ZADANI_KORIJEN_DOKUMENATA, godina));
   if (!okolina.probno && !fs.existsSync(korijenGodine)) throw new Greska(`Mapa godine ne postoji: ${korijenGodine} (je li Z: spojen?)`);
-  const odrediste = path.join(korijenGodine, ...uGodinu(rel, godina).split(/[\\/]+/).filter(Boolean));
+  const odrediste = path.join(korijenGodine, ...relGodine.split(/[\\/]+/).filter(Boolean));
   if (!unutar(korijenGodine, odrediste)) throw new Greska("Odredišna mapa nije unutar mape godine.");
   fs.mkdirSync(odrediste, { recursive: true });
 
