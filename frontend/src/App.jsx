@@ -34,6 +34,7 @@ import { porukaZaStatus } from "./porukaSpremanja";
 import { razlikaGodisnjeg, primijeniRazlikuGodisnjeg } from "./godisnjiPatch";
 import { stavkeBezMase, prijedlogMase, provjeriPorezniBroj } from "./kvalitetaPodataka";
 import { DANA_ZA_PODSJETNIK, RAZLOZI_ODBIJANJA, danaCekanja, cekajuOdgovor, sNovimStatusom, zadnjiBrojUsluge } from "./ponudeStatus";
+import { narudzbePoStavkama, narudzbeOtpremnice, narudzbePodloge, brojeviNarudzbi } from "./narudzbeOtpremnice";
 // Tekst poruke za odbijeno spremanje (pročita { error } iz odgovora poslužitelja).
 const porukaNeuspjelogSpremanja = async (res, opca) => porukaZaStatus(res.status, (await res.json().catch(() => ({})))?.error, opca);
 import { slobodneIsporuke, dvostrukeIsporuke, pripremiStavkeNormativa, prekoNarucenogPoNarudzbi, ogranicenjeStavke, pocetnaKolicina, visakStavke, zatvoriIsporuke, vratiZatvoreneIsporuke } from "./otpremniceKontrola";
@@ -10761,8 +10762,13 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
   // inače bi one ostale bez veze sa stavkama narudžbe i izgubile cijene.
   const obrisi = () => {
     const ids = new Set((narudzba.stavke || []).map((st) => st.id));
-    const otp = (db.otpremnice || []).filter((o) => o.narudzbaId === narudzba.id || (o.stavke || []).some((st) => ids.has(st.narudzbaStavkaId)));
-    const pod = (db.podlogeZaFakturu || []).filter((pd) => pd.narudzbaId === narudzba.id);
+    // Veza i preko stavki (otpremnica/podloga može nositi stavke iz više narudžbi, npr. tipski projekt s dopunskom narudžbom).
+    const narudzbeProjekta = (db.narudzbe || []).filter((n) => n.projektId === narudzba.projektId);
+    const ovaNarudzba = (lista) => lista.some((n) => n.id === narudzba.id);
+    const otp = (db.otpremnice || []).filter((o) => o.narudzbaId === narudzba.id || (o.stavke || []).some((st) => ids.has(st.narudzbaStavkaId))
+      || (o.projektId === narudzba.projektId && o.vrsta !== "kooperant" && ovaNarudzba(narudzbeOtpremnice(o, projekt, narudzbeProjekta))));
+    const pod = (db.podlogeZaFakturu || []).filter((pd) => pd.narudzbaId === narudzba.id
+      || (pd.projektId === narudzba.projektId && ovaNarudzba(narudzbePodloge(pd, db.otpremnice, projekt, narudzbeProjekta))));
     if (otp.length || pod.length) {
       showToast(`Narudžba se ne može obrisati — na nju je vezano: ${[otp.length ? `otpremnice (${otp.map((o) => o.broj).join(", ")})` : "", pod.length ? `podloge za fakturu (${pod.map((pd) => pd.broj).join(", ")})` : ""].filter(Boolean).join(" i ")}.`);
       return;
@@ -10886,6 +10892,11 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
   // Tipski projekti: količina ne smije biti veća od komada spremnih za otpremu ni od naručenog (zbroj po tipu); komad ne smije biti na drugoj otpremnici.
   const provjeraNormativa = koristiNormativ && !sprema ? pripremiStavkeNormativa(form.stavke, projekt, db.otpremnice) : null;
   const imaGresaka = !!provjeraNormativa && Object.keys(provjeraNormativa.greske).length > 0;
+  // Tipski projekt s više narudžbi: uz svaki redak broj narudžbe iz koje je tip; napomena kad su odabrani komadi iz više narudžbi.
+  const narudzbeProjektaForm = db.narudzbe.filter((n) => n.projektId === projekt.id);
+  const narudzbaRetka = koristiNormativ && narudzbeProjektaForm.length > 1 ? narudzbePoStavkama({ stavke: form.stavke }, projekt, narudzbeProjektaForm) : [];
+  const odabraneNarudzbe = [];
+  narudzbaRetka.forEach((x, i) => { if (x && Number(form.stavke[i]?.kolicina) > 0 && !odabraneNarudzbe.some((y) => y.id === x.id)) odabraneNarudzbe.push(x); });
   const spremi = async (preskociProvjeruTezine = false, preskociNaruceno = false) => {
     if (sprema) return;
     setGreskaServera("");
@@ -10900,7 +10911,9 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
       if (upozorenja.length > 0) { setPrekoNaruceno(upozorenja.map((u) => u.poruka)); return; }
     }
     stavke = stavke.map(({ pbBrojevi, ...s }) => ({ ...s, kolicina: Number(s.kolicina) }));
-    const novaOtpremnica = { ...form, id: uid("otp"), stavke };
+    // Tipski projekt: narudžba se ne bira — određuje se iz komada (otpremnica smije imati komade iz više narudžbi, npr. dopunske).
+    const izKomada = koristiNormativ ? narudzbeOtpremnice({ stavke }, projekt, narudzbeProjektaForm) : [];
+    const novaOtpremnica = { ...form, id: uid("otp"), stavke, ...(izKomada.length ? { narudzbaId: izKomada[0].id, narudzbaIds: izKomada.map((x) => x.id) } : {}) };
     // Težina ide u Statistiku isporuka (DZS): upozori ako za neku stavku nije poznata ni na otpremnici, ni u narudžbi, ni u projektu.
     if (!preskociProvjeruTezine) {
       const t = tezinaOtpremnice(novaOtpremnica, db);
@@ -10968,6 +10981,11 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
       {form.stavke.length > 0 && (
         <>
           <div className="label" style={{ marginTop: 6, marginBottom: 6 }}>Stavke za isporuku (upiši količinu koja se sada šalje)</div>
+          {odabraneNarudzbe.length > 1 && (
+            <div className="card" style={{ padding: "8px 12px", marginBottom: 8, fontSize: 12.5, background: "var(--surface-alt)" }}>
+              Komadi iz {odabraneNarudzbe.length} narudžbe kupca: <strong className="f-mono">{odabraneNarudzbe.map((x) => x.broj).join(" i ")}</strong>. Na ispisu otpremnice uz svaku stavku piše njezin broj narudžbe.
+            </div>
+          )}
           <table className="erp-table">
             <thead><tr><th>Naziv</th>{koristiNormativ && <th style={{ width: 110 }}>Planirano</th>}<th style={{ width: 80 }}>JM</th><th style={{ width: 90 }}>Naručeno</th><th style={{ width: 130 }}>Količina</th><th style={{ width: 110 }} title="Ukupna masa te stavke — koristi se za težinu na CMR-u (po želji)">Masa (kg)</th></tr></thead>
             <tbody>
@@ -10976,6 +10994,7 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
                   <tr>
                     <td>
                       {s.naziv}
+                      {narudzbaRetka[i] && <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>Narudžba <span className="f-mono">{narudzbaRetka[i].broj}</span></div>}
                       {s.pbBrojevi?.length > 0 && <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>Proizvodni brojevi: <span className="f-mono">{[...s.pbBrojevi].sort(usporediPrirodno).join(", ")}</span></div>}
                       <button
                         className="btn btn-icon btn-ghost" style={{ marginLeft: 6, verticalAlign: "middle" }}
@@ -11190,7 +11209,10 @@ function OtpremnicaPrintModal({ otpremnica, db, onClose }) {
   // Kupčeva otpremnica ide uz narudžbu; kooperantska (dorada) uz dobavljača kojem se šalje na
   // doradu (plastifikacija i sl.) — različit kontekst, isti dokument/ispis.
   const kupac = db.kupci.find((k) => k.id === otpremnica.kupacId);
-  const narudzba = db.narudzbe.find((n) => n.id === otpremnica.narudzbaId);
+  // Broj narudžbe iz stavki (otpremnica smije nositi stavke iz više narudžbi; vidi narudzbeOtpremnice.js).
+  const narudzbeProjektaOtp = db.narudzbe.filter((n) => n.projektId === otpremnica.projektId);
+  const narudzbeDok = jeKooperant ? [] : narudzbeOtpremnice(otpremnica, projekt, narudzbeProjektaOtp);
+  const narudzbaStavke = narudzbeDok.length > 1 ? narudzbePoStavkama(otpremnica, projekt, narudzbeProjektaOtp) : [];
   const dobavljac = db.dobavljaci.find((d) => d.id === otpremnica.dobavljacId);
   const PRAZNI_REDOVI = Math.max(0, 20 - otpremnica.stavke.length);
   // QR kod za fotografije utovara: veza vrijedi samo za ovu otpremnicu (potpisuje je poslužitelj); bez veze (nema mreže/ovlasti) ispis ide bez QR koda.
@@ -11239,7 +11261,7 @@ function OtpremnicaPrintModal({ otpremnica, db, onClose }) {
             ) : (
               <>
                 <tr><td style={{ paddingRight: 10, color: "#555" }}>Kupac / Kunde :</td><td style={{ fontWeight: 600 }}>{kupac?.naziv || "—"}</td></tr>
-                <tr><td style={{ paddingRight: 10, color: "#555" }}>Narudžba / Bestellung :</td><td style={{ fontWeight: 600 }}>{narudzba?.broj || "—"}</td></tr>
+                <tr><td style={{ paddingRight: 10, color: "#555" }}>Narudžba / Bestellung :</td><td style={{ fontWeight: 600 }}>{brojeviNarudzbi(narudzbeDok)}</td></tr>
               </>
             )}
             <tr><td style={{ paddingRight: 10, color: "#555" }}>Projekt :</td><td style={{ fontWeight: 600 }}>{projekt?.sifra}{projekt?.naziv ? ` — ${projekt.naziv}` : ""}</td></tr>
@@ -11259,7 +11281,7 @@ function OtpremnicaPrintModal({ otpremnica, db, onClose }) {
           <tbody>
             {otpremnica.stavke.map((s, i) => (
               <tr key={s.id || i}>
-                <td>{i + 1}.</td><td>{s.naziv}{s.opis && <div style={{ fontSize: 9.5, color: "#555", marginTop: 2, whiteSpace: "pre-line" }}>{s.opis}</div>}</td><td>{s.jm}</td><td className="f-mono">{s.kolicina}</td>
+                <td>{i + 1}.</td><td>{s.naziv}{s.opis && <div style={{ fontSize: 9.5, color: "#555", marginTop: 2, whiteSpace: "pre-line" }}>{s.opis}</div>}{narudzbaStavke[i]?.broj && <div style={{ fontSize: 9.5, color: "#555", marginTop: 1 }}>Narudžba / Bestellung: {narudzbaStavke[i].broj}</div>}</td><td>{s.jm}</td><td className="f-mono">{s.kolicina}</td>
               </tr>
             ))}
             {Array.from({ length: PRAZNI_REDOVI }).map((_, i) => (
@@ -15799,7 +15821,8 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
   );
 }
 
-function PodlogaZaFakturuPrintModal({ podloga, projekt, narudzba, kupac, otpremnice, postavkeTvrtke, onClose }) {
+function PodlogaZaFakturuPrintModal({ podloga, projekt, narudzba, narudzbe = [], kupac, otpremnice, postavkeTvrtke, onClose }) {
+  const sveNarudzbe = narudzbe.length ? narudzbe : narudzba ? [narudzba] : [];
   const t = postavkeTvrtke || {};
   return (
     <Modal wide title={`Pregled za ispis — Podloga za fakturu ${podloga.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn><Btn variant="primary" icon={Save} onClick={() => ispisPdf(`Podloga ${podloga.broj}`)}>Ispis / Spremi kao PDF</Btn></>}>
@@ -15817,8 +15840,8 @@ function PodlogaZaFakturuPrintModal({ podloga, projekt, narudzba, kupac, otpremn
               <div>{kupac?.adresa}</div>
             </div>
             <div>
-              <div><strong>Bestellung Nr.:</strong> {narudzba?.broj || "—"}</div>
-              <div><strong>Bestelldatum:</strong> {narudzba ? fmtDate(narudzba.datum) : "—"}</div>
+              <div><strong>Bestellung Nr.:</strong> {brojeviNarudzbi(sveNarudzbe)}</div>
+              <div><strong>Bestelldatum:</strong> {sveNarudzbe.length ? sveNarudzbe.map((x) => fmtDate(x.datum)).join(", ") : "—"}</div>
               <div><strong>Projekt:</strong> {projekt?.sifra}{projekt?.naziv ? ` — ${projekt.naziv}` : ""}</div>
             </div>
           </div>
@@ -16019,12 +16042,16 @@ function FakturiranoPoMjesecima({ db, onOtvoriPodlogu }) {
 
 // Ispis podloge za fakturu — isti pregled iz popisa podloga i iz kartice "Fakturirano po mjesecima".
 function PodlogaZaFakturuPrikaz({ db, podloga, onClose }) {
-  const narudzba = db.narudzbe.find((n) => n.id === podloga.narudzbaId);
+  const projekt = db.projekti.find((p) => p.id === podloga.projektId);
+  // Narudžbe iz stavki otpremnica u podlozi (podloga može obuhvatiti stavke iz više narudžbi istog projekta).
+  const narudzbePod = narudzbePodloge(podloga, db.otpremnice, projekt, db.narudzbe.filter((n) => n.projektId === podloga.projektId));
+  const narudzba = narudzbePod[0] || db.narudzbe.find((n) => n.id === podloga.narudzbaId);
   return (
     <PodlogaZaFakturuPrintModal
       podloga={podloga}
-      projekt={db.projekti.find((p) => p.id === podloga.projektId)}
+      projekt={projekt}
       narudzba={narudzba}
+      narudzbe={narudzbePod}
       kupac={db.kupci.find((k) => k.id === narudzba?.kupacId)}
       otpremnice={db.otpremnice.filter((o) => podloga.otpremniceIds.includes(o.id))}
       postavkeTvrtke={db.postavkeTvrtke}
