@@ -1707,6 +1707,82 @@ app.put("/api/podlogeZaFakturu/patch", autentikacija, (req, res) => {
     return upsert;
   })(req, res);
 });
+// Kapaciteti strojeva po danu, katalog profila i dodaci na plaću: izmjena po id-u na trenutnom zaključanom popisu (prije cijeli popis iz
+// preglednika, pa je stari prozor tiho vraćao tuđe izmjene). Kapacitet je jedan po stroju i danu, a dodatak na plaću jedan po zaposleniku i
+// mjesecu: novi zapis za par koji je u međuvremenu upisao netko drugi (drugi prozor) spaja se s tim zapisom (zadržava njegov id), umjesto da
+// nastane dvostruki. spoji(postojeci, novi) određuje koja polja novog zapisa prevladavaju.
+const jedanZapisPoKljucu = (kljucZapisa, uklonjeni, spoji) => (poslano, trenutno) => {
+  const ids = new Set(trenutno.map((z) => z.id));
+  const poKljucu = new Map(trenutno.filter((z) => !uklonjeni.has(z.id)).map((z) => [kljucZapisa(z), z]));
+  return poslano.map((z) => {
+    if (!z || typeof z !== "object" || ids.has(z.id)) return z;
+    const isti = poKljucu.get(kljucZapisa(z));
+    return isti ? { ...spoji(isti, z), id: isti.id } : z;
+  });
+};
+const uklonjeniIzZahtjeva = (req) => new Set(Array.isArray(req.body?.remove) ? req.body.remove : []);
+app.put("/api/kapacitetiDana/patch", autentikacija, (req, res) =>
+  patchPoIdHandler("kapacitetiDana", /^(?!)$/, "kapaciteta strojeva",
+    jedanZapisPoKljucu((k) => `${k.stroj}|${k.datum}`, uklonjeniIzZahtjeva(req), (_postojeci, novi) => novi))(req, res));
+app.put("/api/katalogProfila/patch", autentikacija, patchPoIdHandler("katalogProfila", /^(?!)$/, "kataloga profila"));
+// Dodatak na plaću iz prozora koji zapis nije vidio nosi zadane nule za polja koja nije dirao — one ne smiju pobrisati tuđe upisane iznose.
+const prazanDodatak = (v) => v === undefined || v === null || v === "" || v === 0 || v === "0";
+app.put("/api/doplaciPlaca/patch", autentikacija, (req, res) =>
+  patchPoIdHandler("doplaciPlaca", /^(?!)$/, "dodataka na plaću",
+    jedanZapisPoKljucu((d) => `${d.zaposlenikId}|${d.mjesec}`, uklonjeniIzZahtjeva(req),
+      (postojeci, novi) => ({ ...postojeci, ...Object.fromEntries(Object.entries(novi).filter(([, v]) => !prazanDodatak(v))) })))(req, res));
+
+// Godišnji odmor je objekt { godine: { [godina]: { osnovniDani, evidencijaOd, …, zaposlenici: { [zaposlenikId]: {…} } } } }. Preglednik šalje
+// samo promjene (put + vrijednost; null = brisanje), a poslužitelj ih upisuje u TRENUTNO stanje — zamjena upisana u Obračunu plaća i pravo na
+// dane upisano u Godišnjem odmoru više ne brišu jedna drugu. Dopuštene putanje: [polje] (osim "godine"), ["godine", g, polje] (osim
+// "zaposlenici") i ["godine", g, "zaposlenici", zaposlenikId].
+const ZABRANJENI_KLJUCEVI = new Set(["__proto__", "constructor", "prototype"]);
+function primijeniPromjeneGodisnjeg(trenutno, promjene) {
+  if (!Array.isArray(promjene) || promjene.length > 5000) return { greska: "Neispravan popis promjena." };
+  const rezultat = trenutno && typeof trenutno === "object" && !Array.isArray(trenutno) ? JSON.parse(JSON.stringify(trenutno)) : {};
+  for (const p of promjene) {
+    const put = p?.put;
+    const valjan = Array.isArray(put) && put.every((d) => typeof d === "string" && d && d.length <= 100 && !ZABRANJENI_KLJUCEVI.has(d))
+      && ((put.length === 1 && put[0] !== "godine")
+        || (put.length === 3 && put[0] === "godine" && put[2] !== "zaposlenici")
+        || (put.length === 4 && put[0] === "godine" && put[2] === "zaposlenici"));
+    if (!valjan) return { greska: "Neispravna promjena godišnjeg odmora." };
+    let cilj = rezultat;
+    for (const dio of put.slice(0, -1)) {
+      if (!cilj[dio] || typeof cilj[dio] !== "object" || Array.isArray(cilj[dio])) cilj[dio] = {};
+      cilj = cilj[dio];
+    }
+    const zadnji = put[put.length - 1];
+    if (p.vrijednost === null || p.vrijednost === undefined) delete cilj[zadnji];
+    else cilj[zadnji] = p.vrijednost;
+  }
+  return { vrijednost: rezultat };
+}
+app.put("/api/godisnjiOdmor/patch", autentikacija, async (req, res) => {
+  const pozicija = await ucitajPozicijuZaposlenika(req.zaposlenikId);
+  const { pisivo } = izracunajDozvoljeneKljuceve(pozicija);
+  if (!pisivo.has("godisnjiOdmor")) return res.status(403).json({ error: "Vaša pozicija nema ovlaštenje za mijenjanje godišnjeg odmora." });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const r = await client.query("SELECT value FROM app_data WHERE key = 'godisnjiOdmor' FOR UPDATE");
+    const { greska, vrijednost } = primijeniPromjeneGodisnjeg(r.rows[0]?.value, req.body?.promjene);
+    if (greska) { await client.query("ROLLBACK"); return res.status(400).json({ error: greska }); }
+    await client.query(
+      `INSERT INTO app_data (key, value, updated_at) VALUES ('godisnjiOdmor', $1, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+      [JSON.stringify(vrijednost)]
+    );
+    await client.query("COMMIT");
+    res.json({ ok: true, godisnjiOdmor: vrijednost });
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Greška kod spremanja godišnjeg odmora:", e);
+    res.status(500).json({ error: "Greška na poslužitelju — pokušaj ponovno." });
+  } finally {
+    client.release();
+  }
+});
 
 // ---------- Ciljana izmjena projekata (upsert po id-u + remove) ----------
 // Isti oblik kao /api/evidencija/patch i /api/upiti/patch — dodavanje/uređivanje/brisanje CIJELOG
@@ -1892,9 +1968,9 @@ app.put("/api/data/:key", autentikacija, async (req, res, next) => {
     }
     return res.json({ ok: true });
   }
-  // Ponude, narudžbe kupaca i podloge za fakturu iz preglednika sa starom verzijom aplikacije (cijeli popis): zapisi koji su na poslužitelju,
+  // Ponude, narudžbe kupaca, podloge, kapaciteti, katalog i dodaci na plaću iz preglednika sa starom verzijom aplikacije (cijeli popis): zapisi koji su na poslužitelju,
   // a nema ih u poslanom popisu, ostaju — nova verzija briše samo izričito, preko /api/<ključ>/patch (remove).
-  if (["ponude", "ponudeLasera", "narudzbe", "podlogeZaFakturu"].includes(req.params.key)) {
+  if (["ponude", "ponudeLasera", "narudzbe", "podlogeZaFakturu", "kapacitetiDana", "katalogProfila", "doplaciPlaca"].includes(req.params.key)) {
     if (!Array.isArray(req.body)) return res.status(400).json({ error: "Neispravan popis." });
     const client = await pool.connect();
     try {
