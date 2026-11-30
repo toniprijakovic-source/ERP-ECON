@@ -1667,6 +1667,46 @@ app.put("/api/satiPoNalogu/patch", autentikacija, patchPoIdHandler("satiPoNalogu
 // dobiva sljedeći slobodan broj.
 app.put("/api/ponude/patch", autentikacija, patchPoIdHandler("ponude", /^(PON-\d{4}-)(\d+)()$/, "ponuda", (upsert) => upsert, 3));
 app.put("/api/ponudeLasera/patch", autentikacija, patchPoIdHandler("ponudeLasera", /^(LAS-\d{4}-)(\d+)()$/, "ponuda za laser", (upsert) => upsert, 3));
+// Narudžbe kupaca i podloge za fakturu: izmjena po id-u na trenutnom zaključanom popisu. Cijeli popis iz preglednika otvorenog odavno
+// inače je tiho brisao narudžbu ili podlogu koju je netko drugi u međuvremenu unio. Broj narudžbe prepisuje se s narudžbe kupca (poslužitelj
+// ga ne mijenja); broj podloge PDR-<šifra projekta>/N koji je u međuvremenu zauzet dobiva sljedeći slobodan.
+app.put("/api/narudzbe/patch", autentikacija, patchPoIdHandler("narudzbe", /^(?!)$/, "narudžbi kupaca"));
+// Stavke otpremnice koje podloga obuhvaća: "sve" (podloga bez stavkeOtpremnica za tu otpremnicu) ili skup indeksa; null = otpremnica nije u podlozi.
+const stavkePodloge = (podloga, otpremnicaId) => {
+  if (!(podloga?.otpremniceIds || []).includes(otpremnicaId)) return null;
+  const odabrane = podloga.stavkeOtpremnica?.[otpremnicaId];
+  return Array.isArray(odabrane) ? new Set(odabrane) : "sve";
+};
+// Nova podloga ne smije obuhvatiti stavku otpremnice koja je već u drugoj podlozi: dva otvorena prozora inače bi istu stavku fakturirala dvaput.
+// Vraća prvo preklapanje { podloga, otpremnicaId } ili null. Provjeravaju se samo NOVE podloge (postojeće iz razdoblja prije provjere se ne diraju).
+function preklapanjePodloga(nove, postojece) {
+  const vec = [...postojece];
+  for (const nova of nove) {
+    for (const otpremnicaId of nova.otpremniceIds || []) {
+      const moje = stavkePodloge(nova, otpremnicaId);
+      for (const druga of vec) {
+        const tude = stavkePodloge(druga, otpremnicaId);
+        if (!moje || !tude) continue;
+        if (moje === "sve" || tude === "sve" || [...moje].some((i) => tude.has(i))) return { podloga: druga, otpremnicaId };
+      }
+    }
+    vec.push(nova);
+  }
+  return null;
+}
+app.put("/api/podlogeZaFakturu/patch", autentikacija, (req, res) => {
+  const obrisani = new Set(Array.isArray(req.body.remove) ? req.body.remove : []);
+  return patchPoIdHandler("podlogeZaFakturu", /^(PDR-.+\/)(\d+)()$/, "podloga za fakturu", async (upsert, trenutno, client) => {
+    const postojeciIds = new Set(trenutno.map((p) => p.id));
+    const preklapanje = preklapanjePodloga(upsert.filter((p) => !postojeciIds.has(p.id)), trenutno.filter((p) => !obrisani.has(p.id)));
+    if (preklapanje) {
+      const otpremnice = (await client.query("SELECT value FROM app_data WHERE key = 'otpremnice'")).rows[0]?.value || [];
+      const brojOtp = otpremnice.find((o) => o.id === preklapanje.otpremnicaId)?.broj || "";
+      throw Object.assign(new Error(`Otpremnica ${brojOtp || "s ovog projekta"} već je (barem djelomično) obračunata u podlozi ${preklapanje.podloga.broj || "(bez broja)"} — vjerojatno ju je netko upravo izradio. Podloga nije spremljena; provjerite popis podloga pa izradite novu samo za ono što je ostalo.`), { httpStatus: 409 });
+    }
+    return upsert;
+  })(req, res);
+});
 
 // ---------- Ciljana izmjena projekata (upsert po id-u + remove) ----------
 // Isti oblik kao /api/evidencija/patch i /api/upiti/patch — dodavanje/uređivanje/brisanje CIJELOG
@@ -1852,10 +1892,10 @@ app.put("/api/data/:key", autentikacija, async (req, res, next) => {
     }
     return res.json({ ok: true });
   }
-  // Ponude iz preglednika sa starom verzijom aplikacije (cijeli popis): ponude koje su na poslužitelju, a nema ih u
-  // poslanom popisu, ostaju — nova verzija briše ponudu samo izričito, preko /api/ponude/patch (remove).
-  if (req.params.key === "ponude" || req.params.key === "ponudeLasera") {
-    if (!Array.isArray(req.body)) return res.status(400).json({ error: "Neispravan popis ponuda." });
+  // Ponude, narudžbe kupaca i podloge za fakturu iz preglednika sa starom verzijom aplikacije (cijeli popis): zapisi koji su na poslužitelju,
+  // a nema ih u poslanom popisu, ostaju — nova verzija briše samo izričito, preko /api/<ključ>/patch (remove).
+  if (["ponude", "ponudeLasera", "narudzbe", "podlogeZaFakturu"].includes(req.params.key)) {
+    if (!Array.isArray(req.body)) return res.status(400).json({ error: "Neispravan popis." });
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -1870,7 +1910,7 @@ app.put("/api/data/:key", autentikacija, async (req, res, next) => {
       await client.query("COMMIT");
     } catch (e) {
       await client.query("ROLLBACK").catch(() => {});
-      console.error("Greška kod spremanja ponuda:", e);
+      console.error(`Greška kod spremanja (${req.params.key}):`, e);
       return res.status(500).json({ error: "Greška na poslužitelju — pokušaj ponovno." });
     } finally {
       client.release();
