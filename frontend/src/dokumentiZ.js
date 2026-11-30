@@ -1,0 +1,56 @@
+// PDF dokumenti iz ERP-a u zajedničke mape na Z: (preko poslužitelja i mosta — vidi backend/dokumenti-z.js i most/lib/dokumenti-z.js).
+// Ovdje su pravila koja aplikacija treba prije slanja: HR ili INO za ponudu, jezik PDF-a, kada se dokument sprema i opis stanja za prikaz.
+// Testirano u dokumentiZ.test.js.
+import { jeStranaDrzava } from "./statistikaIsporuka.js";
+
+export const TRZISTA = ["HR", "INO"];
+
+// HR ili INO za ponudu: odabrano na ponudi → država kupca (ako je upisana) → zadnja ponuda istom kupcu s odabranim HR/INO → "" (treba odabrati).
+export function zadanoTrziste(ponuda, kupac, ponude = []) {
+  if (TRZISTA.includes(ponuda?.trziste)) return ponuda.trziste;
+  const drzava = String(kupac?.drzava || "").trim();
+  if (drzava) return jeStranaDrzava(drzava) ? "INO" : "HR";
+  const prethodna = (ponude || [])
+    .filter((p) => p && p.id !== ponuda?.id && p.kupacId && p.kupacId === ponuda?.kupacId && TRZISTA.includes(p.trziste))
+    .sort((a, b) => String(b.datum || "").localeCompare(String(a.datum || "")))[0];
+  return prethodna ? prethodna.trziste : "";
+}
+
+// Jezik PDF-a ponude za Z:: jezik u kojem je pripremljen e-mail kupcu, inače INO = njemački, HR = hrvatski; laser zadano hrvatski.
+export function jezikPdfPonude(ponuda, laser = false) {
+  if (ponuda?.jezikPdf === "de" || ponuda?.jezikPdf === "hr") return ponuda.jezikPdf;
+  if (laser) return "hr";
+  return ponuda?.trziste === "INO" ? "de" : "hr";
+}
+
+// Kada se dokument sam sprema na Z: (stara = zapis prije izmjene ili null za novi).
+//   ponuda (i laser): kad dobije status "Poslana"
+//   narudžbenica: kad dobije status "Poslano" (ili iz "Nacrt" ode ravno na zaprimanje — tada je očito poslana)
+//   otpremnica: kad je izdana (nova)
+//   CMR: kad dobije status "Izdan" (novi CMR ga dobiva odmah)
+// Kasnija izmjena ide ručno gumbom "Spremi izmjenu na Z:" u pregledu za ispis.
+export function trebaSpremitiNaZ(vrsta, stara, nova) {
+  if (!nova) return false;
+  if (vrsta === "ponuda" || vrsta === "ponudaLaser") return nova.status === "Poslana" && stara?.status !== "Poslana";
+  if (vrsta === "narudzbenica") return !!nova.status && nova.status !== "Nacrt" && (!stara || !stara.status || stara.status === "Nacrt");
+  if (vrsta === "otpremnica") return !stara;
+  if (vrsta === "cmr") return (nova.status || "Izdan") === "Izdan" && (!stara || (stara.status || "Izdan") !== "Izdan");
+  return false;
+}
+
+// Kratak opis stanja za prikaz uz dokument (s = stanje s poslužitelja, /api/dokumenti-z/stanje).
+export function opisStanjaZ(s) {
+  if (!s) return null;
+  if (s.status === "spremljeno") return { tekst: "spremljeno na Z:", boja: "var(--green)", naslov: s.putanja };
+  if (s.status === "postoji") return { tekst: "na Z: već postoji (nije prepisano)", boja: "var(--ink-soft)", naslov: s.putanja };
+  if (s.status === "greska") return { tekst: s.odustao ? "Z: nije spremljeno" : "Z: greška, most pokušava ponovno", boja: "var(--rust)", naslov: s.greska, greska: true };
+  return { tekst: "čeka spremanje na Z:", boja: "var(--ink-soft)", naslov: `${s.mapa || ""}\\${s.naziv || ""}` };
+}
+
+// PDF (Uint8Array iz pdfmake, ArrayBuffer ili Blob) → base64 za slanje poslužitelju (u dijelovima, da veliki PDF ne prepuni stog).
+export async function blobUBase64(pdf) {
+  const bajtovi = pdf instanceof Uint8Array ? pdf : pdf instanceof ArrayBuffer ? new Uint8Array(pdf) : new Uint8Array(await pdf.arrayBuffer());
+  let s = "";
+  for (let i = 0; i < bajtovi.length; i += 0x8000) s += String.fromCharCode.apply(null, bajtovi.subarray(i, i + 0x8000));
+  return btoa(s);
+}

@@ -18,8 +18,10 @@ export const ucitajPdfMake = () => {
   return pdfMakePromise;
 };
 
-// Isti sadržaj kao ispis upita u aplikaciji (zaglavlje tvrtke, tablica stavki, opći zahtjevi, certifikati, podnožje na svakoj stranici).
-export async function napraviPdfUpitaMaterijala({ broj, datum, izradioIme, stavke, tvrtka, formatDimenzije, fmtDatum }) {
+// Isti sadržaj kao ispis upita odnosno narudžbenice u aplikaciji (DokumentNabavePrintModal: zaglavlje tvrtke, kvačica Upit/Narudžba,
+// dobavljač, tablica stavki, napomena, opći zahtjevi, certifikati, podnožje na svakoj stranici). tip = "Upit" | "Narudžba".
+export const napraviPdfUpitaMaterijala = (podaci) => napraviPdfDokumentaNabave({ ...podaci, tip: "Upit" });
+export async function napraviPdfDokumentaNabave({ tip = "Upit", broj, datum, izradioIme, dobavljacIme = "", stavke, napomena = "", tvrtka, formatDimenzije, fmtDatum }) {
   const pdfMake = await ucitajPdfMake();
   const t = tvrtka || {};
   const siva = "#555";
@@ -50,12 +52,18 @@ export async function napraviPdfUpitaMaterijala({ broj, datum, izradioIme, stavk
     pageSize: "A4",
     pageMargins: [36, 36, 36, 62],
     defaultStyle: { font: "Roboto", fontSize: 9.5, color: "#111" },
-    info: { title: `Upit ${broj}`, author: t.naziv || "" },
+    info: { title: `${tip} ${broj}`, author: t.naziv || "" },
     footer: podnozje,
     content: [
       {
         columns: [
-          { width: "*", text: "NARUDŽBA / UPIT\nZA NABAVU OSNOVNOG\nMATERIJALA", bold: true, fontSize: 13, lineHeight: 1.2 },
+          {
+            width: "*",
+            stack: [
+              { text: "NARUDŽBA / UPIT\nZA NABAVU OSNOVNOG\nMATERIJALA", bold: true, fontSize: 13, lineHeight: 1.2 },
+              ...(dobavljacIme ? [{ text: ["Dobavljač: ", { text: dobavljacIme, bold: true }], fontSize: 10, margin: [0, 6, 0, 0] }] : []),
+            ],
+          },
           {
             width: 220, alignment: "right", fontSize: 8.5, lineHeight: 1.3,
             stack: [{ text: t.naziv || "", bold: true, fontSize: 11 }, { text: t.djelatnost || "", color: siva, fontSize: 8, margin: [0, 0, 0, 3] }, t.adresa || "", t.telefon || "", t.email || "", t.web || ""].filter((x) => x !== ""),
@@ -63,7 +71,7 @@ export async function napraviPdfUpitaMaterijala({ broj, datum, izradioIme, stavk
         ],
         margin: [0, 0, 0, 14],
       },
-      { columns: [kvadrat(true), { width: 60, text: "Upit", margin: [3, 0, 0, 0] }, kvadrat(false), { width: "*", text: "Narudžba", margin: [3, 0, 0, 0] }], columnGap: 2, margin: [0, 0, 0, 12] },
+      { columns: [kvadrat(tip === "Upit"), { width: 60, text: "Upit", margin: [3, 0, 0, 0] }, kvadrat(tip === "Narudžba"), { width: "*", text: "Narudžba", margin: [3, 0, 0, 0] }], columnGap: 2, margin: [0, 0, 0, 12] },
       {
         table: { body: [["Datum:", { text: fmtDatum(datum), bold: true }], ["Izradio:", { text: izradioIme || "", bold: true }], ["Upit/Narudžba broj:", { text: String(broj), bold: true }]].map(([a, b]) => [{ text: a, color: siva }, b]) },
         layout: "noBorders", margin: [0, 0, 0, 14],
@@ -73,6 +81,7 @@ export async function napraviPdfUpitaMaterijala({ broj, datum, izradioIme, stavk
         layout: { hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => "#333", vLineColor: () => "#333", paddingLeft: () => 4, paddingRight: () => 4, paddingTop: () => 3, paddingBottom: () => 3 },
         margin: [0, 0, 0, 14],
       },
+      ...(String(napomena || "").trim() ? [{ text: "Napomena:", bold: true, margin: [0, 0, 0, 3] }, { text: String(napomena).trim(), fontSize: 9, margin: [0, 0, 0, 12] }] : []),
       { text: "Opći zahtjevi:", bold: true, margin: [0, 0, 0, 3] },
       {
         ol: [
