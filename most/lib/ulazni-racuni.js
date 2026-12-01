@@ -42,6 +42,7 @@ export function procitajUlazniRacun(xmlTekst) {
   const predznak = jeCreditNote ? -1 : 1; // u CreditNote su iznosi pozitivni, a znače umanjenje
 
   const prod = inv.AccountingSupplierParty?.Party || {};
+  const kup = inv.AccountingCustomerParty?.Party || {}; // za izlazne račune (izlazni-racuni.js): kupac je druga strana
   const zbroj = inv.LegalMonetaryTotal || {};
   const porez = niz(inv.TaxTotal).find((t) => t.TaxAmount != null);
   const linije = niz(jeCreditNote ? inv.CreditNoteLine : inv.InvoiceLine).map((l) => {
@@ -76,7 +77,8 @@ export function procitajUlazniRacun(xmlTekst) {
       adresa: [tekst(prod.PostalAddress?.StreetName), [tekst(prod.PostalAddress?.PostalZone), tekst(prod.PostalAddress?.CityName)].filter(Boolean).join(" ")].filter(Boolean).join(", "),
     },
     iznosi: { neto, pdv: predznak * broj(porez?.TaxAmount), ukupno, zaPlatiti: predznak * broj(zbroj.PayableAmount), popust: Math.round(popust * 100) / 100 },
-    narudzbaRef: tekst(inv.OrderReference?.ID), napomena: niz(inv.Note).map(tekst).filter(Boolean).join(" | "),
+    kupac: { oib: oibIz(kup.PartyLegalEntity?.CompanyID, kup.PartyTaxScheme?.CompanyID, kup.EndpointID), naziv: tekst(kup.PartyLegalEntity?.RegistrationName) || tekst(kup.PartyName?.Name) },
+    narudzbaRef: tekst(inv.OrderReference?.ID), napomene: niz(inv.Note).map(tekst).filter(Boolean), napomena: niz(inv.Note).map(tekst).filter(Boolean).join(" | "),
     stavke: linije,
     pdf: pdfPrilog ? { naziv: pdfPrilog["@_filename"] || "racun.pdf", bajtovi: Buffer.from(tekst(pdfPrilog).replace(/\s+/g, ""), "base64") } : null,
   };

@@ -2687,6 +2687,8 @@ const dokumentiZ = require("./dokumenti-z").registrirajDokumenteZ(app, { pool, a
 // Ulazni računi iz Konplasta (most) i njihova ovjera: ovjeravatelj, raspodjela po količini na projekte / opće RN-ove / skladište, trošak projekta,
 // ovjereni PDF s pečatom na Z: (ulazni-racuni.js).
 const ulazniRacuni = require("./ulazni-racuni").registrirajUlazneRacune(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, izracunajDozvoljeneKljuceve, ucitajKljuc, mostAutentikacija, pozicijeNadzor: POZICIJE_SVI_ZADACI });
+// Izlazni računi iz Konplasta → fakturirano i zarada po projektu (samo direktor i glavni administrator) — vidi izlazni-racuni.js.
+const izlazniRacuni = require("./izlazni-racuni").registrirajIzlazneRacune(app, { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, mostAutentikacija, pozicijeNadzor: POZICIJE_SVI_ZADACI });
 
 // Zajednički error handler: greške iz ruta (vidi omotač async ruta gore) i neispravan JSON u tijelu zahtjeva vraćaju se kao JSON,
 // a poslužitelj ostaje živ.
@@ -2713,6 +2715,7 @@ app.listen(PORT, () => {
   nesukladnosti.pripremi();
   dokumentiZ.pripremi();
   ulazniRacuni.pripremi();
+  izlazniRacuni.pripremi();
   mostVeza.pripremi().then(() => dokumentiProjekta.pripremi());
   pripremiAktivnost();
   setInterval(pripremiAktivnost, 6 * 60 * 60 * 1000);

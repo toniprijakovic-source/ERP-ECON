@@ -18,6 +18,7 @@ import { uskladiStrukturu, pratiDokumente } from "./lib/dokumenti.js";
 import { uskladiArhivu } from "./lib/arhiva.js";
 import { obradiDokumenteZ } from "./lib/dokumenti-z.js";
 import { obradiUlazneRacune, obradiOvjereneRacune } from "./lib/ulazni-racuni.js";
+import { obradiIzlazneRacune } from "./lib/izlazni-racuni.js";
 
 const mapaMosta = path.dirname(fileURLToPath(import.meta.url));
 try { process.loadEnvFile(path.join(mapaMosta, ".env")); } catch { /* .env nije obavezan ako su varijable već postavljene */ }
@@ -49,6 +50,7 @@ okolina.korijenDokumenata = process.env.KORIJEN_DOKUMENATA || okolina.postavke.k
 // Ulazni računi: Konplastova mapa Kipos_dokumenti\1 (SAMO ČITANJE; zadano \\192.168.100.250\Konplast\podaci\Kipos_dokumenti\1) i stanje preuzimanja (lib/ulazni-racuni.js).
 okolina.korijenKonplasta = process.env.KORIJEN_KONPLASTA || okolina.postavke.korijenKonplasta || "";
 okolina.datotekaStanjaUlaznih = path.join(mapaMosta, "ulazni-racuni-stanje.json");
+okolina.datotekaStanjaIzlaznih = path.join(mapaMosta, "izlazni-racuni-stanje.json");
 // Mapa sigurnosnih kopija (ista kao BACKUP_MAPA programa za kopije) — most iz nje samo čita stanje kopija za ERP (Stanje servera).
 const mapaKopija = process.env.MAPA_KOPIJA || okolina.postavke.mapaKopija || "";
 const pokrenut = new Date().toISOString();
@@ -127,8 +129,8 @@ let greskaUtovaraPrijavljena = false;
 let greskaDokumenataZPrijavljena = false;
 // Izvještaj o serveru svake minute, traženje mapa projekata svakih 10 minuta, struktura mapa novih projekata svake minute i pregled
 // mapa aktivnih projekata svakih 5 minuta, uz premještanje mapa arhiviranih projekata u Arhivu (greška se u zapisnik upisuje jednom, do oporavka).
-let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0;
-let greskaUlaznih = false, greskaOvjerenih = false;
+let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0, zadnjiIzlazni = 0;
+let greskaUlaznih = false, greskaOvjerenih = false, greskaIzlaznih = false;
 let greskaStanja = false, greskaMapa = false, greskaStrukture = false, greskaDokumenata = false, greskaArhive = false;
 for (;;) {
   provjeriPogone();
@@ -167,6 +169,17 @@ for (;;) {
     } catch (e) {
       if (!greskaUlaznih && !greskaPrijavljena) log("Ulazni računi iz Konplasta: nije uspjelo:", e.message);
       greskaUlaznih = true;
+    }
+  }
+  // Izlazni računi iz Konplasta → ERP (fakturirano i zarada po projektu), svake 2 minute; zasebno, da greška ne zaustavi ostalo.
+  if (Date.now() - zadnjiIzlazni >= 2 * 60_000) {
+    zadnjiIzlazni = Date.now();
+    try {
+      await obradiIzlazneRacune(api, okolina, log);
+      greskaIzlaznih = false;
+    } catch (e) {
+      if (!greskaIzlaznih && !greskaPrijavljena) log("Izlazni računi iz Konplasta: nije uspjelo:", e.message);
+      greskaIzlaznih = true;
     }
   }
   if (Date.now() - zadnjiOvjereni >= 30_000) {

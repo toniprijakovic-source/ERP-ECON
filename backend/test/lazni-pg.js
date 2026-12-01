@@ -30,6 +30,9 @@ const dokumentiZ = [];
 const urRacuni = [];
 const urTroskovi = new Map();
 const urPostavke = new Map();
+// Tablice izlaznih računa (izlazni-racuni.js).
+const irRacuni = [];
+const irPostavke = new Map();
 const klon = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 async function query(sql, params = []) {
   const s = String(sql);
@@ -178,6 +181,19 @@ async function query(sql, params = []) {
   if (/^\s*UPDATE dokumenti_z SET spremljeno_z = now\(\)/.test(s)) { const x = dokumentiZ.find((y) => y.id === params[0]); if (x) Object.assign(x, { spremljeno_z: new Date().toISOString(), z_putanja: params[1], z_status: params[2], z_greska: params[3], z_pokusaj: new Date().toISOString() }); return odgovor(x ? [x] : []); }
   if (/^\s*UPDATE dokumenti_z SET z_greska/.test(s)) { const x = dokumentiZ.find((y) => y.id === params[0]); if (x) Object.assign(x, { z_greska: params[1], z_status: "greska", z_pokusaj: new Date().toISOString(), pokusaja: x.pokusaja + 1 }); return odgovor(x ? [x] : []); }
   if (/^\s*UPDATE dokumenti_z SET pdf = NULL/.test(s)) return odgovor([]);
+  // Tablice izlazni_racuni i izlazni_racuni_postavke (izlazni-racuni.js).
+  if (/^\s*INSERT INTO izlazni_racuni_postavke/.test(s)) { irPostavke.set(params[0], JSON.parse(params[1])); return odgovor([{}]); }
+  if (/FROM izlazni_racuni_postavke/.test(s)) return odgovor([...irPostavke.entries()].map(([kljuc, v]) => ({ kljuc, vrijednost: klon(v) })));
+  if (/^\s*INSERT INTO izlazni_racuni \(/.test(s)) {
+    const [id, izvor_kljuc, sazetak, vrsta, datum, broj, kupac_oib, podaci] = params;
+    if (irRacuni.some((x) => x.izvor_kljuc === izvor_kljuc)) throw new Error("duplicate key value violates unique constraint idx_izlazni_racuni_izvor");
+    irRacuni.push({ id, izvor_kljuc, sazetak, vrsta, datum, broj, kupac_oib, podaci: JSON.parse(podaci), rucno: null, primljeno: new Date().toISOString() });
+    return odgovor([{}]);
+  }
+  if (/^\s*UPDATE izlazni_racuni SET sazetak = \$2/.test(s)) { const x = irRacuni.find((y) => y.id === params[0]); if (x) Object.assign(x, { sazetak: params[1], vrsta: params[2], datum: params[3], broj: params[4], kupac_oib: params[5], podaci: JSON.parse(params[6]) }); return odgovor(x ? [{}] : []); }
+  if (/^\s*UPDATE izlazni_racuni SET rucno = \$2/.test(s)) { const x = irRacuni.find((y) => y.id === params[0]); if (x) x.rucno = params[1] == null ? null : JSON.parse(params[1]); return odgovor(x ? [{}] : []); }
+  if (/FROM izlazni_racuni WHERE izvor_kljuc = \$1/.test(s)) return odgovor(irRacuni.filter((x) => x.izvor_kljuc === params[0]).map((x) => ({ id: x.id, sazetak: x.sazetak })));
+  if (/FROM izlazni_racuni WHERE datum >= \$1/.test(s)) return odgovor(irRacuni.filter((x) => x.datum >= params[0]).sort((a, b) => b.datum.localeCompare(a.datum) || b.broj.localeCompare(a.broj)).map(klon));
   // Tablice ulazni_racuni, ulazni_racuni_troskovi, ulazni_racuni_postavke (ulazni-racuni.js).
   if (/^\s*UPDATE ulazni_racuni SET pdf = NULL/.test(s)) return odgovor([]);
   if (/^\s*INSERT INTO ulazni_racuni_postavke/.test(s)) { urPostavke.set(params[0], JSON.parse(params[1])); return odgovor([{}]); }
