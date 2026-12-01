@@ -37,6 +37,7 @@ import { DANA_ZA_PODSJETNIK, RAZLOZI_ODBIJANJA, danaCekanja, cekajuOdgovor, sNov
 import { narudzbePoStavkama, narudzbeOtpremnice, narudzbePodloge, brojeviNarudzbi } from "./narudzbeOtpremnice";
 import { TRZISTA, zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, blobUBase64 } from "./dokumentiZ";
 import { kodOdredista, odredisteIzKoda, izracunajDijelove, preostaloStavke as preostaloStavkeRacuna, greskeRaspodjele, raspodjelaCijeloNa, predloziRaspodjelu, zbrojPoOdredistu, troskoviRacunaProjekta, opciRnIzExcela } from "./ulazniRacuni";
+import { rasporediIzlazne, zaradaProjekta, izlazniRacuniTekst } from "./izlazniRacuni";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
 // Tekst poruke za odbijeno spremanje (pročita { error } iz odgovora poslužitelja).
@@ -3576,8 +3577,11 @@ const BROJ_VELIKIH_PROJEKATA = 10;
 
 function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozicija }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "direktor");
-  const [tab, setTab] = useState(dozvKartice[0]?.key || "pregled");
-  useEffect(() => { if (dozvKartice.length && !dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0].key); }, [dozvKartice, tab]);
+  // Zarada po projektima nije kartica pozicije: vide je samo direktor i glavni administrator (i poslužitelj to provjerava).
+  const vidiZaradu = NADZOR_POZICIJE.includes(mojaPozicija?.id);
+  const tabovi = vidiZaradu ? [...dozvKartice, { key: "zarada", naziv: "Zarada po projektima" }] : dozvKartice;
+  const [tab, setTab] = useState(tabovi[0]?.key || "pregled");
+  useEffect(() => { if (tabovi.length && !tabovi.some((k) => k.key === tab)) setTab(tabovi[0].key); }, [tabovi, tab]);
   const [prikaziSve, setPrikaziSve] = useState(false);
   const [filtar, setFiltar] = useState("sve"); // sve | crveno | zuto
   const [otvorenaIznimka, setOtvorenaIznimka] = useState(null);
@@ -3620,15 +3624,16 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
   return (
     <div>
       <PageHeader title="Direktorski pregled" icon={Gauge}
-        subtitle={tab === "server" ? "Server ECON-R550: most, sigurnosne kopije, probna obnova i mape projekata" : `Najveći aktivni projekti i iznimke koje traže pažnju — stanje na dan ${fmtDate(danas)}`}
+        subtitle={tab === "zarada" ? "Fakturirano iz izlaznih računa u Konplastu i zarada po projektu — vide samo direktor i glavni administrator" : tab === "server" ? "Server ECON-R550: most, sigurnosne kopije, probna obnova i mape projekata" : `Najveći aktivni projekti i iznimke koje traže pažnju — stanje na dan ${fmtDate(danas)}`}
         action={tab === "pregled" ? <Btn icon={FileText} onClick={izradiPdf} disabled={izrada}>{izrada ? "Izrada…" : "Ispis / PDF"}</Btn> : undefined} />
-      {dozvKartice.length === 0 && <EmptyState text="Nemate pristup ni jednoj kartici ovog modula." />}
-      {dozvKartice.length > 1 && (
+      {tabovi.length === 0 && <EmptyState text="Nemate pristup ni jednoj kartici ovog modula." />}
+      {tabovi.length > 1 && (
         <div style={{ display: "flex", gap: 20, borderBottom: "1px solid var(--line)", marginBottom: 16 }}>
-          {dozvKartice.map((k) => <div key={k.key} className={`nav-tab ${tab === k.key ? "active" : ""}`} onClick={() => setTab(k.key)}>{k.naziv}</div>)}
+          {tabovi.map((k) => <div key={k.key} className={`nav-tab ${tab === k.key ? "active" : ""}`} onClick={() => setTab(k.key)}>{k.naziv}</div>)}
         </div>
       )}
       {tab === "server" && dozvKartice.some((k) => k.key === "server") && <StanjeServeraTab db={db} showToast={showToast} mozeMijenjati={dozvolaZaKarticu(mojaPozicija, "direktor", "server").izmjene} />}
+      {tab === "zarada" && vidiZaradu && <ZaradaPoProjektimaTab db={db} otvoriProjekt={otvoriProjekt} showToast={showToast} />}
       {tab === "pregled" && dozvKartice.some((k) => k.key === "pregled") && (<>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, marginBottom: 18 }}>
@@ -13429,7 +13434,7 @@ function ProjektPoljaFaze({ forma, setForma, db, showToast, disabled = false }) 
   );
 }
 
-function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt: patchProjektAsync, patchUpiti, showToast, setPage, onClose, mojId, otvoriKvalitetu, spremiProjekt, mozeUredjivati = true }) {
+function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt: patchProjektAsync, patchUpiti, showToast, setPage, onClose, mojId, otvoriKvalitetu, spremiProjekt, mozeUredjivati = true, vidiZaradu = false }) {
   const kupac = db.kupci.find((k) => k.id === projekt.kupacId);
   const voditelj = db.zaposlenici.find((z) => z.id === projekt.voditeljId);
   const vanjskiSvi = [...(projekt.vanjskiTroskovi || []), ...dodatniTroskoviProjekta(db, projekt.id)];
@@ -13657,6 +13662,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
     { key: "materijal", naziv: "Materijal", broj: materijalStavke.length ? String(materijalStavke.length) : "" },
     { key: "nalozi", naziv: "Radni nalozi", broj: nalozi.length ? String(nalozi.length) : "" },
     ...(koristiNormativ ? [{ key: "kupaonice", naziv: "Kupaonice", broj: proizvodniBrojevi.length ? `${proizvodniBrojevi.length} PB` : "" }] : []),
+    ...(vidiZaradu ? [{ key: "zarada", naziv: "Zarada", broj: "" }] : []),
   ];
   // Zadnji otvoreni tab pamti se u pregledniku (sljedeći projekt otvara se na istom tabu).
   const [tabStanje, setTabStanje] = useState(() => { try { return localStorage.getItem("erp_projekt_tab") || "osnovno"; } catch { return "osnovno"; } });
@@ -13725,6 +13731,8 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
           </button>
         ))}
       </div>
+
+      {tab === "zarada" && vidiZaradu && <ZaradaProjektaTab projekt={projekt} db={db} />}
 
       {tab === "osnovno" && (
         <div style={{ marginBottom: 16 }}>
@@ -16079,7 +16087,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
       {cjenikOpen && <CjenikRadaModal cjenikRada={db.cjenikRada} onSave={saveCjenik} onClose={() => setCjenikOpen(false)} />}
       {cjenikLaseraOpen && <CjenikLaseraModal cjenikLasera={db.cjenikLasera} onSave={saveCjenikLasera} onClose={() => setCjenikLaseraOpen(false)} />}
       {zadaciOpen && <StandardniZadaciModal standardniZadaci={db.standardniZadaci} update={update} showToast={showToast} onClose={() => setZadaciOpen(false)} />}
-      {detalj && <ProjektDetaljModal projekt={db.projekti.find((p) => p.id === detalj.id) || detalj} db={db} update={update} spremiNormativ={spremiNormativ} patchProjekt={patchProjekt} patchUpiti={patchUpiti} showToast={showToast} setPage={setPage} onClose={() => setDetalj(null)} mojId={mojId} otvoriKvalitetu={otvoriKvalitetu} spremiProjekt={spremiPodatkeProjekta} mozeUredjivati={mozeProjekti} />}
+      {detalj && <ProjektDetaljModal projekt={db.projekti.find((p) => p.id === detalj.id) || detalj} db={db} update={update} spremiNormativ={spremiNormativ} patchProjekt={patchProjekt} patchUpiti={patchUpiti} showToast={showToast} setPage={setPage} onClose={() => setDetalj(null)} mojId={mojId} otvoriKvalitetu={otvoriKvalitetu} spremiProjekt={spremiPodatkeProjekta} mozeUredjivati={mozeProjekti} vidiZaradu={NADZOR_POZICIJE.includes(mojaPozicija?.id)} />}
 
       {pretvorba && (
         <Modal title="Pretvori ponudu u projekt" onClose={() => setPretvorba(null)}
@@ -18041,27 +18049,18 @@ function isporucenoProjekta(p, db, doDatuma) {
 function izracunNedovrseneProizvodnje(db, mjesec, trosakSata, rucno = {}) {
   const doDatuma = zadnjiDanMjeseca(mjesec);
   const nalogPoId = new Map((db.radniNalozi || []).map((n) => [n.id, n]));
-  const cijenaMaterijala = new Map((db.materijali || []).map((m) => [m.id, Number(m.cijena) || 0]));
   const satiPoProjektu = new Map();
   (db.satiPoNalogu || []).forEach((s) => {
     if ((s.datum || "") > doDatuma) return;
     const projektId = nalogPoId.get(s.radniNalogId)?.projektId;
     if (projektId) satiPoProjektu.set(projektId, (satiPoProjektu.get(projektId) || 0) + (Number(s.sati) || 0));
   });
-  const materijalPoProjektu = new Map();
-  (db.izdatnice || []).forEach((izd) => {
-    if (!izd.projektId || (izd.datum || "") > doDatuma) return;
-    const iznos = (izd.stavke || []).reduce((a, st) => {
-      const neto = (Number(st.kolicinaIzdano) || 0) - (Number(st.kolicinaVraceno) || 0);
-      return a + neto * (st.cijena != null ? Number(st.cijena) || 0 : cijenaMaterijala.get(st.materijalId) || 0);
-    }, 0);
-    materijalPoProjektu.set(izd.projektId, (materijalPoProjektu.get(izd.projektId) || 0) + iznos);
-  });
+  const materijalPoProjektu = materijalIzdatnicaPoProjektu(db, doDatuma);
   return (db.projekti || []).map((p) => {
     const materijal = materijalPoProjektu.get(p.id) || 0;
     const sati = satiPoProjektu.get(p.id) || 0;
     const rad = sati * (Number(trosakSata) || 0);
-    const vanjski = [...(p.vanjskiTroskovi || []), ...dodatniTroskoviProjekta(db, p.id)].filter((v) => (v.datum || "") <= doDatuma).reduce((a, v) => a + (Number(v.iznos) || 0), 0);
+    const vanjski = vanjskiTroskoviProjekta(db, p, doDatuma);
     const ulozeno = materijal + rad + vanjski;
     if (ulozeno <= 0) return null;
     const isp = isporucenoProjekta(p, db, doDatuma);
@@ -18076,6 +18075,341 @@ function izracunNedovrseneProizvodnje(db, mjesec, trosakSata, rucno = {}) {
       nedovrseno: ulozeno * (1 - posto / 100),
     };
   }).filter(Boolean).sort((a, b) => usporediPrirodno(a.sifra, b.sifra));
+}
+
+// ---------- Zarada po projektu: izlazni računi iz Konplasta (izlazniRacuni.js, backend/izlazni-racuni.js) — SAMO direktor i glavni administrator ----------
+const NADZOR_POZICIJE = ["poz-direktor", "poz-administrator"];
+const DO_KRAJA = "9999-12-31";
+// Materijal izdan na projekte do datuma: (izdano − vraćeno) × cijena sa stavke izdatnice, inače cijena kartice materijala.
+function materijalIzdatnicaPoProjektu(db, doDatuma) {
+  const cijenaMaterijala = new Map((db.materijali || []).map((m) => [m.id, Number(m.cijena) || 0]));
+  const out = new Map();
+  (db.izdatnice || []).forEach((izd) => {
+    if (!izd.projektId || (izd.datum || "") > doDatuma) return;
+    const iznos = (izd.stavke || []).reduce((a, st) => {
+      const neto = (Number(st.kolicinaIzdano) || 0) - (Number(st.kolicinaVraceno) || 0);
+      return a + neto * (st.cijena != null ? Number(st.cijena) || 0 : cijenaMaterijala.get(st.materijalId) || 0);
+    }, 0);
+    out.set(izd.projektId, (out.get(izd.projektId) || 0) + iznos);
+  });
+  return out;
+}
+// Vanjski troškovi projekta do datuma: ručno upisani + transport + ručne stavke narudžbenica + ovjereni ulazni računi (dodatniTroskoviProjekta).
+const vanjskiTroskoviProjekta = (db, p, doDatuma) => [...(p.vanjskiTroskovi || []), ...dodatniTroskoviProjekta(db, p.id)]
+  .filter((v) => (v.datum || "") <= doDatuma).reduce((a, v) => a + (Number(v.iznos) || 0), 0);
+
+// Zarada svih projekata koji imaju račun ili trošak. Sati i trošak kooperanata dolaze s poslužitelja (zbroj po projektu, bez satnica).
+function zaradaPoProjektima(db, izlazni) {
+  const raspored = rasporediIzlazne(izlazni?.racuni || [], db.projekti || []);
+  const materijal = materijalIzdatnicaPoProjektu(db, DO_KRAJA);
+  const trosakSata = Number(izlazni?.postavke?.trosakSata) || 0;
+  const danas = todayISO();
+  const kupci = new Map((db.kupci || []).map((k) => [k.id, k.naziv]));
+  const redovi = (db.projekti || []).map((p) => {
+    const f = raspored.poProjektu.get(p.id);
+    const s = izlazni?.sati?.[p.id] || {};
+    const mat = materijal.get(p.id) || 0;
+    const vanjski = vanjskiTroskoviProjekta(db, p, DO_KRAJA);
+    const fakturirano = f?.neto || 0;
+    if (!fakturirano && !mat && !vanjski && !(Number(s.sati) > 0)) return null;
+    const vrijednost = isporucenoProjekta(p, db, danas).vrijednostNarudzbe || Number(p.vrijednost) || 0;
+    return {
+      projekt: p, kupac: kupci.get(p.kupacId) || "", racuni: f?.racuni || [], fakturirano, materijal: mat, vanjski,
+      sati: Number(s.sati) || 0, satiKooperanata: Number(s.satiKooperanata) || 0, vrijednost,
+      postoFakturirano: vrijednost > 0 ? (fakturirano / vrijednost) * 100 : null,
+      ...zaradaProjekta({ fakturirano, materijal: mat, vanjski, sati: s.sati, satiKooperanata: s.satiKooperanata, trosakKooperanata: s.trosakKooperanata, trosakSata }),
+    };
+  }).filter(Boolean).sort((a, b) => b.fakturirano - a.fakturirano || usporediPrirodno(a.projekt.sifra, b.projekt.sifra));
+  return { redovi, raspored, trosakSata };
+}
+
+// Izlazni računi + postavke + sati po projektu s poslužitelja; jedna predmemorija (60 s) za Direktorski pregled i detalj projekta.
+let izlazniPredmemorija = null;
+function useIzlazniRacuni(ukljuceno) {
+  const [podaci, setPodaci] = useState(() => (ukljuceno ? izlazniPredmemorija?.podaci || null : null));
+  const [greska, setGreska] = useState("");
+  const ucitaj = async (prisilno = false) => {
+    if (!ukljuceno) return;
+    if (!prisilno && izlazniPredmemorija && Date.now() - izlazniPredmemorija.vrijeme < 60_000) { setPodaci(izlazniPredmemorija.podaci); return; }
+    try {
+      const r = await potrosniApi("GET", "/api/izlazni-racuni");
+      izlazniPredmemorija = { vrijeme: Date.now(), podaci: r };
+      setPodaci(r);
+      setGreska("");
+    } catch (e) { setGreska(e.message || "Greška pri učitavanju izlaznih računa."); }
+  };
+  useEffect(() => { ucitaj(); }, [ukljuceno]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { podaci, greska, ucitaj };
+}
+
+const bojaZarade = (n) => (n < 0 ? "var(--rust)" : n > 0 ? "var(--green, #1F6B3A)" : undefined);
+const fmtPostoZarade = (n) => (n == null ? "—" : `${(Math.round(n * 10) / 10).toLocaleString("hr-HR")} %`);
+const AKTIVNI_ZA_ZARADU = (p) => !["Završen", "Arhiviran"].includes(p.status);
+
+function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
+  const { podaci, greska, ucitaj } = useIzlazniRacuni(true);
+  const [filtar, setFiltar] = useState("racuni"); // racuni | aktivni | svi
+  const [trazi, setTrazi] = useState("");
+  const [trosakUnos, setTrosakUnos] = useState(null);
+  const [prikaziIskljucene, setPrikaziIskljucene] = useState(false);
+  const [otvorenaGrupa, setOtvorenaGrupa] = useState(null);
+  const [radi, setRadi] = useState(false);
+  const izracun = useMemo(() => (podaci ? zaradaPoProjektima(db, podaci) : null), [db, podaci]);
+  if (greska && !podaci) return <p style={{ color: "var(--rust)" }}>{greska}</p>;
+  if (!izracun) return <EmptyState text="Učitavanje izlaznih računa…" />;
+  const { redovi, raspored, trosakSata } = izracun;
+  const t = trazi.trim().toLowerCase();
+  const prikazani = redovi
+    .filter((r) => (filtar === "svi" ? true : filtar === "aktivni" ? AKTIVNI_ZA_ZARADU(r.projekt) : r.fakturirano !== 0))
+    .filter((r) => !t || `${r.projekt.sifra} ${r.projekt.naziv} ${r.kupac}`.toLowerCase().includes(t));
+  const zbroj = (k) => prikazani.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+  const ukupnaZarada = zbroj("zarada"), ukupnoFakturirano = zbroj("fakturirano");
+  // Računi bez projekta: bez šifre RN-a (treba ih pogledati), RN-ovi kojih nema u ERP-u (najčešće projekti od prije ERP-a — pridruže se sami kad se
+  // projekt s tom šifrom upiše) i računi s više RN-ova (cijeli iznos ide na prvi RN koji postoji u ERP-u).
+  const poDatumu = (a, b) => String(b.racun.datum).localeCompare(String(a.racun.datum));
+  const bezRn = raspored.bezProjekta.filter((x) => !(x.racun.rnovi || []).length || x.racun.rucno).sort(poDatumu);
+  const grupeRn = [...raspored.bezProjekta.filter((x) => (x.racun.rnovi || []).length && !x.racun.rucno).reduce((m, x) => {
+    const k = x.racun.rnovi.join(", ");
+    const g = m.get(k) || { kljuc: k, racuni: [], neto: 0, kupci: new Set(), od: "", do: "" };
+    g.racuni.push(x);
+    g.neto += Number(x.racun.iznosi?.neto) || 0;
+    if (x.racun.kupac?.naziv) g.kupci.add(x.racun.kupac.naziv);
+    if (!g.od || x.racun.datum < g.od) g.od = x.racun.datum;
+    if (x.racun.datum > g.do) g.do = x.racun.datum;
+    return m.set(k, g);
+  }, new Map()).values()].sort((a, b) => String(b.do).localeCompare(String(a.do)));
+  const viseRn = raspored.viseRn.filter((x) => x.projektId).map((x) => ({ racun: x.racun, razlog: `više RN-ova (${x.racun.rnovi.join(", ")}) — cijeli iznos ide na ${(db.projekti || []).find((p) => p.id === x.projektId)?.sifra || "prvi RN u ERP-u"}` })).sort(poDatumu);
+  const netoBez = raspored.bezProjekta.reduce((a, x) => a + (Number(x.racun.iznosi?.neto) || 0), 0);
+  // Projekti s računom, a bez izdatnica ili sati u ERP-u (npr. od prije listopada 2026.): troškovi nisu potpuni, pa je zarada previsoka.
+  const nepotpun = (r) => r.fakturirano > 0 && (!r.materijal || !r.sati);
+  const brojNepotpunih = prikazani.filter(nepotpun).length;
+  const projektiZaIzbor = [...(db.projekti || [])].sort((a, b) => usporediPrirodno(b.sifra, a.sifra));
+  const vrijednostIzbora = (r) => (r.rucno ? (r.rucno.projektId || "nije") : "auto");
+  const dodijeli = async (racun, v) => {
+    setRadi(true);
+    try {
+      await potrosniApi("PUT", `/api/izlazni-racuni/${encodeURIComponent(racun.id)}`, { projektId: v === "auto" ? null : v === "nije" ? "" : v });
+      await ucitaj(true);
+      showToast(v === "auto" ? "Račun se opet raspoređuje po RN-u." : v === "nije" ? "Račun je označen: nije projekt." : "Račun je dodijeljen projektu.");
+    } catch (e) { showToast(e.message); } finally { setRadi(false); }
+  };
+  const spremiTrosak = async () => {
+    const v = Number(String(trosakUnos).replace(",", "."));
+    if (!Number.isFinite(v) || v < 0) { showToast("Upišite trošak sata u €/h."); return; }
+    setRadi(true);
+    try { await potrosniApi("PUT", "/api/izlazni-racuni/postavke", { trosakSata: v }); await ucitaj(true); setTrosakUnos(null); showToast("Trošak sata spremljen."); }
+    catch (e) { showToast(e.message); } finally { setRadi(false); }
+  };
+  const th = { fontSize: 11, color: "var(--ink-faint)", textAlign: "left", padding: "4px 8px", fontWeight: 600, whiteSpace: "nowrap" };
+  const thD = { ...th, textAlign: "right" };
+  const td = { padding: "7px 8px", borderTop: "1px solid var(--line)", verticalAlign: "top", fontSize: 12.5 };
+  const tdD = { ...td, textAlign: "right", whiteSpace: "nowrap" };
+  const kpi = (naslov, vrijednost, podnaslov, boja) => (
+    <div className="kpi-card beam-tick">
+      <div className="kpi-num" style={boja ? { color: boja } : undefined}>{vrijednost}</div>
+      <div className="kpi-label">{naslov}</div>
+      {podnaslov && <div style={{ fontSize: 11.5, color: "var(--ink-soft)", marginTop: 2 }}>{podnaslov}</div>}
+    </div>
+  );
+  const tablicaRacuna = (popis) => (
+    <div style={{ overflowX: "auto" }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 820 }}>
+        <thead><tr><th style={th}>Datum</th><th style={th}>Račun</th><th style={th}>Kupac</th><th style={thD}>Neto</th><th style={th}>Razlog</th><th style={th}>Projekt</th></tr></thead>
+        <tbody>
+          {popis.map(({ racun: r, razlog }) => (
+            <tr key={r.id}>
+              <td style={td} className="f-mono">{fmtDate(r.datum)}</td>
+              <td style={td} className="f-mono">{r.broj}{r.vrsta === "odobrenje" && <span className="badge badge-warning" style={{ marginLeft: 6 }}>odobrenje</span>}<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{String(r.izvor || "").split("/").slice(1).join(" ")}</div></td>
+              <td style={td}>{r.kupac?.naziv || "—"}</td>
+              <td style={tdD} className="f-mono">{fmtCurDec(r.iznosi?.neto)}</td>
+              <td style={{ ...td, fontSize: 12 }}>{razlog}{r.napomena && <div style={{ fontSize: 11, color: "var(--ink-faint)" }} title={r.napomena}>{r.napomena.slice(0, 90)}</div>}</td>
+              <td style={td}>
+                <select className="select" style={{ minWidth: 190 }} disabled={radi} value={vrijednostIzbora(r)} onChange={(e) => dodijeli(r, e.target.value)} aria-label={`Projekt za račun ${r.broj}`}>
+                  <option value="auto">— automatski po RN-u —</option>
+                  <option value="nije">Nije projekt</option>
+                  {projektiZaIzbor.map((p) => <option key={p.id} value={p.id}>{p.sifra} {p.naziv}</option>)}
+                </select>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+  const godine = [...new Set((podaci.racuni || []).map((r) => String(r.datum).slice(0, 4)))].sort();
+  return (
+    <div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, marginBottom: 18 }}>
+        {kpi(`Fakturirano ${godine.length ? godine.join("./") + "." : ""}`, fmtCur(raspored.ukupno), `${izlazniRacuniTekst((podaci.racuni || []).length)} (bez PDV-a)`)}
+        {kpi("Na projektima u ERP-u", fmtCur(raspored.naProjektima), raspored.ukupno ? `${Math.round((raspored.naProjektima / raspored.ukupno) * 100)} % fakturiranog` : "")}
+        {kpi("Zarada prikazanih projekata", fmtCur(ukupnaZarada), [ukupnoFakturirano ? `marža ${fmtPostoZarade((ukupnaZarada / ukupnoFakturirano) * 100)}` : "", brojNepotpunih ? `${brojNepotpunih} proj. bez izdatnica ili sati — previsoko` : ""].filter(Boolean).join(" · "), bojaZarade(ukupnaZarada))}
+        {kpi("Bez projekta u ERP-u", fmtCur(netoBez), `${raspored.bezProjekta.length} računa · bez RN-a ${bezRn.length}`, bezRn.length ? "#8A6100" : undefined)}
+      </div>
+
+      <div className="card" style={{ padding: 14, marginBottom: 16 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+          <h3 className="f-display" style={{ fontSize: 14.5, fontWeight: 600 }}>Zarada po projektima</h3>
+          <div style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <Btn size="sm" variant={filtar === "racuni" ? "primary" : "ghost"} onClick={() => setFiltar("racuni")}>S računima</Btn>
+            <Btn size="sm" variant={filtar === "aktivni" ? "primary" : "ghost"} onClick={() => setFiltar("aktivni")}>Aktivni</Btn>
+            <Btn size="sm" variant={filtar === "svi" ? "primary" : "ghost"} onClick={() => setFiltar("svi")}>Svi s troškovima</Btn>
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 8, fontSize: 12.5 }}>
+          <input className="input" style={{ maxWidth: 260 }} placeholder="Traži projekt ili kupca…" value={trazi} onChange={(e) => setTrazi(e.target.value)} />
+          <span style={{ color: "var(--ink-soft)" }}>Trošak rada vlastitih radnika:</span>
+          {trosakUnos === null ? (
+            <><strong className="f-mono">{fmtCurDec(trosakSata)}/h</strong><Btn size="sm" variant="ghost" icon={Pencil} onClick={() => setTrosakUnos(String(trosakSata))}>Promijeni</Btn></>
+          ) : (
+            <><input className="input f-mono" style={{ width: 90 }} inputMode="decimal" value={trosakUnos} onChange={(e) => setTrosakUnos(e.target.value)} aria-label="Trošak sata u €/h" /> €/h
+              <Btn size="sm" variant="primary" icon={Save} disabled={radi} onClick={spremiTrosak}>Spremi</Btn><Btn size="sm" onClick={() => setTrosakUnos(null)}>Odustani</Btn></>
+          )}
+        </div>
+        {prikazani.length === 0 ? <EmptyState text={filtar === "racuni" ? "Nema projekata s izlaznim računima." : "Nema projekata."} /> : (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 980 }}>
+              <thead><tr>
+                <th style={th}>Projekt</th><th style={thD}>Vrijednost</th><th style={thD}>Fakturirano</th><th style={thD}>Materijal</th><th style={thD}>Vanjski i računi</th>
+                <th style={thD}>Rad</th><th style={thD}>Kooperanti</th><th style={thD}>Zarada</th><th style={thD}>Marža</th>
+              </tr></thead>
+              <tbody>
+                {prikazani.map((r) => (
+                  <tr key={r.projekt.id} style={{ cursor: "pointer" }} onClick={() => otvoriProjekt(r.projekt.id)} title="Otvori projekt">
+                    <td style={td}>
+                      <span className="f-mono" style={{ fontWeight: 600 }}>{r.projekt.sifra}</span> {r.projekt.naziv}
+                      <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{[r.kupac, r.projekt.status].filter(Boolean).join(" · ")}</div>
+                    </td>
+                    <td style={tdD} className="f-mono">{r.vrijednost > 0 ? fmtCur(r.vrijednost) : "—"}</td>
+                    <td style={tdD} className="f-mono">{fmtCur(r.fakturirano)}<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{r.racuni.length} rač.{r.postoFakturirano != null ? ` · ${Math.round(r.postoFakturirano)} %` : ""}</div></td>
+                    <td style={tdD} className="f-mono">{fmtCur(r.materijal)}{r.fakturirano > 0 && !r.materijal && <div style={{ fontSize: 11, color: "#8A6100" }}>nema izdatnica</div>}</td>
+                    <td style={tdD} className="f-mono">{fmtCur(r.vanjski)}</td>
+                    <td style={tdD} className="f-mono">{fmtCur(r.rad)}<div style={{ fontSize: 11, color: r.fakturirano > 0 && !r.sati ? "#8A6100" : "var(--ink-faint)" }}>{r.fakturirano > 0 && !r.sati ? "nema sati" : `${fmtSati(r.satiVlastiti)} h`}</div></td>
+                    <td style={tdD} className="f-mono">{fmtCur(r.kooperanti)}{r.satiKooperanata > 0 && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{fmtSati(r.satiKooperanata)} h</div>}</td>
+                    <td style={{ ...tdD, fontWeight: 600, color: bojaZarade(r.zarada) }} className="f-mono" title={nepotpun(r) ? "Troškovi u ERP-u nisu potpuni (nema izdatnica ili sati) — zarada je previsoka" : undefined}>{nepotpun(r) ? "~ " : ""}{fmtCur(r.zarada)}</td>
+                    <td style={{ ...tdD, color: bojaZarade(r.zarada) }} className="f-mono">{fmtPostoZarade(r.marza)}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td style={{ ...td, fontWeight: 600 }}>Ukupno ({prikazani.length})</td>
+                  <td style={tdD} className="f-mono">{fmtCur(zbroj("vrijednost"))}</td>
+                  <td style={{ ...tdD, fontWeight: 600 }} className="f-mono">{fmtCur(ukupnoFakturirano)}</td>
+                  <td style={tdD} className="f-mono">{fmtCur(zbroj("materijal"))}</td>
+                  <td style={tdD} className="f-mono">{fmtCur(zbroj("vanjski"))}</td>
+                  <td style={tdD} className="f-mono">{fmtCur(zbroj("rad"))}</td>
+                  <td style={tdD} className="f-mono">{fmtCur(zbroj("kooperanti"))}</td>
+                  <td style={{ ...tdD, fontWeight: 700, color: bojaZarade(ukupnaZarada) }} className="f-mono">{fmtCur(ukupnaZarada)}</td>
+                  <td style={{ ...tdD, color: bojaZarade(ukupnaZarada) }} className="f-mono">{ukupnoFakturirano ? fmtPostoZarade((ukupnaZarada / ukupnoFakturirano) * 100) : "—"}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 8, lineHeight: 1.5 }}>
+          Zarada = fakturirano (izlazni računi bez PDV-a, s odobrenjima) − materijal (izdatnice) − vanjski troškovi (transport, usluge, ovjereni ulazni računi)
+          − rad vlastitih radnika (sati na nalozima bez kooperanata × {fmtCurDec(trosakSata)}/h) − kooperanti (njihovi sati × satnica iz obračuna plaće).
+          Dok projekt nije sav fakturiran, zarada je samo stanje do danas. „~” = projekt nema izdatnica ili sati u ERP-u (npr. rađen prije listopada 2026.), pa je zarada previsoka.
+          Račun ide na projekt po RN-u iz zaglavlja računa (RN naručitelja u stavkama se ne gleda).
+        </div>
+      </div>
+
+      <div className="card" style={{ padding: 14 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+          <AlertTriangle size={15} color={bezRn.length ? "#8A6100" : "var(--steel)"} />
+          <h3 className="f-display" style={{ fontSize: 14.5, fontWeight: 600 }}>Računi bez projekta u ERP-u ({raspored.bezProjekta.length})</h3>
+          {raspored.iskljuceni.length > 0 && <label style={{ marginLeft: "auto", fontSize: 12, display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={prikaziIskljucene} onChange={(e) => setPrikaziIskljucene(e.target.checked)} /> prikaži označene „nije projekt” ({raspored.iskljuceni.length})</label>}
+        </div>
+        <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 0 }}>Račun možete dodijeliti projektu ili označiti „nije projekt” (zakup, otpad…). „Automatski” znači: po RN-u iz zaglavlja računa.</p>
+        <div className="label">Bez šifre RN-a ({bezRn.length})</div>
+        {bezRn.length ? tablicaRacuna(bezRn) : <p style={{ fontSize: 12, color: "var(--ink-faint)" }}>Nema.</p>}
+        {viseRn.length > 0 && <><div className="label" style={{ marginTop: 14 }}>S više RN-ova ({viseRn.length})</div>{tablicaRacuna(viseRn)}</>}
+        <div className="label" style={{ marginTop: 14 }}>RN-ovi kojih nema u ERP-u ({grupeRn.length} RN · {grupeRn.reduce((a, g) => a + g.racuni.length, 0)} računa · {fmtCur(grupeRn.reduce((a, g) => a + g.neto, 0))})</div>
+        <p style={{ fontSize: 12, color: "var(--ink-faint)", marginTop: 0 }}>Najčešće projekti od prije ERP-a. Kad se projekt s tom šifrom upiše u ERP, računi mu se pridruže sami. Klik na redak prikazuje račune.</p>
+        {grupeRn.length > 0 && (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 640 }}>
+              <thead><tr><th style={th}>RN</th><th style={thD}>Računa</th><th style={thD}>Neto</th><th style={th}>Kupac</th><th style={th}>Razdoblje</th></tr></thead>
+              <tbody>
+                {grupeRn.map((g) => (
+                  <React.Fragment key={g.kljuc}>
+                    <tr style={{ cursor: "pointer" }} onClick={() => setOtvorenaGrupa(otvorenaGrupa === g.kljuc ? null : g.kljuc)}>
+                      <td style={td} className="f-mono"><ChevronRight size={12} style={{ transform: otvorenaGrupa === g.kljuc ? "rotate(90deg)" : "none", verticalAlign: "middle" }} /> RN {g.kljuc}</td>
+                      <td style={tdD} className="f-mono">{g.racuni.length}</td>
+                      <td style={tdD} className="f-mono">{fmtCur(g.neto)}</td>
+                      <td style={td}>{[...g.kupci].join(", ") || "—"}</td>
+                      <td style={td} className="f-mono">{g.od === g.do ? fmtDate(g.od) : `${fmtDate(g.od)} – ${fmtDate(g.do)}`}</td>
+                    </tr>
+                    {otvorenaGrupa === g.kljuc && <tr><td colSpan={5} style={{ padding: "4px 0 10px 18px", borderTop: "1px solid var(--line)" }}>{tablicaRacuna(g.racuni.sort(poDatumu))}</td></tr>}
+                  </React.Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {prikaziIskljucene && raspored.iskljuceni.length > 0 && <><div className="label" style={{ marginTop: 14 }}>Označeni „nije projekt” ({raspored.iskljuceni.length})</div>{tablicaRacuna(raspored.iskljuceni.map((x) => ({ racun: x.racun, razlog: `${x.razlog}${x.racun.rucno?.tko ? ` (${x.racun.rucno.tko})` : ""}` })))}</>}
+      </div>
+    </div>
+  );
+}
+
+// Tab "Zarada" u detalju projekta (samo direktor i glavni administrator).
+function ZaradaProjektaTab({ projekt, db }) {
+  const { podaci, greska } = useIzlazniRacuni(true);
+  const red = useMemo(() => (podaci ? zaradaPoProjektima(db, podaci).redovi.find((r) => r.projekt.id === projekt.id) || null : undefined), [db, podaci, projekt.id]);
+  if (greska && !podaci) return <p style={{ color: "var(--rust)" }}>{greska}</p>;
+  if (red === undefined) return <EmptyState text="Učitavanje izlaznih računa…" />;
+  if (red === null) return <EmptyState text="Za ovaj projekt još nema izlaznih računa ni troškova." />;
+  const trosakSata = Number(podaci.postavke?.trosakSata) || 0;
+  const redak = (naziv, iznos, opis, jak) => (
+    <tr>
+      <td style={{ padding: "6px 8px", borderTop: "1px solid var(--line)", fontWeight: jak ? 600 : 400 }}>{naziv}{opis && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{opis}</div>}</td>
+      <td className="f-mono" style={{ padding: "6px 8px", borderTop: "1px solid var(--line)", textAlign: "right", whiteSpace: "nowrap", fontWeight: jak ? 700 : 400, color: jak ? bojaZarade(iznos) : undefined }}>{fmtCurDec(iznos)}</td>
+    </tr>
+  );
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, marginBottom: 14 }}>
+        <div className="kpi-card"><div className="kpi-num">{fmtCur(red.fakturirano)}</div><div className="kpi-label">Fakturirano</div><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{red.postoFakturirano != null ? `${Math.round(red.postoFakturirano)} % od ${fmtCur(red.vrijednost)}` : "vrijednost nije upisana"}</div></div>
+        <div className="kpi-card"><div className="kpi-num">{fmtCur(red.troskovi)}</div><div className="kpi-label">Troškovi do danas</div></div>
+        <div className="kpi-card"><div className="kpi-num" style={{ color: bojaZarade(red.zarada) }}>{fmtCur(red.zarada)}</div><div className="kpi-label">Zarada</div><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>marža {fmtPostoZarade(red.marza)}</div></div>
+      </div>
+      {red.fakturirano > 0 && (!red.materijal || !red.sati) && (
+        <p style={{ fontSize: 12, color: "#8A6100", marginTop: 0 }}>
+          <AlertTriangle size={13} style={{ verticalAlign: "-2px" }} /> U ERP-u {!red.materijal && !red.sati ? "nema izdatnica ni sati" : !red.materijal ? "nema izdatnica materijala" : "nema sati"} za ovaj projekt (npr. rađen prije listopada 2026.) — troškovi nisu potpuni, pa je zarada previsoka.
+        </p>
+      )}
+      <div className="card" style={{ padding: 12, marginBottom: 14 }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+          <tbody>
+            {redak("Fakturirano", red.fakturirano, `${izlazniRacuniTekst(red.racuni.length)} bez PDV-a`)}
+            {redak("− Materijal", red.materijal, "izdatnice na projekt")}
+            {redak("− Vanjski troškovi i računi dobavljača", red.vanjski, "transport, usluge, ovjereni ulazni računi")}
+            {redak("− Rad vlastitih radnika", red.rad, `${fmtSati(red.satiVlastiti)} h × ${fmtCurDec(trosakSata)}/h`)}
+            {redak("− Kooperanti", red.kooperanti, `${fmtSati(red.satiKooperanata)} h po satnici iz obračuna plaće`)}
+            {redak("= Zarada", red.zarada, red.postoFakturirano != null && red.postoFakturirano < 99.5 ? "projekt još nije sav fakturiran — zarada je stanje do danas" : "", true)}
+          </tbody>
+        </table>
+      </div>
+      <div className="label">Izlazni računi ({red.racuni.length})</div>
+      {red.racuni.length === 0 ? <EmptyState text="Još nema izlaznih računa za ovaj projekt." /> : (
+        <div style={{ overflowX: "auto" }}>
+          <table className="erp-table" style={{ minWidth: 560 }}>
+            <thead><tr><th>Datum</th><th>Račun</th><th>Kupac</th><th style={{ textAlign: "right" }}>Neto</th><th>Veza</th></tr></thead>
+            <tbody>
+              {red.racuni.map((r) => (
+                <tr key={r.id}>
+                  <td className="f-mono">{fmtDate(r.datum)}</td>
+                  <td className="f-mono">{r.broj}{r.vrsta === "odobrenje" && <span className="badge badge-warning" style={{ marginLeft: 6 }}>odobrenje</span>}</td>
+                  <td>{r.kupac?.naziv || "—"}</td>
+                  <td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(r.iznosi?.neto)}</td>
+                  <td style={{ fontSize: 12 }}>{r.nacin === "ručno" ? `ručno (${r.rucno?.tko || "—"})` : `RN ${(r.rnovi || []).join(", ")}`}{r.viseRn && r.nacin !== "ručno" ? " · više RN-ova" : ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // Iznos nedovršene proizvodnje za mjesec — zaključani izvještaj ako postoji, inače izračun.
