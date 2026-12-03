@@ -2689,6 +2689,8 @@ const dokumentiZ = require("./dokumenti-z").registrirajDokumenteZ(app, { pool, a
 const ulazniRacuni = require("./ulazni-racuni").registrirajUlazneRacune(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, izracunajDozvoljeneKljuceve, ucitajKljuc, mostAutentikacija, pozicijeNadzor: POZICIJE_SVI_ZADACI });
 // Izlazni računi iz Konplasta → fakturirano i zarada po projektu (samo direktor i glavni administrator) — vidi izlazni-racuni.js.
 const izlazniRacuni = require("./izlazni-racuni").registrirajIzlazneRacune(app, { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, mostAutentikacija, pozicijeNadzor: POZICIJE_SVI_ZADACI });
+// Razduženje materijala (mjesečni prijedlog A/B/C za knjigovodstvo; samo direktor i glavni administrator) — vidi razduzenje.js.
+const razduzenje = require("./razduzenje").registrirajRazduzenje(app, { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, pozicijeNadzor: POZICIJE_SVI_ZADACI });
 
 // Zajednički error handler: greške iz ruta (vidi omotač async ruta gore) i neispravan JSON u tijelu zahtjeva vraćaju se kao JSON,
 // a poslužitelj ostaje živ.
@@ -2716,6 +2718,7 @@ app.listen(PORT, () => {
   dokumentiZ.pripremi();
   ulazniRacuni.pripremi();
   izlazniRacuni.pripremi();
+  razduzenje.pripremi();
   mostVeza.pripremi().then(() => dokumentiProjekta.pripremi());
   pripremiAktivnost();
   setInterval(pripremiAktivnost, 6 * 60 * 60 * 1000);

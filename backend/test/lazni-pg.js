@@ -33,6 +33,8 @@ const urPostavke = new Map();
 // Tablice izlaznih računa (izlazni-racuni.js).
 const irRacuni = [];
 const irPostavke = new Map();
+// Tablica razduzenja (razduzenje.js).
+const razduzenja = new Map();
 const klon = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 async function query(sql, params = []) {
   const s = String(sql);
@@ -181,6 +183,9 @@ async function query(sql, params = []) {
   if (/^\s*UPDATE dokumenti_z SET spremljeno_z = now\(\)/.test(s)) { const x = dokumentiZ.find((y) => y.id === params[0]); if (x) Object.assign(x, { spremljeno_z: new Date().toISOString(), z_putanja: params[1], z_status: params[2], z_greska: params[3], z_pokusaj: new Date().toISOString() }); return odgovor(x ? [x] : []); }
   if (/^\s*UPDATE dokumenti_z SET z_greska/.test(s)) { const x = dokumentiZ.find((y) => y.id === params[0]); if (x) Object.assign(x, { z_greska: params[1], z_status: "greska", z_pokusaj: new Date().toISOString(), pokusaja: x.pokusaja + 1 }); return odgovor(x ? [x] : []); }
   if (/^\s*UPDATE dokumenti_z SET pdf = NULL/.test(s)) return odgovor([]);
+  // Tablica razduzenja (razduzenje.js).
+  if (/^\s*INSERT INTO razduzenja/.test(s)) { razduzenja.set(params[0], { kljuc: params[0], podaci: JSON.parse(params[1]), zakljucano: !!params[2], izmijenjeno: new Date().toISOString(), izmijenio: params[3] }); return odgovor([{}]); }
+  if (/FROM razduzenja ORDER BY kljuc/.test(s)) return odgovor([...razduzenja.values()].sort((a, b) => a.kljuc.localeCompare(b.kljuc)).map(klon));
   // Tablice izlazni_racuni i izlazni_racuni_postavke (izlazni-racuni.js).
   if (/^\s*INSERT INTO izlazni_racuni_postavke/.test(s)) { irPostavke.set(params[0], JSON.parse(params[1])); return odgovor([{}]); }
   if (/FROM izlazni_racuni_postavke/.test(s)) return odgovor([...irPostavke.entries()].map(([kljuc, v]) => ({ kljuc, vrijednost: klon(v) })));
