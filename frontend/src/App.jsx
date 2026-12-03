@@ -8032,7 +8032,7 @@ function UpitStavkeEditor({ stavke, setStavke, katalogProfila, upitiNabave, kval
             const jeLim = s.vrstaStavke === "lim";
             return (
             <tr key={s.id}>
-              <td><input className="input f-mono" type="number" min="0" value={s.kolicina} onChange={(e) => update(i, { kolicina: e.target.value })} /></td>
+              <td><input className="input f-mono" style={{ minWidth: 54 }} type="number" min="0" value={s.kolicina} onChange={(e) => update(i, { kolicina: e.target.value })} /></td>
               <td>
                 <select className="select" value={s.vrstaStavke || "profil"} onChange={(e) => update(i, { vrstaStavke: e.target.value })}>
                   <option value="profil">Profil</option>
@@ -9301,7 +9301,7 @@ function NabavaPage({ db, update, patchUpiti, showToast, mojaPozicija, mojId, do
       )}
 
       {modal === "upit" && (
-        <Modal xwide title={upitForm.id ? `Upit ${upitForm.broj}` : "Novi upit za nabavu materijala"} onClose={() => setModal(null)} footer={<><Btn onClick={() => setModal(null)}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={saveUpit}>Spremi</Btn></>}>
+        <Modal maxSirina={1170} title={upitForm.id ? `Upit ${upitForm.broj}` : "Novi upit za nabavu materijala"} onClose={() => setModal(null)} footer={<><Btn onClick={() => setModal(null)}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={saveUpit}>Spremi</Btn></>}>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
             <Field label="Broj"><input className="input f-mono" value={upitForm.broj} onChange={(e) => setUpitForm({ ...upitForm, broj: e.target.value })} /></Field>
             <Field label="Datum"><input className="input" type="date" value={upitForm.datum} onChange={(e) => setUpitForm({ ...upitForm, datum: e.target.value })} /></Field>
