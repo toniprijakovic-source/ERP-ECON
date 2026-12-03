@@ -48,7 +48,7 @@ function materijalPoProjektu(narudzbenice, izdatnice) {
 // Zbroj podloga za fakturu po projektu (iznos koji je već pripremljen za obračun).
 function podlogePoProjektu(podloge) {
   const m = new Map();
-  (podloge || []).forEach((p) => { if (p.projektId) m.set(p.projektId, (m.get(p.projektId) || 0) + broj(p.zbroj)); });
+  (podloge || []).forEach((p) => { if (p.projektId && p.vrsta !== "avans") m.set(p.projektId, (m.get(p.projektId) || 0) + broj(p.zbroj)); });
   return m;
 }
 

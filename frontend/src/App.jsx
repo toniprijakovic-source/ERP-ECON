@@ -38,6 +38,7 @@ import { narudzbePoStavkama, narudzbeOtpremnice, narudzbePodloge, brojeviNarudzb
 import { TRZISTA, zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, blobUBase64 } from "./dokumentiZ";
 import { kodOdredista, odredisteIzKoda, izracunajDijelove, preostaloStavke as preostaloStavkeRacuna, greskeRaspodjele, raspodjelaCijeloNa, predloziRaspodjelu, zbrojPoOdredistu, troskoviRacunaProjekta, opciRnIzExcela } from "./ulazniRacuni";
 import { rasporediIzlazne, zaradaProjekta, izlazniRacuniTekst } from "./izlazniRacuni";
+import { jeAvans, vrijednostNarudzbe, stanjeAvansaProjekta, prijedlogOdbitka, opisAvansa, avansJeOdbijan } from "./avansi";
 import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, napraviExcelRazduzenja, rokZakljucavanja, MJESECI as MJESECI_RAZDUZENJA } from "./razduzenje";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
@@ -16434,6 +16435,7 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
   // Odznačeni redovi Pregleda stavki (ključ = stavka narudžbe): ne ulaze u ovu podlogu i ostaju neobračunati za sljedeću.
   const [iskljuceno, setIskljuceno] = useState([]);
   const [vorkasa, setVorkasa] = useState(0);
+  const [vorkasaRucno, setVorkasaRucno] = useState(false); // korisnik je sam upisao odbitak (inače razmjerni prijedlog avansa)
   const [datum, setDatum] = useState(todayISO());
   const [dodatneStavke, setDodatneStavke] = useState([]);
 
@@ -16453,7 +16455,12 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
   const dodatneZaPodlogu = dodatneValjane.map((d) => { const kolicina = Number(d.kolicina) || 0, cijena = Number(d.cijena) || 0; return { naziv: d.naziv.trim(), sifra: "", jm: d.jm.trim(), cijena, kolicina, ukupno: kolicina * cijena, dodatna: true }; });
   const stavke = [...obuhvat.stavke, ...dodatneZaPodlogu];
   const zbroj = stavke.reduce((s, x) => s + x.ukupno, 0);
-  const zaPlatiti = zbroj - (Number(vorkasa) || 0);
+  // Avans projekta (podloga vrste "avans"): odbitak se predlaže razmjerno stavkama narudžbe u ovoj podlozi (avansi.js).
+  const stanjeAvansa = projektId ? stanjeAvansaProjekta(podloge, projektId) : null;
+  const imaAvans = !!stanjeAvansa && stanjeAvansa.iznos > 0;
+  const prijedlogAvansa = imaAvans ? prijedlogOdbitka(stanjeAvansa, redovi.filter((r) => !iskljuceno.includes(r.kljuc)), narudzbeProjekta) : null;
+  const odbitak = imaAvans && !vorkasaRucno ? prijedlogAvansa.razmjerno : Number(String(vorkasa).replace(",", ".")) || 0;
+  const zaPlatiti = zbroj - odbitak;
   const urediDodatnu = (i, polje, vrijednost) => setDodatneStavke((prev) => prev.map((d, j) => (j === i ? { ...d, [polje]: vrijednost } : d)));
 
   const toggleOtp = (id) => setOdabraneOtpId((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -16466,13 +16473,14 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
     if (!projekt) { showToast("Odaberi projekt."); return; }
     if (odabraneOtp.length === 0) { showToast("Odaberi barem jednu otpremnicu."); return; }
     if (obuhvat.otpremniceIds.length === 0) { showToast("Označi barem jednu stavku s otpremnica."); return; }
+    if (odbitak > zbroj + 0.005) { showToast("Odbitak avansa veći je od zbroja podloge."); return; }
     const prvaOtp = odabraneOtp.find((o) => obuhvat.otpremniceIds.includes(o.id));
     const nova = {
       id: uid("pdf"), broj: sljedeciBrojPodloge(db.podlogeZaFakturu, projekt.sifra),
       projektId, otpremniceIds: obuhvat.otpremniceIds,
       ...(Object.keys(obuhvat.stavkeOtpremnica).length ? { stavkeOtpremnica: obuhvat.stavkeOtpremnica } : {}),
       narudzbaId: prvaOtp?.narudzbaId || narudzba?.id || null,
-      datum, vorkasa: Number(vorkasa) || 0, stavke, zbroj, zaPlatiti,
+      datum, vorkasa: Math.round(odbitak * 100) / 100, ...(imaAvans && odbitak > 0 ? { avansIds: stanjeAvansa.avansi.map((a) => a.id) } : {}), stavke, zbroj, zaPlatiti,
     };
     // Poslužitelj odbija podlogu čija je stavka otpremnice već u drugoj podlozi (npr. netko ju je upravo izradio u drugom prozoru) — tada
     // obrazac ostaje otvoren s porukom, a popis podloga se osvježi.
@@ -16488,7 +16496,7 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
     <Modal wide title="Nova podloga za fakturu" onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={spremi} disabled={sprema}>{sprema ? "Spremam…" : "Kreiraj podlogu"}</Btn></>}>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
         <Field label="Projekt">
-          <select className="select" value={projektId} onChange={(e) => { setProjektId(e.target.value); setOdabraneOtpId(zaObracunProjekta(e.target.value)); setIskljuceno([]); }}>
+          <select className="select" value={projektId} onChange={(e) => { setProjektId(e.target.value); setOdabraneOtpId(zaObracunProjekta(e.target.value)); setIskljuceno([]); setVorkasa(0); setVorkasaRucno(false); }}>
             <option value="">— Odaberi —</option>
             {db.projekti.filter((p) => p.id === pocetniProjektId || otpremniceBezPodloge(db).some((o) => o.projektId === p.id)).map((p) => <option key={p.id} value={p.id}>{p.sifra} — {p.naziv}</option>)}
           </select>
@@ -16581,9 +16589,20 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
               <div className="card" style={{ padding: 12, background: "var(--surface-alt)", marginTop: 12 }}>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12, alignItems: "end" }}>
                   <div><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Zbroj</div><div className="f-mono" style={{ fontWeight: 700 }}>{fmtCurDec(zbroj)}</div></div>
-                  <Field label="Predujam (Vorkasse)"><input className="input f-mono" type="number" step="0.01" value={vorkasa} onChange={(e) => setVorkasa(e.target.value)} /></Field>
+                  <Field label={imaAvans ? "Odbitak avansa (Vorkasse)" : "Predujam (Vorkasse)"}><input className="input f-mono" type="number" step="0.01" value={imaAvans && !vorkasaRucno ? odbitak : vorkasa} onChange={(e) => { setVorkasa(e.target.value); setVorkasaRucno(true); }} /></Field>
                   <div><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Za platiti</div><div className="f-mono" style={{ fontWeight: 700, color: "var(--steel)", fontSize: 16 }}>{fmtCurDec(zaPlatiti)}</div></div>
                 </div>
+                {imaAvans && (
+                  <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 10, lineHeight: 1.6 }}>
+                    Avans projekta <strong className="f-mono">{fmtCurDec(stanjeAvansa.iznos)}</strong> ({stanjeAvansa.avansi.map((a) => a.broj).join(", ")}) · već odbijeno {fmtCurDec(stanjeAvansa.odbijeno)} · preostalo <strong className="f-mono">{fmtCurDec(stanjeAvansa.preostalo)}</strong>.
+                    {" "}Razmjerni odbitak za ovu podlogu: {fmtCurDec(prijedlogAvansa.razmjerno)} (stavke narudžbe {fmtCurDec(prijedlogAvansa.osnovica)}).
+                    <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+                      <Btn size="sm" variant={!vorkasaRucno ? "primary" : "ghost"} onClick={() => setVorkasaRucno(false)}>Razmjerno ({fmtCurDec(prijedlogAvansa.razmjerno)})</Btn>
+                      <Btn size="sm" variant="ghost" onClick={() => { setVorkasa(String(stanjeAvansa.preostalo)); setVorkasaRucno(true); }}>Cijeli ostatak ({fmtCurDec(stanjeAvansa.preostalo)})</Btn>
+                    </div>
+                    {odbitak > stanjeAvansa.preostalo + 0.005 && <div style={{ color: "var(--rust)" }}>Odbitak je veći od preostalog avansa.</div>}
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -16593,18 +16612,99 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
   );
 }
 
+// Podloga za avansni račun (avans po narudžbi kupca, iznos BEZ PDV-a) — kolegica prema njoj izdaje avansni račun u Konplastu; kasnije
+// podloge istog projekta same predlože razmjerni odbitak (vidi avansi.js).
+function AvansPodlogaModal({ db, update, showToast, onClose }) {
+  const projekti = (db.projekti || []).filter((p) => p.status !== "Arhiviran" && (db.narudzbe || []).some((n) => n.projektId === p.id)).sort((a, b) => usporediPrirodno(b.sifra, a.sifra));
+  const [projektId, setProjektId] = useState("");
+  const [narudzbaId, setNarudzbaId] = useState(""); // "" = sve narudžbe projekta
+  const [nacin, setNacin] = useState("postotak"); // postotak | iznos — što je korisnik zadnje upisao
+  const [postotak, setPostotak] = useState("30");
+  const [iznos, setIznos] = useState("");
+  const [datum, setDatum] = useState(todayISO());
+  const [napomena, setNapomena] = useState("");
+  const [sprema, setSprema] = useState(false);
+  const projekt = (db.projekti || []).find((p) => p.id === projektId);
+  const narudzbeProjekta = (db.narudzbe || []).filter((n) => n.projektId === projektId);
+  const odabrane = narudzbaId ? narudzbeProjekta.filter((n) => n.id === narudzbaId) : narudzbeProjekta;
+  const osnovica = Math.round(odabrane.reduce((a, n) => a + vrijednostNarudzbe(n), 0) * 100) / 100;
+  const br = (v) => Number(String(v ?? "").replace(",", ".")) || 0;
+  const iznosAvansa = Math.round((nacin === "postotak" ? (osnovica * br(postotak)) / 100 : br(iznos)) * 100) / 100;
+  const postotakAvansa = osnovica > 0 ? (iznosAvansa / osnovica) * 100 : 0;
+  const stanje = projektId ? stanjeAvansaProjekta(db.podlogeZaFakturu || [], projektId) : null;
+  const odaberiProjekt = (id) => { setProjektId(id); const n = (db.narudzbe || []).filter((x) => x.projektId === id); setNarudzbaId(n.length === 1 ? n[0].id : ""); };
+  const spremi = async () => {
+    if (sprema) return;
+    if (!projekt) { showToast("Odaberi projekt."); return; }
+    if (!(osnovica > 0)) { showToast("Narudžba nema vrijednost (količina × cijena) — avans se ne može izračunati."); return; }
+    if (!(iznosAvansa > 0)) { showToast("Upiši postotak ili iznos avansa."); return; }
+    if (iznosAvansa > osnovica + 0.005) { showToast("Avans je veći od vrijednosti narudžbe."); return; }
+    const opis = opisAvansa({ brojeviNarudzbi: brojeviNarudzbi(odabrane), postotak: postotakAvansa, osnovica, fmt: fmtCurDec });
+    const nova = {
+      id: uid("pdf"), broj: sljedeciBrojPodloge(db.podlogeZaFakturu, projekt.sifra), vrsta: "avans", projektId, narudzbaId: narudzbaId || null, datum,
+      postotak: Math.round(postotakAvansa * 100) / 100, osnovica, ...(napomena.trim() ? { napomena: napomena.trim() } : {}), otpremniceIds: [],
+      stavke: [{ naziv: opis, sifra: "", jm: "kom", kolicina: 1, cijena: iznosAvansa, ukupno: iznosAvansa }], zbroj: iznosAvansa, vorkasa: 0, zaPlatiti: iznosAvansa,
+    };
+    setSprema(true);
+    const rez = await update("podlogeZaFakturu", [...db.podlogeZaFakturu, nova]);
+    setSprema(false);
+    if (rez && rez.ok === false) return;
+    showToast(`Podloga za avans ${nova.broj} izrađena.`);
+    onClose(nova);
+  };
+  return (
+    <Modal wide title="Podloga za avans (avansni račun)" onClose={() => onClose()} footer={<><Btn onClick={() => onClose()}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={spremi} disabled={sprema}>{sprema ? "Spremam…" : "Izradi podlogu za avans"}</Btn></>}>
+      <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>
+        Avans prema narudžbi kupca, prije isporuke. Iznos je bez PDV-a; prema ovoj podlozi izdaje se avansni račun u Konplastu. Svaka sljedeća podloga
+        ovog projekta sama predloži razmjerni odbitak avansa (isti postotak od isporučenih stavki narudžbe), dok se avans ne potroši.
+      </p>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <Field label="Projekt">
+          <select className="select" value={projektId} onChange={(e) => odaberiProjekt(e.target.value)}>
+            <option value="">— Odaberi —</option>
+            {projekti.map((p) => <option key={p.id} value={p.id}>{p.sifra} — {p.naziv}</option>)}
+          </select>
+          <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>Nude se projekti koji imaju narudžbu kupca (bez arhiviranih).</div>
+        </Field>
+        <Field label="Narudžba kupca">
+          <select className="select" value={narudzbaId} onChange={(e) => setNarudzbaId(e.target.value)} disabled={!projektId}>
+            {narudzbeProjekta.length !== 1 && <option value="">{narudzbeProjekta.length ? "Sve narudžbe projekta" : "—"}</option>}
+            {narudzbeProjekta.map((n) => <option key={n.id} value={n.id}>{n.broj || "(bez broja)"} · {fmtDate(n.datum)} · {fmtCurDec(vrijednostNarudzbe(n))}</option>)}
+          </select>
+        </Field>
+        <Field label="Postotak avansa (%)">
+          <input className="input f-mono" inputMode="decimal" value={nacin === "postotak" ? postotak : (Math.round(postotakAvansa * 100) / 100).toLocaleString("hr-HR")} onChange={(e) => { setPostotak(e.target.value); setNacin("postotak"); }} />
+        </Field>
+        <Field label="Iznos avansa (€, bez PDV-a)">
+          <input className="input f-mono" inputMode="decimal" value={nacin === "iznos" ? iznos : iznosAvansa ? iznosAvansa.toFixed(2).replace(".", ",") : ""} onChange={(e) => { setIznos(e.target.value); setNacin("iznos"); }} />
+        </Field>
+        <Field label="Datum"><input className="input" type="date" value={datum} onChange={(e) => setDatum(e.target.value)} /></Field>
+        <Field label="Napomena (neobavezno)"><input className="input" value={napomena} onChange={(e) => setNapomena(e.target.value)} placeholder="npr. prema ugovoru, rok uplate" /></Field>
+      </div>
+      {projektId && (
+        <div className="card" style={{ padding: 12, background: "var(--surface-alt)", marginTop: 12, fontSize: 12.5, lineHeight: 1.6 }}>
+          Vrijednost {narudzbaId ? "narudžbe" : "narudžbi projekta"} (bez PDV-a): <strong className="f-mono">{fmtCurDec(osnovica)}</strong>
+          {" · "}avans: <strong className="f-mono">{fmtCurDec(iznosAvansa)}</strong> ({(Math.round(postotakAvansa * 100) / 100).toLocaleString("hr-HR")} %)
+          {stanje?.iznos > 0 && <div style={{ color: "#8A6100" }}>Projekt već ima avans {fmtCurDec(stanje.iznos)} ({stanje.avansi.map((a) => a.broj).join(", ")}), preostalo za odbitak {fmtCurDec(stanje.preostalo)}.</div>}
+          {!(osnovica > 0) && <div style={{ color: "var(--rust)" }}>Narudžba nema cijene po stavkama — upiši ih u narudžbu kupca.</div>}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 function PodlogaZaFakturuPrintModal({ podloga, projekt, narudzba, narudzbe = [], kupac, otpremnice, postavkeTvrtke, onClose }) {
   const sveNarudzbe = narudzbe.length ? narudzbe : narudzba ? [narudzba] : [];
   const t = postavkeTvrtke || {};
   return (
-    <Modal wide title={`Pregled za ispis — Podloga za fakturu ${podloga.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn><Btn variant="primary" icon={Save} onClick={() => ispisPdf(`Podloga ${podloga.broj}`)}>Ispis / Spremi kao PDF</Btn></>}>
+    <Modal wide title={`Pregled za ispis — ${jeAvans(podloga) ? "Podloga za avans" : "Podloga za fakturu"} ${podloga.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn><Btn variant="primary" icon={Save} onClick={() => ispisPdf(`Podloga ${podloga.broj}`)}>Ispis / Spremi kao PDF</Btn></>}>
       <div className="print-doc" style={{ background: "#fff", color: "#111", fontFamily: "Arial, Helvetica, sans-serif" }}>
         <div style={{ marginBottom: 16, fontSize: 10.5 }}>
           <strong>{t.naziv}</strong><div>{t.adresa}</div>
         </div>
 
         <div style={{ border: "1px solid #333", padding: "10px 14px", marginBottom: 16 }}>
-          <div style={{ textAlign: "center", fontSize: 20, fontWeight: 700, marginBottom: 10 }}>PODLOGA ZA FAKTURU / <span style={{ fontStyle: "italic" }}>ABRECHNUNG</span></div>
+          <div style={{ textAlign: "center", fontSize: 20, fontWeight: 700, marginBottom: 10 }}>{jeAvans(podloga) ? <>PODLOGA ZA AVANSNI RAČUN / <span style={{ fontStyle: "italic" }}>ANZAHLUNGSRECHNUNG</span></> : <>PODLOGA ZA FAKTURU / <span style={{ fontStyle: "italic" }}>ABRECHNUNG</span></>}</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 11 }}>
             <div>
               <div style={{ fontWeight: 700 }}>AG / Kupac:</div>
@@ -16620,7 +16720,9 @@ function PodlogaZaFakturuPrintModal({ podloga, projekt, narudzba, narudzbe = [],
         </div>
 
         <div style={{ fontSize: 11, marginBottom: 12 }}>
-          <strong>Lieferscheine:</strong> {otpremnice.map((o) => o.broj).join(", ") || "—"}
+          {jeAvans(podloga)
+            ? <><strong>Avans / Anzahlung:</strong> {String(podloga.postotak ?? "").replace(".", ",")} % od vrijednosti narudžbe / vom Auftragswert {fmtCurDec(podloga.osnovica)} — bez PDV-a / netto{podloga.napomena ? ` · ${podloga.napomena}` : ""}</>
+            : <><strong>Lieferscheine:</strong> {otpremnice.map((o) => o.broj).join(", ") || "—"}</>}
         </div>
 
         <table className="doc-table" style={{ marginBottom: 16 }}>
@@ -16642,7 +16744,7 @@ function PodlogaZaFakturuPrintModal({ podloga, projekt, narudzba, narudzbe = [],
         <table style={{ marginLeft: "auto", fontSize: 12, borderCollapse: "collapse", minWidth: 260 }}>
           <tbody>
             <tr><td style={{ padding: "4px 10px", border: "1px solid #333" }}>Summe:</td><td style={{ padding: "4px 10px", border: "1px solid #333", textAlign: "right", fontWeight: 700 }} className="f-mono">{fmtCurDec(podloga.zbroj)}</td></tr>
-            <tr><td style={{ padding: "4px 10px", border: "1px solid #333" }}>Vorkasse:</td><td style={{ padding: "4px 10px", border: "1px solid #333", textAlign: "right" }} className="f-mono">{fmtCurDec(podloga.vorkasa)}</td></tr>
+            {!jeAvans(podloga) && <tr><td style={{ padding: "4px 10px", border: "1px solid #333" }}>Vorkasse:</td><td style={{ padding: "4px 10px", border: "1px solid #333", textAlign: "right" }} className="f-mono">{fmtCurDec(podloga.vorkasa)}</td></tr>}
             <tr><td style={{ padding: "4px 10px", border: "1px solid #333", fontWeight: 700 }}>Gesamt zu Zahlen:</td><td style={{ padding: "4px 10px", border: "1px solid #333", textAlign: "right", fontWeight: 700 }} className="f-mono">{fmtCurDec(podloga.zaPlatiti)}</td></tr>
           </tbody>
         </table>
@@ -16708,7 +16810,7 @@ function OtpremniceBezPodlogeKartica({ db, update, onNapraviPodlogu, mozeMijenja
 // Fakturirano po mjesecima: zbroj podloga (prije predujma) po datumu obračuna na podlozi.
 function FakturiranoPoMjesecima({ db, onOtvoriPodlogu }) {
   const [mjesec, setMjesec] = useState(todayISO().slice(0, 7));
-  const podloge = db.podlogeZaFakturu || [];
+  const podloge = (db.podlogeZaFakturu || []).filter((p) => !jeAvans(p)); // avans se ne broji — fakturira se kroz podloge isporuka
   const godina = mjesec.slice(0, 4);
   const zbrojZa = (m) => { const lista = podloge.filter((p) => (p.datum || "").slice(0, 7) === m); return { broj: lista.length, zbroj: lista.reduce((a, p) => a + (Number(p.zbroj) || 0), 0), zaPlatiti: lista.reduce((a, p) => a + (Number(p.zaPlatiti) || 0), 0) }; };
   const prethodni = (() => { const [g, m] = mjesec.split("-").map(Number); return m === 1 ? `${g - 1}-12` : `${g}-${String(m - 1).padStart(2, "0")}`; })();
@@ -16816,7 +16918,10 @@ function FakturiranoPoMjesecima({ db, onOtvoriPodlogu }) {
 function PodlogaZaFakturuPrikaz({ db, podloga, onClose }) {
   const projekt = db.projekti.find((p) => p.id === podloga.projektId);
   // Narudžbe iz stavki otpremnica u podlozi (podloga može obuhvatiti stavke iz više narudžbi istog projekta).
-  const narudzbePod = narudzbePodloge(podloga, db.otpremnice, projekt, db.narudzbe.filter((n) => n.projektId === podloga.projektId));
+  // Avans nema otpremnica: narudžba na koju glasi ili sve narudžbe projekta.
+  const narudzbePod = jeAvans(podloga)
+    ? db.narudzbe.filter((n) => (podloga.narudzbaId ? n.id === podloga.narudzbaId : n.projektId === podloga.projektId))
+    : narudzbePodloge(podloga, db.otpremnice, projekt, db.narudzbe.filter((n) => n.projektId === podloga.projektId));
   const narudzba = narudzbePod[0] || db.narudzbe.find((n) => n.id === podloga.narudzbaId);
   return (
     <PodlogaZaFakturuPrintModal
@@ -16847,14 +16952,30 @@ function PodlogeZaFakturuTab({ db, update, showToast, mozeMijenjati = true, moze
   const [formOpen, setFormOpen] = useState(false); // false | { projektId }
   const [printPodloga, setPrintPodloga] = useState(null);
   const [del, setDel] = useState(null);
+  const [avansOpen, setAvansOpen] = useState(false);
+  const projektiAvansa = [...new Set(db.podlogeZaFakturu.filter(jeAvans).map((p) => p.projektId))];
   const projektInfo = (id) => db.projekti.find((p) => p.id === id);
 
   return (
     <div>
       <OtpremniceBezPodlogeKartica db={db} update={update} mozeMijenjati={mozeMijenjati} onNapraviPodlogu={(id) => setFormOpen({ projektId: id })} />
       {mozeMijenjati && (
-        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 12 }}>
+          <Btn icon={Plus} onClick={() => setAvansOpen(true)}>Podloga za avans</Btn>
           <Btn variant="primary" icon={Plus} onClick={() => setFormOpen({ projektId: "" })}>Nova podloga za fakturu</Btn>
+        </div>
+      )}
+      {projektiAvansa.length > 0 && (
+        <div className="card" style={{ padding: 12, marginBottom: 12 }}>
+          <div className="label">Avansi po projektima</div>
+          <table className="erp-table">
+            <thead><tr><th>Projekt</th><th style={{ textAlign: "right" }}>Avans</th><th style={{ textAlign: "right" }}>Odbijeno u podlogama</th><th style={{ textAlign: "right" }}>Preostalo</th></tr></thead>
+            <tbody>
+              {projektiAvansa.map((id) => { const st = stanjeAvansaProjekta(db.podlogeZaFakturu, id); return (
+                <tr key={id}><td>{projektInfo(id)?.sifra || "—"} {projektInfo(id)?.naziv || ""}</td><td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(st.iznos)}</td><td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(st.odbijeno)}</td><td className="f-mono" style={{ textAlign: "right", fontWeight: 600 }}>{fmtCurDec(st.preostalo)}</td></tr>
+              ); })}
+            </tbody>
+          </table>
         </div>
       )}
       {db.podlogeZaFakturu.length === 0 ? <EmptyState text="Nema izrađenih podloga za fakturu." /> : (
@@ -16865,7 +16986,7 @@ function PodlogeZaFakturuTab({ db, update, showToast, mozeMijenjati = true, moze
               const faktura = fakturaZaPodlogu(db, p.id);
               return (
                 <tr key={p.id}>
-                  <td className="f-mono">{p.broj}</td>
+                  <td className="f-mono">{p.broj}{jeAvans(p) && <span className="badge badge-warning" style={{ marginLeft: 6 }}>avans</span>}</td>
                   <td>{projektInfo(p.projektId)?.sifra || "—"}</td>
                   <td>{fmtDate(p.datum)}</td>
                   <td className="f-mono">{fmtCurDec(p.zaPlatiti)}</td>
@@ -16873,7 +16994,7 @@ function PodlogeZaFakturuTab({ db, update, showToast, mozeMijenjati = true, moze
                   <td style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                     {mozeFakture && !faktura && <Btn size="sm" icon={Receipt} onClick={() => onNapraviFakturu(p)}>Kreiraj fakturu</Btn>}
                     <Btn size="sm" icon={Eye} onClick={() => setPrintPodloga(p)}>PDF</Btn>
-                    {mozeMijenjati && <button className="btn btn-icon btn-ghost" onClick={() => (faktura ? showToast(`Podloga ima fakturu ${faktura.broj} — prvo obriši fakturu.`) : setDel(p))}><Trash2 size={14} color="var(--rust)" /></button>}
+                    {mozeMijenjati && <button className="btn btn-icon btn-ghost" onClick={() => (faktura ? showToast(`Podloga ima fakturu ${faktura.broj} — prvo obriši fakturu.`) : jeAvans(p) && avansJeOdbijan(db.podlogeZaFakturu, p) ? showToast(`Avans ${p.broj} već je odbijan u kasnijim podlogama — ne može se obrisati.`) : setDel(p))}><Trash2 size={14} color="var(--rust)" /></button>}
                   </td>
                 </tr>
               );
@@ -16882,6 +17003,7 @@ function PodlogeZaFakturuTab({ db, update, showToast, mozeMijenjati = true, moze
         </table>
       )}
       {formOpen && <PodlogaZaFakturuFormModal db={db} update={update} showToast={showToast} pocetniProjektId={formOpen.projektId} onClose={() => setFormOpen(false)} />}
+      {avansOpen && <AvansPodlogaModal db={db} update={update} showToast={showToast} onClose={(nova) => { setAvansOpen(false); if (nova) setPrintPodloga(nova); }} />}
       {printPodloga && <PodlogaZaFakturuPrikaz db={db} podloga={printPodloga} onClose={() => setPrintPodloga(null)} />}
       {del && <ConfirmDelete label={del.broj} onCancel={() => setDel(null)} onConfirm={() => { update("podlogeZaFakturu", db.podlogeZaFakturu.filter((p) => p.id !== del.id)); setDel(null); showToast("Podloga obrisana."); }} />}
     </div>
