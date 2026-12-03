@@ -38,6 +38,7 @@ import { narudzbePoStavkama, narudzbeOtpremnice, narudzbePodloge, brojeviNarudzb
 import { TRZISTA, zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, blobUBase64 } from "./dokumentiZ";
 import { kodOdredista, odredisteIzKoda, izracunajDijelove, preostaloStavke as preostaloStavkeRacuna, greskeRaspodjele, raspodjelaCijeloNa, predloziRaspodjelu, zbrojPoOdredistu, troskoviRacunaProjekta, opciRnIzExcela } from "./ulazniRacuni";
 import { rasporediIzlazne, zaradaProjekta, izlazniRacuniTekst } from "./izlazniRacuni";
+import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, napraviExcelRazduzenja, rokZakljucavanja, MJESECI as MJESECI_RAZDUZENJA } from "./razduzenje";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
 // Tekst poruke za odbijeno spremanje (pročita { error } iz odgovora poslužitelja).
@@ -18412,6 +18413,241 @@ function ZaradaProjektaTab({ projekt, db }) {
   );
 }
 
+// ---------- Razduženje materijala (razduzenje.js, backend/razduzenje.js) — SAMO direktor i glavni administrator ----------
+// Mjesečni prijedlog A/B/C po RN-u u obliku knjigovodstvene tablice; korisnik pregleda, ispravi udio ili doda materijal, preuzme Excel i
+// zaključa mjesec (nakon 20. idućeg mjeseca, kad stignu svi računi). Početno stanje nedovršene: izvještaj + tablice razduženja iz Excela.
+const nazivDatotekeRazduzenja = (m) => `${m.slice(5, 7)}_${MJESECI_RAZDUZENJA[Number(m.slice(5, 7)) - 1].toLowerCase()} ${m.slice(0, 4)}..xlsx`;
+
+function PocetnoStanjeRazduzenja({ podaci, showToast, onSpremljeno, onOdustani }) {
+  const [nedovrsena, setNedovrsena] = useState(null); // { datum, stavke, razlika, naziv }
+  const [razduzenja, setRazduzenja] = useState([]); // [{ mjesec, A, B, C, naziv }]
+  const [prviMjesec, setPrviMjesec] = useState("");
+  const [radi, setRadi] = useState(false);
+  const citaj = async (datoteke, vrsta) => {
+    const XLSX = await import("xlsx");
+    for (const f of datoteke) {
+      try {
+        const wb = XLSX.read(await f.arrayBuffer());
+        const listovi = wb.SheetNames.map((n) => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: "" }));
+        if (vrsta === "nedovrsena") {
+          let r = null, zadnja = null;
+          for (const l of listovi) { try { r = citajNedovrsenu(l); break; } catch (e) { zadnja = e; } }
+          if (!r) throw zadnja;
+          setNedovrsena({ ...r, naziv: f.name });
+        } else {
+          const r = citajRazduzenje(listovi[0]);
+          setRazduzenja((s) => [...s.filter((x) => x.mjesec !== r.mjesec), { ...r, naziv: f.name }].sort((a, b) => a.mjesec.localeCompare(b.mjesec)));
+        }
+      } catch (e) { showToast(`${f.name}: ${e.message}`); }
+    }
+  };
+  const mjesecIzvj = (nedovrsena?.datum || "").slice(0, 7);
+  const kasnijaRazd = razduzenja.filter((r) => !mjesecIzvj || r.mjesec > mjesecIzvj);
+  const zadnji = [mjesecIzvj, ...kasnijaRazd.map((r) => r.mjesec)].filter(Boolean).sort().pop() || "";
+  const prvi = prviMjesec || (zadnji ? sljedeciMjesec(zadnji) : "");
+  const nedostaju = [];
+  if (mjesecIzvj && prvi) for (let m = sljedeciMjesec(mjesecIzvj); m < prvi && nedostaju.length < 24; m = sljedeciMjesec(m)) if (!kasnijaRazd.some((r) => r.mjesec === m)) nedostaju.push(m);
+  const rez = nedovrsena ? pocetnoStanje(nedovrsena, razduzenja) : null;
+  const ukupno = rez ? rez.stavke.reduce((a, s) => a + s.iznos, 0) : 0;
+  const spremi = async () => {
+    setRadi(true);
+    try {
+      await potrosniApi("PUT", "/api/razduzenje/pocetno", { mjesec: prvi, stavke: rez.stavke, zanemareno: rez.zanemareno, izvori: [nedovrsena.naziv, ...kasnijaRazd.map((r) => r.naziv)] });
+      showToast("Početno stanje spremljeno.");
+      onSpremljeno();
+    } catch (e) { showToast(e.message); } finally { setRadi(false); }
+  };
+  return (
+    <div className="card" style={{ padding: 14, marginBottom: 16 }}>
+      <h3 className="f-display" style={{ fontSize: 14.5, fontWeight: 600, marginTop: 0 }}>Početno stanje nedovršene proizvodnje (materijal po RN-u)</h3>
+      <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>
+        ERP treba znati koliko materijala je po RN-u u skladištu 07 kad počinje. Učitajte zadnji izvještaj „Nedovršena proizvodnja” (stupac Materijal)
+        i tablice razduženja za mjesece nakon njega (npr. listopad i studeni) — ERP zbroji: stanje iz izvještaja + B − C.
+      </p>
+      <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", marginBottom: 10 }}>
+        <Field label="1. Izvještaj o nedovršenoj proizvodnji (.xlsx)">
+          <input type="file" accept=".xlsx,.xls" onChange={(e) => { citaj([...e.target.files], "nedovrsena"); e.target.value = ""; }} />
+          {nedovrsena && <div style={{ fontSize: 12, marginTop: 4 }}>{nedovrsena.naziv} — stanje na {fmtDate(nedovrsena.datum)}, {nedovrsena.stavke.length} RN-ova{nedovrsena.razlika ? `, razlika ${fmtCurDec(nedovrsena.razlika)}` : ""}</div>}
+        </Field>
+        <Field label="2. Tablice razduženja nakon izvještaja (.xlsx, može ih više)">
+          <input type="file" accept=".xlsx,.xls" multiple onChange={(e) => { citaj([...e.target.files], "razduzenje"); e.target.value = ""; }} />
+          {razduzenja.map((r) => <div key={r.mjesec} style={{ fontSize: 12, marginTop: 4, color: mjesecIzvj && r.mjesec <= mjesecIzvj ? "var(--ink-faint)" : undefined }}>{nazivMjeseca(r.mjesec)} — B {fmtCurDec(r.B.reduce((a, x) => a + x.iznos, 0))}, C {fmtCurDec(r.C.reduce((a, x) => a + x.iznos, 0))}{mjesecIzvj && r.mjesec <= mjesecIzvj ? " (već u izvještaju — ne broji se)" : ""}</div>)}
+        </Field>
+        <Field label="3. Prvi mjesec koji radi ERP">
+          <input className="input" type="month" value={prvi} onChange={(e) => setPrviMjesec(e.target.value)} />
+        </Field>
+      </div>
+      {nedostaju.length > 0 && <p style={{ fontSize: 12.5, color: "var(--rust)" }}><AlertTriangle size={13} style={{ verticalAlign: "-2px" }} /> Nedostaje tablica razduženja za: {nedostaju.map(nazivMjeseca).join(", ")} — bez nje početno stanje nije točno.</p>}
+      {rez && (
+        <>
+          <div className="label">Stanje 07 na početku {prvi ? nazivMjeseca(prvi) : ""} — {rez.stavke.length} RN-ova, {fmtCurDec(ukupno)}</div>
+          <div style={{ maxHeight: 260, overflowY: "auto", marginBottom: 8 }}>
+            <table className="erp-table" style={{ minWidth: 420 }}>
+              <thead><tr><th>RN</th><th>Projekt</th><th style={{ textAlign: "right" }}>Materijal u 07</th></tr></thead>
+              <tbody>{rez.stavke.map((s) => <tr key={s.kod || "razlika"}><td className="f-mono">{s.kod || "—"}</td><td>{s.naziv}</td><td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(s.iznos)}</td></tr>)}</tbody>
+            </table>
+          </div>
+          {rez.zanemareno.length > 0 && <p style={{ fontSize: 12, color: "var(--ink-soft)" }}>Zanemareni negativni ostaci (otpušteno malo više nego što je bilo): {rez.zanemareno.map((s) => `${s.kod} ${fmtCurDec(s.iznos)}`).join(", ")}.</p>}
+        </>
+      )}
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+        {onOdustani && <Btn onClick={onOdustani}>Odustani</Btn>}
+        <Btn variant="primary" icon={Save} disabled={!rez || !prvi || radi} onClick={spremi}>Spremi početno stanje</Btn>
+      </div>
+    </div>
+  );
+}
+
+function RazduzenjeMaterijalaTab({ db, showToast }) {
+  const [podaci, setPodaci] = useState(null);
+  const [greska, setGreska] = useState("");
+  const [mjesec, setMjesec] = useState("");
+  const [rucno, setRucno] = useState({});
+  const [promijenjeno, setPromijenjeno] = useState(false);
+  const [radi, setRadi] = useState(false);
+  const [potvrda, setPotvrda] = useState(""); // "" | "zakljuci" | "otkljucaj"
+  const [novoPocetno, setNovoPocetno] = useState(false);
+  const ucitaj = async () => { try { setPodaci(await potrosniApi("GET", "/api/razduzenje")); setGreska(""); } catch (e) { setGreska(e.message); } };
+  useEffect(() => { ucitaj(); }, []);
+  const mjeseci = useMemo(() => {
+    if (!podaci?.pocetno) return [];
+    const out = [];
+    for (let m = podaci.pocetno.mjesec, i = 0; i < 240; i++, m = sljedeciMjesec(m)) { out.push(m); if (!podaci.mjeseci.find((x) => x.mjesec === m)?.zakljucano) break; }
+    return out;
+  }, [podaci]);
+  useEffect(() => { if (mjeseci.length && !mjeseci.includes(mjesec)) setMjesec(mjeseci[mjeseci.length - 1]); }, [mjeseci]); // eslint-disable-line react-hooks/exhaustive-deps
+  const zapis = podaci?.mjeseci.find((x) => x.mjesec === mjesec);
+  const zakljucan = !!zapis?.zakljucano;
+  useEffect(() => { setRucno(zapis?.rucno || {}); setPromijenjeno(false); setPotvrda(""); }, [mjesec, podaci]); // eslint-disable-line react-hooks/exhaustive-deps
+  const izracun = useMemo(() => {
+    if (!podaci?.pocetno || !mjesec) return null;
+    if (zakljucan) return { redovi: zapis.redovi || [], ukupno: zapis.ukupno || {} };
+    const prije = podaci.mjeseci.find((x) => x.mjesec === prethodniMjesec(mjesec) && x.zakljucano);
+    const otvoreno = mjesec === podaci.pocetno.mjesec ? podaci.pocetno.stavke : (prije?.redovi || []).map((r) => ({ kod: r.kod, naziv: r.naziv, iznos: r.zatvoreno })).filter((x) => Math.abs(x.iznos) >= 0.005);
+    const fPrije = Object.fromEntries((prije?.redovi || []).filter((r) => r.F != null).map((r) => [r.kljuc, r.F]));
+    const od = `${mjesec}-01`, doD = zadnjiDanMjeseca(mjesec);
+    const procjena = procjenaVezeRacuna(db);
+    return izracunMjeseca({
+      mjesec, projekti: db.projekti, izdatnice: db.izdatnice, materijali: db.materijali, otvoreno, fakturirano: podaci.fakturirano, fPrije, rucno,
+      vrijednost: (p) => isporucenoProjekta(p, db, doD).vrijednostNarudzbe || Number(p.vrijednost) || 0,
+      racuniUMjesecu: (p) => troskoviRacunaProjekta(db.troskoviRacuna || [], p.id, procjena).filter((t) => (t.datum || "") >= od && (t.datum || "") <= doD).reduce((a, t) => a + (Number(t.iznos) || 0), 0),
+    });
+  }, [podaci, mjesec, rucno, db, zakljucan, zapis]);
+  if (greska && !podaci) return <p style={{ color: "var(--rust)" }}>{greska}</p>;
+  if (!podaci) return <EmptyState text="Učitavanje razduženja…" />;
+  const imaZakljucanih = podaci.mjeseci.some((x) => x.zakljucano);
+  if (!podaci.pocetno || novoPocetno) return <PocetnoStanjeRazduzenja podaci={podaci} showToast={showToast} onSpremljeno={() => { setNovoPocetno(false); ucitaj(); }} onOdustani={podaci.pocetno ? () => setNovoPocetno(false) : null} />;
+  if (!izracun) return <EmptyState text="Učitavanje…" />;
+  const { redovi, ukupno } = izracun;
+  const postavi = (kljuc, polje, v) => { setRucno((r) => { const n = { ...r, [kljuc]: { ...(r[kljuc] || {}), [polje]: v } }; return n; }); setPromijenjeno(true); };
+  const posalji = async (fn, poruka) => { setRadi(true); try { await fn(); showToast(poruka); await ucitaj(); } catch (e) { showToast(e.message); } finally { setRadi(false); setPotvrda(""); } };
+  const rucnoZaSlanje = () => Object.fromEntries(Object.entries(rucno).map(([k, v]) => [k, { udio: v.udio === "" || v.udio == null ? null : Number(String(v.udio).replace(",", ".")), dodatak: Number(String(v.dodatak ?? 0).replace(",", ".")) || 0 }]));
+  const spremiIspravke = () => posalji(() => potrosniApi("PUT", `/api/razduzenje/mjesec/${mjesec}`, { rucno: rucnoZaSlanje() }), "Ispravke spremljene.");
+  const zakljuci = () => posalji(() => potrosniApi("POST", `/api/razduzenje/mjesec/${mjesec}/zakljuci`, { rucno: rucnoZaSlanje(), redovi }), `${nazivMjeseca(mjesec)} zaključan.`);
+  const otkljucaj = () => posalji(() => potrosniApi("POST", `/api/razduzenje/mjesec/${mjesec}/otkljucaj`), `${nazivMjeseca(mjesec)} otključan.`);
+  const preuzmiExcel = async () => {
+    try {
+      const XLSX = await import("xlsx");
+      const wb = napraviExcelRazduzenja(XLSX, { mjesec, redovi });
+      preuzmiDatoteku(new Blob([XLSX.write(wb, { type: "array", bookType: "xlsx" })], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), nazivDatotekeRazduzenja(mjesec));
+    } catch (e) { console.error(e); showToast("Greška pri izradi Excela."); }
+  };
+  const rok = rokZakljucavanja(mjesec);
+  const prerano = !zakljucan && todayISO() < rok;
+  const zadnjiZakljucani = zakljucan && !podaci.mjeseci.some((x) => x.zakljucano && x.mjesec > mjesec);
+  const th = { fontSize: 11, color: "var(--ink-faint)", textAlign: "left", padding: "4px 6px", fontWeight: 600, whiteSpace: "nowrap" };
+  const thD = { ...th, textAlign: "right" };
+  const td = { padding: "6px", borderTop: "1px solid var(--line)", verticalAlign: "top", fontSize: 12.5 };
+  const tdD = { ...td, textAlign: "right", whiteSpace: "nowrap" };
+  const kpi = (naslov, v, pod) => (<div className="kpi-card beam-tick"><div className="kpi-num" style={{ fontSize: 20 }}>{fmtCur(v)}</div><div className="kpi-label">{naslov}</div>{pod && <div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{pod}</div>}</div>);
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+        <select className="select" style={{ width: "auto" }} value={mjesec} onChange={(e) => setMjesec(e.target.value)} aria-label="Mjesec razduženja">
+          {mjeseci.map((m) => <option key={m} value={m}>{nazivMjeseca(m)}{podaci.mjeseci.find((x) => x.mjesec === m)?.zakljucano ? " — zaključan" : " — otvoren"}</option>)}
+        </select>
+        {zakljucan ? <span className="badge badge-success">zaključan {fmtDate(zapis.zakljucanoVrijeme)}{zapis.zakljucao ? ` · ${zapis.zakljucao}` : ""}</span> : <span className="badge badge-warning">otvoren</span>}
+        <div style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <Btn size="sm" icon={FileText} onClick={preuzmiExcel}>Preuzmi Excel</Btn>
+          {!zakljucan && <Btn size="sm" icon={Save} disabled={!promijenjeno || radi} onClick={spremiIspravke}>Spremi ispravke</Btn>}
+          {!zakljucan && <Btn size="sm" variant="primary" disabled={radi || promijenjeno} title={promijenjeno ? "Najprije spremite ispravke" : undefined} onClick={() => setPotvrda("zakljuci")}>Zaključaj mjesec</Btn>}
+          {zadnjiZakljucani && <Btn size="sm" variant="ghost" disabled={radi} onClick={() => setPotvrda("otkljucaj")}>Otključaj</Btn>}
+          {!imaZakljucanih && <Btn size="sm" variant="ghost" onClick={() => setNovoPocetno(true)}>Početno stanje</Btn>}
+        </div>
+      </div>
+      {potvrda && (
+        <div className="card" style={{ padding: 12, marginBottom: 12, borderLeft: "3px solid var(--rust)" }}>
+          {potvrda === "zakljuci"
+            ? <p style={{ marginTop: 0, fontSize: 13 }}>Zaključati {nazivMjeseca(mjesec)}? Iznosi se više ne mijenjaju, a završno stanje 07 postaje početno za {nazivMjeseca(sljedeciMjesec(mjesec))}{prerano ? <strong style={{ color: "var(--rust)" }}> Računi za ovaj mjesec stižu do {fmtDate(rok)} — zaključavanje je prerano.</strong> : ""}</p>
+            : <p style={{ marginTop: 0, fontSize: 13 }}>Otključati {nazivMjeseca(mjesec)}? Iznosi će se ponovno računati iz trenutnih podataka (ručne ispravke ostaju).</p>}
+          <div style={{ display: "flex", gap: 8 }}><Btn variant="primary" disabled={radi} onClick={potvrda === "zakljuci" ? zakljuci : otkljucaj}>{potvrda === "zakljuci" ? "Zaključaj" : "Otključaj"}</Btn><Btn onClick={() => setPotvrda("")}>Odustani</Btn></div>
+        </div>
+      )}
+      <p style={{ fontSize: 12, color: prerano ? "#8A6100" : "var(--ink-soft)", marginTop: 0 }}>
+        {zakljucan ? "Zaključani mjesec prikazuje iznose kakvi su zaključani." : `Računi za ${nazivMjeseca(mjesec)} stižu do ${fmtDate(rok)} (predaja PDV-a)${prerano ? " — mjesec zaključajte nakon toga." : "."} Račun koji stigne nakon zaključavanja ide u idući mjesec.`}
+      </p>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginBottom: 14 }}>
+        {kpi("Početno 07", ukupno.otvoreno)}
+        {kpi("Materijal mjeseca", ukupno.materijal, "izdatnice + dodatak")}
+        {kpi("A · 03 → trošak", ukupno.A, "konto 400000, 310000")}
+        {kpi("B · 03 → 07", ukupno.B, "konto 600000, 310000")}
+        {kpi("C · 07 → trošak", ukupno.C, "konto 400000, 600000")}
+        {kpi("Završno 07", ukupno.zatvoreno)}
+      </div>
+      <div className="card" style={{ padding: 12 }}>
+        {redovi.length === 0 ? <EmptyState text="Nema materijala ni stanja u nedovršenoj za ovaj mjesec." /> : (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1180 }}>
+              <thead><tr>
+                <th style={th}>RN</th><th style={thD}>Početno 07</th><th style={thD}>Izdatnice</th><th style={thD}>Dodatak</th><th style={thD} title="Ovjereni računi dobavljača na RN-u u mjesecu (samo podatak; po potrebi dodajte u Dodatak)">Računi dob.</th>
+                <th style={thD}>Fakturirano</th><th style={thD}>Udio %</th><th style={thD}>A</th><th style={thD}>B</th><th style={thD}>C</th><th style={thD}>Završno 07</th><th style={th}>Razlog</th>
+              </tr></thead>
+              <tbody>
+                {redovi.map((r) => {
+                  const ru = rucno[r.kljuc] || {};
+                  return (
+                    <tr key={r.kljuc}>
+                      <td style={td}><span className="f-mono" style={{ fontWeight: 600 }}>{r.kod || "—"}</span> <span style={{ fontSize: 12 }}>{r.naziv || (r.kod ? "" : "Razlika po projektima")}</span>{r.kod && !r.projektId && <div style={{ fontSize: 11, color: "#8A6100" }}>nije u ERP-u</div>}</td>
+                      <td style={tdD} className="f-mono">{fmtCurDec(r.otvoreno)}</td>
+                      <td style={tdD} className="f-mono">{fmtCurDec(r.izIzdatnica)}</td>
+                      <td style={tdD} className="f-mono">{zakljucan ? fmtCurDec(r.dodatak) : <input className="input f-mono" style={{ width: 90, textAlign: "right" }} inputMode="decimal" value={ru.dodatak ?? ""} placeholder="0" onChange={(e) => postavi(r.kljuc, "dodatak", e.target.value)} aria-label={`Dodatak materijala za ${r.kod || "razliku"}`} />}</td>
+                      <td style={tdD} className="f-mono">{r.racuniDobavljaca ? <>{fmtCurDec(r.racuniDobavljaca)}{!zakljucan && <button type="button" className="btn btn-sm btn-ghost" title="Dodaj u Dodatak" onClick={() => postavi(r.kljuc, "dodatak", String(Math.round(((Number(String(ru.dodatak ?? 0).replace(",", ".")) || 0) + r.racuniDobavljaca) * 100) / 100))}>+</button>}</> : "—"}</td>
+                      <td style={tdD} className="f-mono">{r.fakturirano ? fmtCur(r.fakturirano) : "—"}{r.F != null && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{Math.round(r.F * 100)} % od {fmtCur(r.vrijednost)}</div>}</td>
+                      <td style={tdD} className="f-mono">{zakljucan ? `${Math.round(r.udio * 1000) / 10}` : <input className="input f-mono" style={{ width: 70, textAlign: "right", borderColor: ru.udio !== undefined && ru.udio !== "" && ru.udio != null ? "var(--steel)" : undefined }} inputMode="decimal" value={ru.udio ?? ""} placeholder={String(Math.round(r.autoUdio * 1000) / 10)} onChange={(e) => postavi(r.kljuc, "udio", e.target.value)} aria-label={`Udio za ${r.kod || "razliku"}`} />}</td>
+                      <td style={tdD} className="f-mono">{fmtCurDec(r.A)}</td>
+                      <td style={tdD} className="f-mono">{fmtCurDec(r.B)}</td>
+                      <td style={tdD} className="f-mono">{fmtCurDec(r.C)}</td>
+                      <td style={{ ...tdD, fontWeight: 600 }} className="f-mono">{fmtCurDec(r.zatvoreno)}</td>
+                      <td style={{ ...td, fontSize: 11.5, color: "var(--ink-soft)", minWidth: 180 }}>{r.rucniUdio ? "udio upisan ručno" : r.razlog}</td>
+                    </tr>
+                  );
+                })}
+                <tr>
+                  <td style={{ ...td, fontWeight: 600 }}>Ukupno ({redovi.length})</td>
+                  <td style={tdD} className="f-mono">{fmtCurDec(ukupno.otvoreno)}</td>
+                  <td style={tdD} className="f-mono" colSpan={2}>{fmtCurDec(ukupno.materijal)}</td>
+                  <td style={td} /><td style={td} /><td style={td} />
+                  <td style={{ ...tdD, fontWeight: 600 }} className="f-mono">{fmtCurDec(ukupno.A)}</td>
+                  <td style={{ ...tdD, fontWeight: 600 }} className="f-mono">{fmtCurDec(ukupno.B)}</td>
+                  <td style={{ ...tdD, fontWeight: 600 }} className="f-mono">{fmtCurDec(ukupno.C)}</td>
+                  <td style={{ ...tdD, fontWeight: 700 }} className="f-mono">{fmtCurDec(ukupno.zatvoreno)}</td>
+                  <td style={td} />
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 8, lineHeight: 1.5 }}>
+          Udio = koliko je od još nefakturiranog dijela RN-a fakturirano u mjesecu (izlazni računi iz Konplasta naspram vrijednosti RN-a). A = materijal mjeseca × udio,
+          B = ostatak materijala, C = početno 07 × udio. Prazno polje Udio = izračunato (sivi broj); upišite broj da ga promijenite. Materijal mjeseca = izdatnice na RN
+          (i namjenski materijal pri zaprimanju) + Dodatak (npr. materijal s računa bez narudžbenice). Excel ima isti oblik kao tablica u „RAZDUŽENJA MATERIJALA”;
+          brojeve dokumenata (IRN, MEĐ) upisuje knjigovodstvo.
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // Iznos nedovršene proizvodnje za mjesec — zaključani izvještaj ako postoji, inače izračun.
 const ukupnoNedovrseneZaMjesec = (db, mjesec) => {
   const np = db.nedovrsenaProizvodnja && !Array.isArray(db.nedovrsenaProizvodnja) ? db.nedovrsenaProizvodnja : {};
@@ -20391,8 +20627,11 @@ function StatistikaIsporukaTab({ db, update, showToast, mojId, mozeMijenjati = f
 // fakture, podloge za fakturu, nedovršena proizvodnja, analiza projekata, produktivnost).
 function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, showToast, mojaPozicija, mojId }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, modul);
-  const [tab, setTab] = useState(dozvKartice[0]?.key || "");
-  useEffect(() => { if (!dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0]?.key || ""); }, [dozvKartice, tab]);
+  // Razduženje materijala nije kartica pozicije: vide ga samo direktor i glavni administrator (i poslužitelj to provjerava).
+  const vidiRazduzenje = modul === "fakturiranje" && NADZOR_POZICIJE.includes(mojaPozicija?.id);
+  const tabovi = vidiRazduzenje ? [...dozvKartice, { key: "razduzenje", naziv: "Razduženje materijala" }] : dozvKartice;
+  const [tab, setTab] = useState(tabovi[0]?.key || "");
+  useEffect(() => { if (!tabovi.some((k) => k.key === tab)) setTab(tabovi[0]?.key || ""); }, [tabovi, tab]);
   const mozeFakture = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "fakture").izmjene;
   const mozeOtpremnice = dozvolaZaKarticu(mojaPozicija, "otpremnice", "otpremnice").izmjene;
   const mozePodloge = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "podloge").izmjene;
@@ -20441,7 +20680,7 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
         ? <PageHeader title="Otpremnice i CMR" icon={PackageCheck} subtitle="Otpremnice kupcima i kooperantima, CMR teretni listovi" />
         : <PageHeader title="Financije" icon={Receipt} subtitle="Fakture, podloge za fakturu i financijski izvještaji" />}
       <div style={{ display: "flex", gap: 20, borderBottom: "1px solid var(--line)", marginBottom: 16 }}>
-        {dozvKartice.map((k) => <div key={k.key} className={`nav-tab ${tab === k.key ? "active" : ""}`} onClick={() => setTab(k.key)}>{k.naziv}</div>)}
+        {tabovi.map((k) => <div key={k.key} className={`nav-tab ${tab === k.key ? "active" : ""}`} onClick={() => setTab(k.key)}>{k.naziv}</div>)}
       </div>
 
       {tab === "otpremnice" && <OtpremniceTab db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozeOtpremnice} />}
@@ -20449,6 +20688,7 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
       {tab === "statistika" && <StatistikaIsporukaTab db={db} update={update} showToast={showToast} mojId={mojId} mozeMijenjati={dozvolaZaKarticu(mojaPozicija, "otpremnice", "statistika").izmjene} />}
       {tab === "podloge" && <PodlogeZaFakturuTab db={db} update={update} showToast={showToast} mozeMijenjati={mozePodloge} mozeFakture={mozeFakture} onNapraviFakturu={otvoriFakturuIzPodloge} />}
       {tab === "fakturirano" && <FakturiranoPoMjesecimaTab db={db} />}
+      {tab === "razduzenje" && vidiRazduzenje && <RazduzenjeMaterijalaTab db={db} showToast={showToast} />}
       {tab === "xrechnung" && <XRechnungTab db={db} update={update} showToast={showToast} mozeMijenjati={mozeXrechnung} />}
       {tab === "nedovrsena" && <NedovrsenaProizvodnjaView db={db} update={update} showToast={showToast} mozeMijenjati={mozeNedovrsenu} mojId={mojId} />}
       {tab === "produktivnost" && <ProduktivnostView db={db} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozeProduktivnost} />}
