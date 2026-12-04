@@ -425,7 +425,10 @@ const zaposleniciZaKlijenta = (popis, vidiKartice, vidiPlace = false) => (Array.
   if (!vidiPlace) ZAPOSLENIK_PLACNA_POLJA.forEach((k) => { delete ostalo[k]; });
   return { ...ostalo, imaJakuLozinku: !!lozinkaHash, ...(vidiKartice && rfidKod !== undefined ? { rfidKod } : {}) };
 });
-const smijeUAplikaciju = (z) => !!z && z.status !== "Neaktivan" && z.prijavaUAplikaciju !== false;
+// Datum odlaska (zaposlenik.datumOdlaska = zadnji dan u tvrtki): od sljedećeg dana (po zagrebačkom datumu) zaposlenik se više ne može prijaviti
+// ni otvoriti podatke, a kartica na kiosku ne bilježi dolazak, kao da je Neaktivan.
+const otisao = (z) => !!z?.datumOdlaska && z.datumOdlaska < danZagreb();
+const smijeUAplikaciju = (z) => !!z && z.status !== "Neaktivan" && !otisao(z) && z.prijavaUAplikaciju !== false;
 const imaLozinku = (z) => !!(z.lozinkaHash || z.pinHash || (typeof z.pin === "string" && z.pin));
 
 // ---------- Povijest korekcija (bodovi, radno vrijeme, plaće) ----------
@@ -441,6 +444,7 @@ const PRACENA_POLJA_ZAPOSLENIKA = [
   { polje: "fiksnaPlacaBezPolovice", naziv: "Bodovi su već iznos za pola radnog vremena", tip: "logicko" },
   { polje: "dodatniStazGodine", naziv: "Dodatni staž (godine)", tip: "broj" },
   { polje: "datumZaposlenja", naziv: "Zaposlen od", tip: "datum" },
+  { polje: "datumOdlaska", naziv: "Datum odlaska", tip: "datum" },
   { polje: "satnicaKooperant", naziv: "Satnica kooperanta / praktikanta (€/h)", tip: "broj" },
   { polje: "fiksniMjesecniIznos", naziv: "Fiksni mjesečni iznos (€)", tip: "broj" },
   { polje: "naknadaPrijevoz", naziv: "Naknada za prijevoz (€)", tip: "broj" },
@@ -528,7 +532,7 @@ const smijeFunkciju = (pozicija, kljuc) => dozvolaZaKarticu(pozicija, "zaposleni
 app.get("/api/auth/zaposlenici", async (req, res) => {
   const zaposlenici = (await ucitajKljuc("zaposlenici")) || [];
   const lista = zaposlenici
-    .filter((z) => z.status === "Aktivan" && z.prijavaUAplikaciju !== false)
+    .filter((z) => z.status === "Aktivan" && !otisao(z) && z.prijavaUAplikaciju !== false)
     .map((z) => ({ id: z.id, ime: z.ime, prezime: z.prezime })) // pozicija se ne otkriva prije prijave (izbornik je ne koristi)
     .sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr"));
   res.json(lista);
@@ -561,7 +565,7 @@ app.post("/api/auth/login", async (req, res) => {
 
   // Račun bez ikakve lozinke se ne može prijaviti; neaktivan zaposlenik također ne (popis za prijavu ih već izostavlja).
   if (!imaLozinku(zaposlenik)) return res.status(401).json({ error: "Za ovaj račun lozinka još nije postavljena. Obratite se administratoru." });
-  if (zaposlenik.status === "Neaktivan") return res.status(403).json({ error: "Račun nije aktivan." });
+  if (zaposlenik.status === "Neaktivan" || otisao(zaposlenik)) return res.status(403).json({ error: "Račun nije aktivan." });
   const ispravan = zaposlenik.lozinkaHash ? await bcrypt.compare(lozinka, zaposlenik.lozinkaHash)
     : zaposlenik.pinHash ? await bcrypt.compare(lozinka, zaposlenik.pinHash)
     : lozinka === zaposlenik.pin;
@@ -675,6 +679,7 @@ app.post("/api/kiosk/scan", async (req, res) => {
       const red = r.rows[0];
       if (!red) { neuspjeliKiosk.zabiljezi(ipKiosk); return res.status(404).json({ error: "Kartica nije prepoznata." }); }
       const zaposlenik = red.zaposlenik;
+      if (otisao(zaposlenik)) return res.status(403).json({ error: "Kartica više nije aktivna." });
       const moji = red.moji || [];
       const otvorena = moji.find((e) => !e.vrijemeOdlaska);
       const sada = new Date();
