@@ -614,6 +614,49 @@ const radniDaniUMjesecu = (mjesec) => {
 
 const jePraznik = (datumISO, praznici) => (praznici || []).some((p) => p.datum === datumISO);
 
+// PRAZNIK ZA VRIJEME BOLOVANJA ILI DETAŠMANA (odluka korisnika 4.12.2026.): praznik se tada NE plaća kao praznik, nego se vodi i obračunava kao ta vrsta
+// dana — bolovanje (isto i očinski i roditeljski) samo se evidentira, detašman se ne isplaćuje u plaći. Vrijedi kad je ta vrsta upisana na sam praznik
+// (vidi obracunDana) i kad praznik bez zapisa pada usred nje: zadnji radni dan prije i prvi radni dan poslije praznika (vikendi i drugi praznici se
+// preskaču) imaju vrstu iz iste skupine. Godišnji, plaćeni dopust i službeni put ne mijenjaju praznik (praznik se plaća kao i dosad).
+const SKUPINA_PREKO_PRAZNIKA = { bolovanje: "bolovanje", ocinski: "bolovanje", roditeljski: "bolovanje", detasman: "detasman", detasmanGodisnji: "detasman" };
+const vrsteDanaCache = new WeakMap();
+// "zaposlenikId|datum" -> Set vrsta zapisa tog dana
+const vrsteDanaMapa = (db) => {
+  const niz = Array.isArray(db?.evidencijaRada) ? db.evidencijaRada : null;
+  if (!niz) return new Map();
+  let m = vrsteDanaCache.get(niz);
+  if (!m) {
+    m = new Map();
+    niz.forEach((e) => {
+      const k = `${e.zaposlenikId}|${String(e.vrijemeDolaska || "").slice(0, 10)}`;
+      if (!m.has(k)) m.set(k, new Set());
+      m.get(k).add(e.vrsta || "rad");
+    });
+    vrsteDanaCache.set(niz, m);
+  }
+  return m;
+};
+const pomakniDatum = (datum, n) => { const d = new Date(`${datum}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+// Vrsta dana kojom se vodi praznik BEZ zapisa (null = praznik se plaća kao praznik).
+const vrstaPraznikaUnutarIzostanka = (db, zaposlenikId, datum) => {
+  const mapa = vrsteDanaMapa(db);
+  const susjed = (smjer) => {
+    let d = datum;
+    for (let i = 0; i < 14; i++) {
+      d = pomakniDatum(d, smjer);
+      const dow = new Date(`${d}T12:00:00Z`).getUTCDay();
+      if (dow === 0 || dow === 6 || jePraznik(d, db?.praznici)) continue;
+      const vrste = mapa.get(`${zaposlenikId}|${d}`);
+      return vrste && vrste.size === 1 ? [...vrste][0] : null; // bez zapisa ili miješani dan (npr. rad + bolovanje) ne produžuje izostanak
+    }
+    return null;
+  };
+  const prije = susjed(-1);
+  const skupina = SKUPINA_PREKO_PRAZNIKA[prije];
+  if (!skupina || skupina !== SKUPINA_PREKO_PRAZNIKA[susjed(1)]) return null;
+  return skupina === "detasman" ? "detasman" : prije; // detašman-godišnji se ne prenosi na praznik (praznik ne troši dan godišnjeg)
+};
+
 /* --- Smjene i obračunsko zaokruživanje ---
    Obračunska jedinica je 30 min. Raniji dolazak od početka smjene se NE priznaje
    (računa se od početka smjene); kasniji dolazak zaokružuje se na sljedeću jedinicu.
@@ -705,6 +748,8 @@ const obracunDana = (zapis, zaposlenik, postavke, praznici, satnica = 0, maxSati
   // Pola radnog vremena: dan godišnjeg, bolovanja, praznika i sl. vrijedi pola norme (4 h), ne 8 h.
   const normaDana = zaposlenik?.radnoVrijeme === "pola" ? norma / 2 : norma;
   const praznik = jePraznik(datum, praznici);
+  // Bolovanje (očinski, roditeljski) i detašman upisani na praznik vode se kao ta vrsta — praznik se tada ne plaća (vidi SKUPINA_PREKO_PRAZNIKA).
+  const placeniPraznik = praznik && !SKUPINA_PREKO_PRAZNIKA[vrsta];
 
   const smjena = odrediSmjenu(zapis.vrijemeDolaska, postavke);
   // Dodatak za popodnevnu smjenu vrijedi samo za stvarni rad (službeni put i sl. ga nemaju)
@@ -721,7 +766,7 @@ const obracunDana = (zapis, zaposlenik, postavke, praznici, satnica = 0, maxSati
   // plaća, pa se ne zbraja u placeniNerad — pravilo obračuna bolovanja još nije definirano).
   let redovni = 0, prekovremeni = 0, placeniNerad = 0;
   let praznikSati = 0, godisnjiSati = 0, dopustSati = 0, detasmanSati = 0, bolovanjeSati = 0, ocinskiSati = 0, roditeljskiSati = 0, montazaHRSati = 0;
-  if (praznik) {
+  if (placeniPraznik) {
     placeniNerad = normaDana;
     praznikSati = normaDana;
   } else if (vrsta === "godisnji") {
@@ -759,7 +804,7 @@ const obracunDana = (zapis, zaposlenik, postavke, praznici, satnica = 0, maxSati
   // godišnji, plaćeni dopust, službeni put) — NE za bolovanje, očinski, roditeljski i detašman
   // (detašman se ne isplaćuje u plaći), i samo od ponedjeljka do petka (radne subote se ne računaju).
   // Odluka se donosi po DATUMU (ne po zapisu) u obracunMjeseca, jer dan može imati više zapisa.
-  const placenIzostanak = praznik || (vrsta !== "rad" && !["bolovanje", "ocinski", "roditeljski", "detasmanGodisnji", "detasman", "montazaHR"].includes(vrsta));
+  const placenIzostanak = placeniPraznik || (vrsta !== "rad" && !["bolovanje", "ocinski", "roditeljski", "detasmanGodisnji", "detasman", "montazaHR"].includes(vrsta));
   const satiZaStaz = (vrsta === "rad" || jeMontazaHR) && !praznik ? odradjeniSati : 0;
 
   // Zaposlenici na pola radnog vremena dobivaju putni trošak i topli obrok prepolovljene.
@@ -816,24 +861,32 @@ const obracunMjeseca = (zaposlenik, mjesec, db) => {
   });
   // PRAKTIKANT: u obračun ulazi najviše norma (8 h) po danu — sati iznad toga brišu se iz obračuna (evidencija ostaje netaknuta).
   // Ograničenje vrijedi za zbroj svih zapisa istog datuma, a briše i dodatni obrok za 12+ h.
+  // PRAKTIKANTU se praznik ne plaća (odluka 4.12.2026.) — plaćaju se samo odrađeni sati, pa i rad na praznik vrijedi kao običan rad (obračun bez praznika).
+  const prazniciObracuna = jePraktikant ? [] : db.praznici;
   const potrosenoPoDatumu = new Map();
   const dani = zapisi.map((z) => {
-    if (!jePraktikant || (z.vrsta || "rad") !== "rad") return obracunDana(z, zaposlenik, postavke, db.praznici, satnica);
+    if (!jePraktikant || (z.vrsta || "rad") !== "rad") return obracunDana(z, zaposlenik, postavke, prazniciObracuna, satnica);
     const datum = z.vrijemeDolaska.slice(0, 10);
     const preostalo = Math.max(0, (Number(postavke?.normaSatiDan) || 8) - (potrosenoPoDatumu.get(datum) || 0));
-    const d = obracunDana(z, zaposlenik, postavke, db.praznici, satnica, preostalo);
+    const d = obracunDana(z, zaposlenik, postavke, prazniciObracuna, satnica, preostalo);
     potrosenoPoDatumu.set(datum, (potrosenoPoDatumu.get(datum) || 0) + d.odradjeniSati);
     return d;
   });
 
   // Praznici u mjesecu za koje zaposlenik nema NIKAKAV zapis (npr. cijela tvrtka ne radi tog
   // dana) svejedno se plaćaju kao puna norma — ali samo ako padaju na radni dan (pon-pet).
+  // Iznimke (odluka 4.12.2026.): praznik usred bolovanja ili detašmana vodi se kao ta vrsta (vidi vrstaPraznikaUnutarIzostanka);
+  // praktikantu se praznik ne plaća.
   const datumiSaZapisom = new Set(dani.map((d) => d.datum));
   for (let dan = 1; dan <= brojDanaMjeseca; dan++) {
     const datum = `${mjesec}-${String(dan).padStart(2, "0")}`;
     const dow = new Date(g, m - 1, dan).getDay();
     if (jePraznik(datum, db.praznici) && dow >= 1 && dow <= 5 && !datumiSaZapisom.has(datum)) {
-      dani.push(obracunDana({ vrijemeDolaska: `${datum}T00:00:00`, vrijemeOdlaska: null, vrsta: "rad" }, zaposlenik, postavke, db.praznici, satnica));
+      const vrstaIzostanka = vrstaPraznikaUnutarIzostanka(db, zaposlenik.id, datum);
+      if (!vrstaIzostanka && jePraktikant) continue;
+      const d = obracunDana({ vrijemeDolaska: `${datum}T00:00:00`, vrijemeOdlaska: null, vrsta: vrstaIzostanka || "rad" }, zaposlenik, postavke, db.praznici, satnica);
+      if (vrstaIzostanka) d.praznikUnutarIzostanka = true;
+      dani.push(d);
     }
   }
 
@@ -21578,7 +21631,12 @@ const evidencijaPrintHtml = ({ mjesec, grupe, dani, zapisiMapa, sazetci, db }) =
   const celija = (z, d) => {
     const razred = d.praznik ? "evp-pr" : d.vikend ? "evp-vk" : "";
     const sd = sazetakDanaEvidencije(zapisiMapa.get(`${z.id}|${d.datum}`) || [], db.postavkePlaca, skinutoSatiDana(db, z.id, d.datum));
-    if (!sd) return `<td class="${razred}">${d.praznik ? "P" : ""}</td>`;
+    if (!sd) {
+      // praznik usred bolovanja / detašmana: oznaka te vrste (praznik se ne plaća)
+      const izostanak = d.praznik ? OZNAKA_VRSTE_DANA[vrstaPraznikaUnutarIzostanka(db, z.id, d.datum)] : null;
+      if (izostanak) return `<td style="background:${izostanak.bg};color:${izostanak.boja};font-weight:700">${escHtml(izostanak.kratica)}</td>`;
+      return `<td class="${razred}">${d.praznik ? "P" : ""}</td>`;
+    }
     if (sd.posebna) {
       const o = OZNAKA_VRSTE_DANA[sd.posebna];
       return `<td style="background:${o?.bg || "#eee"};color:${o?.boja || "#000"};font-weight:700">${escHtml(o?.kratica || "?")}${sd.sati > 0 ? `<div style="color:${o?.boja || "#000"}"><b>${sd.sati.toFixed(1)}</b></div>` : ""}</td>`;
@@ -21872,6 +21930,14 @@ function EvidencijaTab({ db, patchEvidencija, showToast, mozeMijenjati = true, d
     const stil = { padding: "2px 3px", textAlign: "center", cursor: "pointer", background: bgBase, borderRight: "1px solid var(--line)", minWidth: 54, height: 46, verticalAlign: "middle" };
 
     if (zapisi.length === 0) {
+      // Praznik usred bolovanja / detašmana vodi se kao ta vrsta (praznik se ne plaća) — prikazuje se njezina oznaka s malim "P".
+      const izostanak = dan.praznik ? vrstaPraznikaUnutarIzostanka(db, zaposlenik.id, dan.datum) : null;
+      const oznakaIzostanka = izostanak && OZNAKA_VRSTE_DANA[izostanak];
+      if (oznakaIzostanka) {
+        return <td style={{ ...stil, background: oznakaIzostanka.bg }} onClick={() => otvoriCeliju(zaposlenik.id, dan.datum)} title={`Praznik usred izostanka (${oznakaIzostanka.naziv.toLowerCase()}) — vodi se kao ${oznakaIzostanka.naziv.toLowerCase()}, praznik se ne plaća`}>
+          <span className="f-mono" style={{ fontSize: 11, fontWeight: 700, color: oznakaIzostanka.boja }}>{oznakaIzostanka.kratica}<sup style={{ fontSize: 8, marginLeft: 1, color: "var(--rust)" }}>P</sup></span>
+        </td>;
+      }
       return <td style={stil} onClick={() => otvoriCeliju(zaposlenik.id, dan.datum)} title="Klikni za unos">
         <span style={{ color: "var(--ink-faint)", fontSize: 13 }}>{dan.praznik ? "P" : dan.vikend ? "" : "—"}</span>
       </td>;
