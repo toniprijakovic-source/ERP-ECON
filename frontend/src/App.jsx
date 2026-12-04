@@ -614,6 +614,16 @@ const radniDaniUMjesecu = (mjesec) => {
 
 const jePraznik = (datumISO, praznici) => (praznici || []).some((p) => p.datum === datumISO);
 
+// DATUM ODLASKA (zaposlenik.datumOdlaska = zadnji dan u tvrtki; odluka 4.12.2026.): od sljedećeg dana zaposlenik se ne nudi u popisima za odabir,
+// nije na popisu neprijavljenih i ne može se prijaviti (to provjerava i poslužitelj). U Evidenciji rada i Obračunu plaća ostaje do uključivo
+// mjeseca odlaska — i kad mu je status već Neaktivan — pa se taj i raniji mjeseci uvijek mogu otvoriti i ispisati. Dani nakon odlaska se u
+// obračunu ne broje (praznik se ne plaća, fiksna plaća ureda razmjerno se umanjuje). Bez datuma odlaska sve je kao prije (samo status).
+const danasMjesno = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const otisaoPrije = (z, datum) => !!z?.datumOdlaska && z.datumOdlaska < datum;
+const aktivanDanas = (z) => !!z && z.status !== "Neaktivan" && !otisaoPrije(z, danasMjesno());
+// Tko je u Evidenciji rada / Obračunu plaća za mjesec "YYYY-MM": aktivni bez odlaska prije tog mjeseca i otišli (i neaktivni) kojima je odlazak u tom ili kasnijem mjesecu.
+const uEvidencijiMjeseca = (z, mjesec) => !!z && (z.status === "Aktivan" || !!z.datumOdlaska) && !otisaoPrije(z, `${mjesec}-01`);
+
 // PRAZNIK ZA VRIJEME BOLOVANJA ILI DETAŠMANA (odluka korisnika 4.12.2026.): praznik se tada NE plaća kao praznik, nego se vodi i obračunava kao ta vrsta
 // dana — bolovanje (isto i očinski i roditeljski) samo se evidentira, detašman se ne isplaćuje u plaći. Vrijedi kad je ta vrsta upisana na sam praznik
 // (vidi obracunDana) i kad praznik bez zapisa pada usred nje: zadnji radni dan prije i prvi radni dan poslije praznika (vikendi i drugi praznici se
@@ -882,6 +892,7 @@ const obracunMjeseca = (zaposlenik, mjesec, db) => {
     const datum = `${mjesec}-${String(dan).padStart(2, "0")}`;
     const dow = new Date(g, m - 1, dan).getDay();
     if (jePraznik(datum, db.praznici) && dow >= 1 && dow <= 5 && !datumiSaZapisom.has(datum)) {
+      if (otisaoPrije(zaposlenik, datum)) continue; // praznik nakon odlaska iz tvrtke se ne plaća
       const vrstaIzostanka = vrstaPraznikaUnutarIzostanka(db, zaposlenik.id, datum);
       if (!vrstaIzostanka && jePraktikant) continue;
       const d = obracunDana({ vrijemeDolaska: `${datum}T00:00:00`, vrijemeOdlaska: null, vrsta: vrstaIzostanka || "rad" }, zaposlenik, postavke, db.praznici, satnica);
@@ -1124,7 +1135,7 @@ const obracunMjeseca = (zaposlenik, mjesec, db) => {
   let fiksnaPlacaPuna = 0, fiksnaPlaca = 0, faktorFiksne = 1;
   if (jeUred) {
     const radniDanVrijednost = (d) => d.danUTjednu >= 1 && d.danUTjednu <= 5;
-    const daniBolovanja = dani.filter((d) => radniDanVrijednost(d) && !(zaposlenik.datumZaposlenja && d.datum < zaposlenik.datumZaposlenja) && (d.bolovanjeSati > 0 || d.ocinskiSati > 0 || d.roditeljskiSati > 0)).length;
+    const daniBolovanja = dani.filter((d) => radniDanVrijednost(d) && !(zaposlenik.datumZaposlenja && d.datum < zaposlenik.datumZaposlenja) && !otisaoPrije(zaposlenik, d.datum) && (d.bolovanjeSati > 0 || d.ocinskiSati > 0 || d.roditeljskiSati > 0)).length;
     let daniPrijeZaposlenja = 0;
     if (zaposlenik.datumZaposlenja && zaposlenik.datumZaposlenja > `${mjesec}-01`) {
       for (let dan = 1; dan <= brojDanaMjeseca; dan++) {
@@ -1133,7 +1144,14 @@ const obracunMjeseca = (zaposlenik, mjesec, db) => {
         if (dow >= 1 && dow <= 5 && datum < zaposlenik.datumZaposlenja) daniPrijeZaposlenja++;
       }
     }
-    neplaceniDaniUred = daniBolovanja + daniPrijeZaposlenja;
+    // Radni dani nakon odlaska (vidi otisaoPrije) umanjuju fiksnu plaću isto kao dani prije zaposlenja.
+    let daniNakonOdlaska = 0;
+    for (let dan = 1; dan <= brojDanaMjeseca; dan++) {
+      const datum = `${mjesec}-${String(dan).padStart(2, "0")}`;
+      const dow = new Date(g, m - 1, dan).getDay();
+      if (dow >= 1 && dow <= 5 && otisaoPrije(zaposlenik, datum) && !(zaposlenik.datumZaposlenja && datum < zaposlenik.datumZaposlenja)) daniNakonOdlaska++;
+    }
+    neplaceniDaniUred = daniBolovanja + daniPrijeZaposlenja + daniNakonOdlaska;
     // Pola radnog vremena: fiksna plaća se dijeli na pola (kao i putni, topli obrok i staž) — osim kad je na
     // zaposleniku označeno da bodovi već daju iznos za pola radnog vremena (npr. 180 bodova = 2.610,00 €).
     fiksnaPlacaPuna = osnova.osnovica * (polaFiksnaPolovica ? 0.5 : 1);
@@ -1276,7 +1294,7 @@ const popisBodovaPodaci = (db, mjesec, vrsta) => {
   const fond = Number(postavke.fondSatiMjesec) || 0;
   const pozicije = db.pozicijeZaposlenika;
   const redovi = db.zaposlenici
-    .filter((z) => z.status === "Aktivan" && (!z.datumZaposlenja || z.datumZaposlenja <= kraj))
+    .filter((z) => uEvidencijiMjeseca(z, mjesec) && (!z.datumZaposlenja || z.datumZaposlenja <= kraj))
     .filter((z) => (vrsta === "radiona" ? grupaEvidencije(z, pozicije) === "radiona" : grupaEvidencije(z, pozicije) === "ostalo" && !jeVanjskiSuradnik(z, pozicije)))
     .sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr"))
     .map((z) => {
@@ -1335,7 +1353,7 @@ const upozorenjaEvidencije = (db) => {
   const radniDanDanas = danUTjednu >= 1 && danUTjednu <= 5 && !jePraznik(danas, db.praznici);
 
   const neprijavljeni = (radniDanDanas && proslaGranica)
-    ? db.zaposlenici.filter((z) => z.status === "Aktivan" && !jeMontazaDE(z, db.pozicijeZaposlenika) && !db.evidencijaRada.some((e) => e.zaposlenikId === z.id && e.vrijemeDolaska.slice(0, 10) === danas))
+    ? db.zaposlenici.filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danas) && !jeMontazaDE(z, db.pozicijeZaposlenika) && !db.evidencijaRada.some((e) => e.zaposlenikId === z.id && e.vrijemeDolaska.slice(0, 10) === danas))
     : [];
 
   const neodjavljeni = db.evidencijaRada.filter((e) => e.autoOdjava && !e.potvrdenoRacunovodstvo && e.vrijemeDolaska.slice(0, 10) < danas);
@@ -3838,7 +3856,7 @@ function StanjeServeraTab({ db, showToast, mozeMijenjati }) {
   const kop = iz?.kopije;
   const obnova = kop?.obnova;
   const laserPrimatelji = Array.isArray(st.postavke?.laserPrimatelji) ? st.postavke.laserPrimatelji : [];
-  const zaposlenici = [...(db.zaposlenici || [])].filter((z) => z.status !== "Neaktivan" || z.id === st.postavke?.primateljId || laserPrimatelji.includes(z.id)).sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr"));
+  const zaposlenici = [...(db.zaposlenici || [])].filter((z) => aktivanDanas(z) || z.id === st.postavke?.primateljId || laserPrimatelji.includes(z.id)).sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr"));
   // Izbor osobe za laser na mjestu i (0 ili 1): prazno uklanja osobu, ista osoba se ne ponavlja.
   const promijeniLaser = (i, id) => {
     const novi = [laserPrimatelji[0] || "", laserPrimatelji[1] || ""];
@@ -5513,7 +5531,7 @@ async function posaljiSlikuNs(id, datoteka) {
   return potrosniApi("POST", `/api/nesukladnosti/${encodeURIComponent(id)}/slika`, { slika: z.slika, slicica: z.slicica, zahtjevId: NOVI_ID_SLIKE() });
 }
 const imeZaposlenikaNs = (db, id) => { const z = (db.zaposlenici || []).find((x) => x.id === id); return z ? `${z.ime} ${z.prezime}` : ""; };
-const aktivniZaposleniciNs = (db) => [...(db.zaposlenici || [])].filter((z) => z.status !== "Neaktivan").sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr"));
+const aktivniZaposleniciNs = (db) => [...(db.zaposlenici || [])].filter((z) => aktivanDanas(z)).sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr"));
 const projektiZaNs = (db) => [...(db.projekti || [])].sort((a, b) => String(b.sifra).localeCompare(String(a.sifra), "hr", { numeric: true }));
 
 function NesukladnostModal({ db, zapisId, ovlasti, mojId, onClose, onPromjena, showToast }) {
@@ -8543,7 +8561,7 @@ const stavkeNarudzbenicaRacuna = (narudzbenice, db) => (narudzbenice || []).flat
     };
   });
 });
-const osobeZaOvjeru = (db) => (db.zaposlenici || []).filter((z) => z.status !== "Neaktivan" && z.prijavaUAplikaciju !== false)
+const osobeZaOvjeru = (db) => (db.zaposlenici || []).filter((z) => aktivanDanas(z) && z.prijavaUAplikaciju !== false)
   .map((z) => ({ id: z.id, ime: `${z.ime || ""} ${z.prezime || ""}`.trim() })).sort((a, b) => a.ime.localeCompare(b.ime, "hr"));
 const vrijemeRacuna = (iso) => (iso ? new Date(iso).toLocaleString("hr-HR", { timeZone: "Europe/Zagreb", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 
@@ -9586,7 +9604,7 @@ function izracunajPlanProizvodnje({ db, normativ, poProjektima, odsutnosti, dana
     return iz != null ? iz : 8;
   };
 
-  const radnici = (db.zaposlenici || []).filter((z) => z.status === "Aktivan" && (z.kompetencije || []).length)
+  const radnici = (db.zaposlenici || []).filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danasMjesno()) && (z.kompetencije || []).length)
     .map((z) => ({ id: z.id, komp: new Set(z.kompetencije), tim: z.kompetencije.includes(PLAN_KUP_KOMPETENCIJA) }));
   // "Vrijednost" radnika = koliko su rijetke njegove kompetencije: na faze koje mogu raditi mnogi
   // prvo idu oni koje je lakše zamijeniti, a jedini za neku fazu (npr. strojnu obradu) čuva se za nju.
@@ -11822,7 +11840,7 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
   const prezime = String(form.kontakt || "").trim().split(/\s+/).pop();
   const pozdrav = !form.kontakt?.trim() ? "Sehr geehrte Damen und Herren," : form.titula === "frau" ? `Sehr geehrte Frau ${prezime},` : `Sehr geehrter Herr ${prezime},`;
   const adresaKupca = String(kupac?.adresa || "").split(/\s*\|\s*|\n+/).filter(Boolean);
-  const zaposleni = [...db.zaposlenici].filter((z) => z.status === "Aktivan").sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr"));
+  const zaposleni = [...db.zaposlenici].filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danasMjesno())).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr"));
 
   const spremi = () => {
     const broj = String(form.broj || "").trim();
@@ -13417,7 +13435,7 @@ function ProjektPoljaOsnovno({ forma, setForma, db, termini = [], disabled = fal
       <Field label="Voditelj projekta">
         <select className="select" disabled={disabled} value={forma.voditeljId || ""} onChange={(e) => postavi({ voditeljId: e.target.value })}>
           <option value="">— Nije dodijeljen —</option>
-          {izborZaposlenika(db).filter((z) => z.status === "Aktivan" || z.id === forma.voditeljId).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")).map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
+          {izborZaposlenika(db).filter((z) => (z.status === "Aktivan" && !otisaoPrije(z, danasMjesno())) || z.id === forma.voditeljId).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")).map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
         </select>
       </Field>
       <div className="label" style={{ marginTop: 6 }}>Kontakt i isporuka</div>
@@ -16052,7 +16070,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
               <Field label="Izradio (potpis na ponudi)">
                 <select className="select" value={ponForm.izradioId || ""} onChange={(e) => setPonForm({ ...ponForm, izradioId: e.target.value })}>
                   <option value="">— odaberi —</option>
-                  {izborZaposlenika(db).filter((z) => z.status === "Aktivan").sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")).map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
+                  {izborZaposlenika(db).filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danasMjesno())).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")).map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
                 </select>
               </Field>
               <Field label="Kontakt osoba (pozdrav u njem. ponudi)">
@@ -17673,7 +17691,7 @@ function CmrFormModal({ db, pocetni, onSpremi, onClose }) {
             <Field label="22 — Izradio (ime i prezime u polju pošiljatelja)">
               <select className="select" value={f.izradioId || ""} onChange={(e) => set({ izradioId: e.target.value })}>
                 <option value="">—</option>
-                {izborZaposlenika(db).filter((z) => z.status === "Aktivan" || z.id === f.izradioId).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")).map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
+                {izborZaposlenika(db).filter((z) => (z.status === "Aktivan" && !otisaoPrije(z, danasMjesno())) || z.id === f.izradioId).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")).map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
               </select>
             </Field>
           </div>
@@ -19580,7 +19598,7 @@ function vrijednostOtpremniceKupcu(o, db) {
 }
 // Direktni rad u projekciji = kapacitet proizvodnje: broj ljudi × radni dani (pon–pet bez praznika) × sati dnevno.
 // Zadani broj ljudi su aktivni zaposlenici radione (iste pozicije kao skupina "radiona" u evidenciji rada).
-const brojLjudiProizvodnje = (db) => (db.zaposlenici || []).filter((z) => z.status === "Aktivan" && grupaEvidencije(z, db.pozicijeZaposlenika) === "radiona").length;
+const brojLjudiProizvodnje = (db) => (db.zaposlenici || []).filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danasMjesno()) && grupaEvidencije(z, db.pozicijeZaposlenika) === "radiona").length;
 const radniDaniMjeseca = (mjesec, praznici, nakonDatuma = "") => {
   const [g, m] = mjesec.split("-").map(Number);
   const zadnji = new Date(Date.UTC(g, m, 0)).getUTCDate();
@@ -21143,7 +21161,7 @@ function PostaviLozinkuModal({ zaposlenik, onClose, showToast, refetchKljuc }) {
 // Izbornik za prijavu: označi koji se zaposlenici vide na ekranu za prijavu i smiju se prijaviti u aplikaciju (kiosk/kartica
 // ne ovisi o tome). Sprema se posebnom rutom PUT /api/zaposlenici/prijava koja mijenja samo tu oznaku.
 function IzbornikPrijaveModal({ db, mojId, onClose, showToast, refetchKljuc }) {
-  const aktivni = useMemo(() => [...db.zaposlenici].filter((z) => z.status === "Aktivan").sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")), [db.zaposlenici]);
+  const aktivni = useMemo(() => [...db.zaposlenici].filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danasMjesno())).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")), [db.zaposlenici]);
   const pocetno = useMemo(() => new Set(aktivni.filter((z) => z.prijavaUAplikaciju !== false).map((z) => z.id)), [aktivni]);
   const [odabrani, setOdabrani] = useState(pocetno);
   const [trazi, setTrazi] = useState("");
@@ -21631,6 +21649,7 @@ const evidencijaPrintHtml = ({ mjesec, grupe, dani, zapisiMapa, sazetci, db }) =
   const celija = (z, d) => {
     const razred = d.praznik ? "evp-pr" : d.vikend ? "evp-vk" : "";
     const sd = sazetakDanaEvidencije(zapisiMapa.get(`${z.id}|${d.datum}`) || [], db.postavkePlaca, skinutoSatiDana(db, z.id, d.datum));
+    if (!sd && otisaoPrije(z, d.datum)) return `<td class="evp-vk"></td>`; // nakon odlaska iz tvrtke
     if (!sd) {
       // praznik usred bolovanja / detašmana: oznaka te vrste (praznik se ne plaća)
       const izostanak = d.praznik ? OZNAKA_VRSTE_DANA[vrstaPraznikaUnutarIzostanka(db, z.id, d.datum)] : null;
@@ -21829,8 +21848,8 @@ function EvidencijaTab({ db, patchEvidencija, showToast, mozeMijenjati = true, d
   }, [db.evidencijaRada]);
 
   const aktivniSort = useMemo(() => db.zaposlenici
-    .filter((z) => z.status === "Aktivan")
-    .sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")), [db.zaposlenici]);
+    .filter((z) => uEvidencijiMjeseca(z, mjesec))
+    .sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")), [db.zaposlenici, mjesec]);
   const radionaSort = useMemo(() => aktivniSort.filter((z) => grupaEvidencije(z, db.pozicijeZaposlenika) === "radiona" && smijeGrupu("radiona")), [aktivniSort, db.pozicijeZaposlenika, dozvoljeneGrupe]);
   const praktikantiSort = useMemo(() => aktivniSort.filter((z) => grupaEvidencije(z, db.pozicijeZaposlenika) === "praktikant" && smijeGrupu("praktikant")), [aktivniSort, db.pozicijeZaposlenika, dozvoljeneGrupe]);
   const tehnickiSort = useMemo(() => aktivniSort.filter((z) => grupaEvidencije(z, db.pozicijeZaposlenika) === "ostalo" && smijeGrupu("ostalo")), [aktivniSort, db.pozicijeZaposlenika, dozvoljeneGrupe]);
@@ -21852,7 +21871,7 @@ function EvidencijaTab({ db, patchEvidencija, showToast, mozeMijenjati = true, d
   const popuniRadneDane = async () => {
     const z = montazaDESort.find((x) => x.id === popuniRadnik);
     if (!z) { showToast("Odaberi radnika."); return; }
-    const novi = dani.filter((d) => !d.vikend && !d.praznik && !(zapisiMapa.get(`${z.id}|${d.datum}`) || []).length)
+    const novi = dani.filter((d) => !d.vikend && !d.praznik && !otisaoPrije(z, d.datum) && !(zapisiMapa.get(`${z.id}|${d.datum}`) || []).length)
       .map((d) => ({ id: uid("evr"), zaposlenikId: z.id, vrijemeDolaska: `${d.datum}T06:00:00`, vrijemeOdlaska: `${d.datum}T14:00:00`, vrsta: "rad", autoOdjava: false, potvrdenoRacunovodstvo: true, unioRucnoId: "racunovodstvo" }));
     if (novi.length === 0) { showToast("Svi radni dani tog mjeseca već imaju unos."); return; }
     if (!window.confirm(`Upisati 8 sati za ${novi.length} radnih dana (${z.prezime} ${z.ime}, ${mjesec})?`)) return;
@@ -21929,6 +21948,9 @@ function EvidencijaTab({ db, patchEvidencija, showToast, mozeMijenjati = true, d
     const bgBase = dan.praznik ? "#FBEAE6" : dan.vikend ? "var(--surface-alt)" : "var(--surface)";
     const stil = { padding: "2px 3px", textAlign: "center", cursor: "pointer", background: bgBase, borderRight: "1px solid var(--line)", minWidth: 54, height: 46, verticalAlign: "middle" };
 
+    if (zapisi.length === 0 && otisaoPrije(zaposlenik, dan.datum)) {
+      return <td style={{ ...stil, background: "var(--surface-alt)" }} onClick={() => otvoriCeliju(zaposlenik.id, dan.datum)} title={`Nakon odlaska iz tvrtke (zadnji dan ${fmtDate(zaposlenik.datumOdlaska)})`} />;
+    }
     if (zapisi.length === 0) {
       // Praznik usred bolovanja / detašmana vodi se kao ta vrsta (praznik se ne plaća) — prikazuje se njezina oznaka s malim "P".
       const izostanak = dan.praznik ? vrstaPraznikaUnutarIzostanka(db, zaposlenik.id, dan.datum) : null;
@@ -22323,7 +22345,7 @@ function ObracunPlacaTab({ db, update, showToast, mozeMijenjati = true, mojId })
   const [printGrupa, setPrintGrupa] = useState(null); // "radiona" | "praktikant" | "ostalo" | "kooperant" | "montazaDE"
 
   const redovi = useMemo(() => db.zaposlenici
-    .filter((z) => z.status === "Aktivan" && !jeKooperant(z, db.pozicijeZaposlenika) && !jeVanjskiSuradnik(z, db.pozicijeZaposlenika) && !jeMontazaDE(z, db.pozicijeZaposlenika))
+    .filter((z) => uEvidencijiMjeseca(z, mjesec) && !jeKooperant(z, db.pozicijeZaposlenika) && !jeVanjskiSuradnik(z, db.pozicijeZaposlenika) && !jeMontazaDE(z, db.pozicijeZaposlenika))
     .map((z) => obracunMjeseca(z, mjesec, db))
     .filter((r) => r.brojDana > 0)
     .sort((a, b) => (a.zaposlenik.prezime + a.zaposlenik.ime).localeCompare(b.zaposlenik.prezime + b.zaposlenik.ime, "hr")),
@@ -22366,7 +22388,7 @@ function ObracunPlacaTab({ db, update, showToast, mozeMijenjati = true, mojId })
   };
 
   const redoviKooperanti = useMemo(() => db.zaposlenici
-    .filter((z) => z.status === "Aktivan" && jeKooperant(z, db.pozicijeZaposlenika))
+    .filter((z) => uEvidencijiMjeseca(z, mjesec) && jeKooperant(z, db.pozicijeZaposlenika))
     .map((z) => obracunMjesecaKooperant(z, mjesec, db))
     .filter((r) => r.brojDana > 0)
     .sort((a, b) => (a.zaposlenik.prezime + a.zaposlenik.ime).localeCompare(b.zaposlenik.prezime + b.zaposlenik.ime, "hr")),
@@ -22384,7 +22406,7 @@ function ObracunPlacaTab({ db, update, showToast, mozeMijenjati = true, mojId })
   // razliku od ostalih skupina) prikazuju svaki mjesec dok god su aktivni — ne samo mjesece u
   // kojima imaju bar jedan zapis u evidenciji.
   const redoviVanjski = useMemo(() => db.zaposlenici
-    .filter((z) => z.status === "Aktivan" && jeVanjskiSuradnik(z, db.pozicijeZaposlenika))
+    .filter((z) => uEvidencijiMjeseca(z, mjesec) && jeVanjskiSuradnik(z, db.pozicijeZaposlenika))
     .map((z) => obracunMjesecaVanjskiSuradnik(z, mjesec, db))
     .sort((a, b) => (a.zaposlenik.prezime + a.zaposlenik.ime).localeCompare(b.zaposlenik.prezime + b.zaposlenik.ime, "hr")),
     [db, mjesec]);
@@ -22406,7 +22428,7 @@ function ObracunPlacaTab({ db, update, showToast, mozeMijenjati = true, mojId })
   // Montaža DE: u obračunu plaće su samo radnici koji su za odabrani mjesec označeni kao "u HR" (neto iznos ide u isplatu);
   // ostali se isplaćuju u Njemačkoj pa ih ovdje nema — dodaju se izborom iz popisa iznad tablice.
   const montazaDESvi = useMemo(() => db.zaposlenici
-    .filter((z) => z.status === "Aktivan" && jeMontazaDE(z, db.pozicijeZaposlenika))
+    .filter((z) => uEvidencijiMjeseca(z, mjesec) && jeMontazaDE(z, db.pozicijeZaposlenika))
     .map((z) => obracunMjesecaMontazaDE(z, mjesec, db))
     .sort((a, b) => (a.zaposlenik.prezime + a.zaposlenik.ime).localeCompare(b.zaposlenik.prezime + b.zaposlenik.ime, "hr")),
     [db, mjesec]);
@@ -23205,7 +23227,7 @@ const IZOSTANCI_DJELOMICNI_RAD = ["bolovanje", "godisnji", "placeniDopust", "oci
 // Zapis koji nosi sate prisutnosti: rad, ili Montaža HR s upisanim satima (dolazak ≠ odlazak; stariji zapisi 00:00–00:00 nemaju sate). Za razduženje sati po nalozima.
 const zapisSaSatima = (e) => (e.vrsta || "rad") === "rad" || (e.vrsta === "montazaHR" && !!e.vrijemeOdlaska && e.vrijemeOdlaska !== e.vrijemeDolaska);
 const uskladenostSati = (db, od, do_, grupa = "radiona") => {
-  const radnici = (db.zaposlenici || []).filter((z) => z.status === "Aktivan" && grupaEvidencije(z, db.pozicijeZaposlenika) === grupa);
+  const radnici = (db.zaposlenici || []).filter((z) => (z.status === "Aktivan" || !!z.datumOdlaska) && !otisaoPrije(z, od) && grupaEvidencije(z, db.pozicijeZaposlenika) === grupa);
   const ids = new Set(radnici.map((z) => z.id));
   const ev = new Map(), raz = new Map(), izostanci = new Map(); // zaposlenikId -> Map(datum -> sati | vrsta izostanka)
   const dodaj = (m, id, datum, h) => { const dani = m.get(id) || new Map(); dani.set(datum, (dani.get(datum) || 0) + h); m.set(id, dani); };
@@ -24221,7 +24243,7 @@ function AktivnostTab({ db }) {
   const vrijeme = (iso) => (iso ? new Date(iso).toLocaleString("hr-HR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
   const redovi = useMemo(() => {
     if (!podaci) return [];
-    return db.zaposlenici.filter((z) => z.status === "Aktivan").map((z) => {
+    return db.zaposlenici.filter((z) => uEvidencijiMjeseca(z, mjesec)).map((z) => {
       const dani = podaci.dani.filter((d) => d.zaposlenik_id === z.id);
       const prijava = podaci.prijave.find((p) => p.zaposlenik_id === z.id);
       const moduli = {}, uredaj = {};
@@ -24354,6 +24376,7 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
 
   const saveZap = () => {
     if (!zapForm.ime.trim() || !zapForm.prezime.trim()) return;
+    if (zapForm.datumOdlaska && zapForm.datumZaposlenja && zapForm.datumOdlaska < zapForm.datumZaposlenja) { showToast("Datum odlaska ne može biti prije datuma zaposlenja."); return; }
     if (zapForm.id) {
       // razlogKorekcije nije polje zaposlenika: ide poslužitelju u zaglavlju i upisuje se uz zapis u Povijest korekcija.
       const { razlogKorekcije, ...zaSpremanje } = zapForm;
@@ -24414,7 +24437,7 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
               {vidiPovijestKorekcija && <Btn icon={HistoryIcon} onClick={() => setPovijestKorekcija(true)}>Povijest korekcija</Btn>}
               {vidiIzbornikPrijave && (
                 <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
-                  Na ekranu za prijavu prikazuje se <strong>{db.zaposlenici.filter((z) => z.status === "Aktivan" && z.prijavaUAplikaciju !== false).length}</strong> od {db.zaposlenici.filter((z) => z.status === "Aktivan").length} aktivnih zaposlenika.
+                  Na ekranu za prijavu prikazuje se <strong>{db.zaposlenici.filter((z) => aktivanDanas(z) && z.status === "Aktivan" && z.prijavaUAplikaciju !== false).length}</strong> od {db.zaposlenici.filter((z) => aktivanDanas(z) && z.status === "Aktivan").length} aktivnih zaposlenika.
                 </span>
               )}
             </div>
@@ -24445,7 +24468,12 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
                 </div>
               ) },
               { key: "datumZaposlenja", label: "Zaposlen od", render: (r) => fmtDate(r.datumZaposlenja) },
-              { key: "status", label: "Status", render: (r) => <Badge status={r.status} /> },
+              { key: "status", label: "Status", render: (r) => (
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2 }}>
+                  <Badge status={r.status} />
+                  {r.datumOdlaska && <span style={{ fontSize: 11, color: "var(--ink-faint)" }}>odlazak {fmtDate(r.datumOdlaska)}</span>}
+                </div>
+              ) },
             ]}
           />
         </>
@@ -24503,6 +24531,10 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
             <Field label="Telefon"><input className="input" value={zapForm.telefon} onChange={(e) => setZapForm({ ...zapForm, telefon: e.target.value })} /></Field>
             <Field label="Status"><select className="select" value={zapForm.status} onChange={(e) => setZapForm({ ...zapForm, status: e.target.value })}><option>Aktivan</option><option>Neaktivan</option></select></Field>
             <Field label="Zaposlen od"><input className="input" type="date" value={zapForm.datumZaposlenja} onChange={(e) => setZapForm({ ...zapForm, datumZaposlenja: e.target.value })} /></Field>
+            <Field label="Datum odlaska (zadnji dan u tvrtki)">
+              <input className="input" type="date" value={zapForm.datumOdlaska || ""} onChange={(e) => setZapForm({ ...zapForm, datumOdlaska: e.target.value })} />
+              <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>Prazno = još radi. Od sljedećeg dana se ne nudi u popisima i ne može se prijaviti; u Evidenciji rada i Obračunu plaća ostaje do mjeseca odlaska (i kad je Neaktivan).</div>
+            </Field>
             <Field label="Matični broj"><input className="input f-mono" value={zapForm.maticniBroj || ""} onChange={(e) => setZapForm({ ...zapForm, maticniBroj: e.target.value })} /></Field>
             <Field label="Dodatni staž iz prijašnjeg zaposlenja (godine)">
               <input className="input f-mono" type="number" min="0" step="1" value={zapForm.dodatniStazGodine ?? 0} onChange={(e) => setZapForm({ ...zapForm, dodatniStazGodine: e.target.value === "" ? 0 : Number(e.target.value) })} />
@@ -24701,7 +24733,7 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
 // Sve se sprema ciljano preko spremi(ključ, upsert, remove): poslužitelj dodjeljuje broj uputnice (bez rupa i ponavljanja), provjerava OIB i odobrenje
 // predloška i ne dopušta izmjenu izdane uputnice. Logika je u zastitaNaRadu.js, izgled obrasca u pdfUputnica.js.
 const znrRadnici = (db) => (db.zaposlenici || [])
-  .filter((z) => z.status === "Aktivan" && grupaEvidencije(z, db.pozicijeZaposlenika) !== "kooperant" && !jeVanjskiSuradnik(z, db.pozicijeZaposlenika))
+  .filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danasMjesno()) && grupaEvidencije(z, db.pozicijeZaposlenika) !== "kooperant" && !jeVanjskiSuradnik(z, db.pozicijeZaposlenika))
   .sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr"));
 const znrPostavke = (db) => (db.zastitaPostavke && !Array.isArray(db.zastitaPostavke) ? db.zastitaPostavke : {});
 const znrPreuzmiPdf = async (uputnice, naziv) => {
