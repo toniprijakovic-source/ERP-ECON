@@ -31,7 +31,7 @@ import { napraviPdfNesukladnosti } from "./pdfNesukladnosti";
 import { imaTermine, sortiraniTermini, rokIzTermina, stanjaTermina, projektSEfektivnimRokom, rokoviDijelova, posloviPoTerminima, redoviKalendara, grupirajPoTjednima, pocetakTjedna, dodajDane as dodajDaneISO } from "./terminiIsporuke";
 import { fakturiranjeOtpremnice, otpremniceZaObracun, redoviPodloge, obuhvatPodloge, fakturiraSeOtpremnica } from "./podlogeZaFakturu";
 import { izvuciSpojneIzPdfa, prijedlogUvoza, spojiUvoz, citajTekstPdfa } from "./spojniPdf";
-import { izracunSpojnih, trebaObavijestSpojnih, patchObavijestiSpojnih, prijedlogNarudzbeViska, narudzbeViska, provjeriOtpremuSpojnih, stavkeOtpremniceSpojnih, jeEvidencijska, VRSTA_EVIDENCIJSKA, PRAG_SPOJNIH } from "./spojniProfili";
+import { izracunSpojnih, trebaObavijestSpojnih, patchObavijestiSpojnih, prijedlogNarudzbeViska, narudzbeViska, provjeriOtpremuSpojnih, stavkeOtpremniceSpojnih, jeEvidencijska, VRSTA_EVIDENCIJSKA, PRAG_SPOJNIH, napraviExcelSpojnih, nazivDatotekeSpojnih } from "./spojniProfili";
 import { porukaZaStatus } from "./porukaSpremanja";
 import { razlikaGodisnjeg, primijeniRazlikuGodisnjeg } from "./godisnjiPatch";
 import { stavkeBezMase, prijedlogMase, provjeriPorezniBroj } from "./kvalitetaPodataka";
@@ -13591,21 +13591,34 @@ function SpojniProfiliKartica({ projekt, db, update, patchProjekt, showToast, mo
     setTekst(""); setLijepljenje(false);
   };
   const preostaloZaOtpremu = rez.redovi.some((r) => r.ostalo > 0 && r.naziv);
+  // Izvoz u Excel: gore detalji projekta, zatim tablica i usporedba s masom stranica (spojniProfili.js → napraviExcelSpojnih).
+  const izvozExcel = async () => {
+    try {
+      const XLSX = await import("xlsx");
+      const kupac = db.kupci.find((k) => k.id === projekt.kupacId);
+      const narudzba = db.narudzbe.find((n) => n.projektId === projekt.id && !n.spojniVisak) || null;
+      const wb = napraviExcelSpojnih(XLSX, { projekt, kupac, voditelj, narudzba, rez, danas: todayISO() });
+      preuzmiDatoteku(new Blob([XLSX.write(wb, { type: "array", bookType: "xlsx" })], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), nazivDatotekeSpojnih(projekt, todayISO()));
+    } catch (e) { console.error(e); showToast("Greška pri izradi Excela."); }
+  };
 
   return (
     <div className="card" style={{ padding: 14, marginBottom: 16 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
         <strong className="f-display" style={{ fontSize: 14 }}>Spojni profili ({redovi.length})</strong>
-        {mozeUredjivati && (
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input ref={pdfUlaz} type="file" accept="application/pdf,.pdf" multiple style={{ display: "none" }} onChange={(e) => { ucitajPdfove(e.target.files); e.target.value = ""; }} />
-            <Btn variant="ghost" size="sm" icon={Download} disabled={citamPdf} onClick={() => pdfUlaz.current?.click()}>{citamPdf ? "Čitam PDF…" : "Uvezi iz PDF-a"}</Btn>
-            <Btn variant="ghost" size="sm" icon={FileText} onClick={() => setLijepljenje(true)}>Zalijepi popis</Btn>
-            <Btn variant="ghost" size="sm" icon={Plus} onClick={dodaj}>Dodaj profil</Btn>
-            {rez.iznadPraga && <Btn variant="ghost" size="sm" icon={Package} onClick={() => onNarudzbaViska(prijedlogNarudzbeViska(projekt, rez, { stavkaId: uid("nst"), danas: todayISO() }))}>Narudžba za višak</Btn>}
-            <Btn variant="primary" size="sm" icon={Truck} disabled={!preostaloZaOtpremu} onClick={() => setOtpremaOtvorena(true)}>Otpremnica</Btn>
-          </div>
-        )}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Btn variant="ghost" size="sm" icon={Download} disabled={!redovi.length} onClick={izvozExcel}>Izvoz u Excel</Btn>
+          {mozeUredjivati && (
+            <>
+              <input ref={pdfUlaz} type="file" accept="application/pdf,.pdf" multiple style={{ display: "none" }} onChange={(e) => { ucitajPdfove(e.target.files); e.target.value = ""; }} />
+              <Btn variant="ghost" size="sm" icon={Upload} disabled={citamPdf} onClick={() => pdfUlaz.current?.click()}>{citamPdf ? "Čitam PDF…" : "Uvezi iz PDF-a"}</Btn>
+              <Btn variant="ghost" size="sm" icon={FileText} onClick={() => setLijepljenje(true)}>Zalijepi popis</Btn>
+              <Btn variant="ghost" size="sm" icon={Plus} onClick={dodaj}>Dodaj profil</Btn>
+              {rez.iznadPraga && <Btn variant="ghost" size="sm" icon={Package} onClick={() => onNarudzbaViska(prijedlogNarudzbeViska(projekt, rez, { stavkaId: uid("nst"), danas: todayISO() }))}>Narudžba za višak</Btn>}
+              <Btn variant="primary" size="sm" icon={Truck} disabled={!preostaloZaOtpremu} onClick={() => setOtpremaOtvorena(true)}>Otpremnica</Btn>
+            </>
+          )}
+        </div>
       </div>
       <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 10 }}>
         Nacrti: mapa projekta → <span className="f-mono">02 Nacrti\Za proizvodnju\Spojni profili</span> (stariji projekti imaju svoju mapu spojnih profila). Spojni profili do {Math.round(PRAG_SPOJNIH * 100)} % mase stranica uključeni su u cijenu stranica i otpremaju se evidencijskom otpremnicom (ne fakturira se). Iznad toga kupac šalje novu narudžbu za višak.

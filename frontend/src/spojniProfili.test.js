@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { izracunSpojnih, isporucenoSpojnih, trebaObavijestSpojnih, patchObavijestiSpojnih, prijedlogNarudzbeViska, narudzbeViska, provjeriOtpremuSpojnih, stavkeOtpremniceSpojnih, jeEvidencijska, masaStranica, OZNAKA_ZADATKA_SPOJNIH } from "./spojniProfili.js";
+import { izracunSpojnih, isporucenoSpojnih, trebaObavijestSpojnih, patchObavijestiSpojnih, prijedlogNarudzbeViska, narudzbeViska, provjeriOtpremuSpojnih, stavkeOtpremniceSpojnih, jeEvidencijska, masaStranica, OZNAKA_ZADATKA_SPOJNIH, napraviExcelSpojnih, nazivDatotekeSpojnih } from "./spojniProfili.js";
+import * as XLSX from "xlsx";
 import { otpremniceZaObracun } from "./podlogeZaFakturu.js";
 
 const projekt = (spojni, extra = {}) => ({
@@ -114,4 +115,36 @@ test("evidencijska otpremnica ne čeka fakturiranje", () => {
   const otp = [{ id: "e", vrsta: "evidencijska", stavke: [{ kolicina: 1 }] }, { id: "k", vrsta: "kooperant", stavke: [{ kolicina: 1 }] }, { id: "o", stavke: [{ kolicina: 1 }] }];
   assert.equal(jeEvidencijska(otp[0]), true);
   assert.deepEqual(otpremniceZaObracun(otp, []).map((o) => o.id), ["o"]);
+});
+
+test("izvoz u Excel: detalji projekta u zaglavlju, formule s vrijednostima, usporedba s masom stranica", () => {
+  const p = projekt([{ id: "a", naziv: "XP-01", masaJed: 0.5, kolicina: 100 }, { id: "b", naziv: "XP-02", masaJed: 2, kolicina: 10 }], {
+    sifra: "999-01", naziv: "Probni projekt", status: "U izradi", mjestoIsporuke: "Probna ulica 1\n12345 Grad", rokPocetka: "2026-12-01", rokZavrsetka: "2027-01-15",
+  });
+  const otp = [{ id: "o1", broj: "OTP-1", datum: "2026-12-05", vrsta: "evidencijska", projektId: "p1", stavke: [{ spojniId: "a", kolicina: 40 }] }];
+  const rez = izracunSpojnih(p, otp);
+  const wb = napraviExcelSpojnih(XLSX, { projekt: p, kupac: { naziv: "Kupac d.o.o." }, voditelj: { prezime: "Probni", ime: "Voditelj" }, narudzba: { broj: "N-77" }, rez, danas: "2026-12-07" });
+  const ws = XLSX.read(XLSX.write(wb, { type: "array", bookType: "xlsx" }), { type: "array", cellFormula: true }).Sheets["Spojni profili"];
+  const v = (a) => ws[a]?.v;
+  assert.equal(v("A1"), "SPOJNI PROFILI — RN 999-01");
+  assert.deepEqual([v("A3"), v("B3")], ["Projekt:", "Probni projekt"]);
+  assert.equal(v("B5"), "Kupac d.o.o.");
+  assert.equal(v("B6"), "N-77");
+  assert.equal(v("B7"), "Probna ulica 1, 12345 Grad");
+  assert.equal(v("B8"), "Probni Voditelj");
+  assert.equal(v("B9"), "01.12.2026. – 15.01.2027.");
+  assert.equal(v("B11"), "07.12.2026.");
+  assert.deepEqual(["A13", "B13", "D13", "G13"].map(v), ["Naziv", "Masa / kom (kg)", "Ukupno (kg)", "Otpremnice"]);
+  assert.deepEqual([v("A14"), v("B14"), v("C14"), ws.D14.f, v("D14"), v("E14"), ws.F14.f, v("F14")], ["XP-01", 0.5, 100, "B14*C14", 50, 40, "C14-E14", 60]);
+  assert.ok(v("G14").startsWith("OTP-1 (05.12.2026.) 40 kom"));
+  assert.deepEqual([v("A16"), ws.D16.f, v("D16")], ["UKUPNO", "SUM(D14:D15)", 70]);
+  // masa stranica 1.101 kg → 5 % = 55,05 kg; spojni 70 kg → višak 14,95 kg
+  assert.equal(v("D19"), 1101);
+  assert.equal(ws.D22.f, "D16/D19");
+  assert.ok(Math.abs(v("D22") - 70 / 1101) < 1e-9);
+  assert.deepEqual([ws.D24.f, v("D24")], ["MAX(0,D16-D23)", 14.95]);
+  assert.equal(nazivDatotekeSpojnih({ sifra: "180/77" }, "2026-12-07"), "Spojni profili RN 180-77 2026-12-07.xlsx");
+  assert.equal(nazivDatotekeSpojnih({ sifra: "RN 180-75" }, "2026-12-07"), "Spojni profili RN 180-75 2026-12-07.xlsx");
+  const ws2 = napraviExcelSpojnih(XLSX, { projekt: { ...p, sifra: "RN 999-02" }, narudzba: { broj: " N-1 " }, rez, danas: "2026-12-07" }).Sheets["Spojni profili"];
+  assert.deepEqual([ws2.A1.v, ws2.B4.v, ws2.B5.v, ws2.B6.v], ["SPOJNI PROFILI — RN 999-02", "RN 999-02", "—", "N-1"]);
 });

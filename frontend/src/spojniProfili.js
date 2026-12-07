@@ -128,3 +128,88 @@ export function stavkeOtpremniceSpojnih(odabrani, { naVisak = null, idStavke }) 
     spojniStavke: odabrani.map(({ r, komada }) => ({ spojniId: r.id, kolicina: komada })),
   }];
 }
+
+// ---------- Izvoz u Excel (gumb "Izvoz u Excel" u kartici Spojni) ----------
+// XLSX = modul "xlsx" (dinamički uvezen u aplikaciji). Gore detalji projekta, zatim tablica profila (Ukupno i Ostalo su formule,
+// pa se u Excelu mogu mijenjati količine), na kraju usporedba s masom stranica (udio i višak iznad PRAG_SPOJNIH, također formule).
+// Formule nose i izračunatu vrijednost, da je pregled ispravan i prije ponovnog izračuna.
+const datumHr = (iso) => (iso ? `${String(iso).slice(0, 10).split("-").reverse().join(".")}.` : "—");
+// Šifra projekta već je oblika "RN 180-75"; starije bez prefiksa dobivaju "RN ".
+const sifraRn = (projekt) => { const s = String(projekt?.sifra || "").trim(); return !s || /^rn\b/i.test(s) ? s : `RN ${s}`; };
+
+export function napraviExcelSpojnih(XLSX, { projekt, kupac, voditelj, narudzba, rez, danas }) {
+  const ws = {};
+  const merges = [];
+  const FMT_KG = "#,##0.00", FMT_MASA = "#,##0.00#", FMT_KOM = "#,##0";
+  const adr = (stupac, red) => `${stupac}${red}`;
+  const tekst = (stupac, red, v) => { ws[adr(stupac, red)] = { t: "s", v: String(v ?? "") }; };
+  const brojC = (stupac, red, v, z) => { ws[adr(stupac, red)] = { t: "n", v: Number(v) || 0, z }; };
+  const formula = (stupac, red, f, v, z) => { ws[adr(stupac, red)] = { t: "n", f, v: Number(v) || 0, z }; };
+  const spoji = (s1, r1, s2, r2 = r1) => merges.push(XLSX.utils.decode_range(`${s1}${r1}:${s2}${r2}`));
+
+  tekst("A", 1, `SPOJNI PROFILI — ${sifraRn(projekt)}`); spoji("A", 1, "G");
+  const detalji = [
+    ["Projekt:", projekt?.naziv || ""],
+    ["Šifra projekta:", sifraRn(projekt)],
+    ["Kupac:", kupac?.naziv || "—"],
+    ["Narudžba kupca:", String(narudzba?.broj || "").trim() || "—"],
+    ["Mjesto isporuke:", String(projekt?.mjestoIsporuke || "").split(/\n+/).map((x) => x.trim()).filter(Boolean).join(", ") || "—"],
+    ["Voditelj projekta:", voditelj ? `${voditelj.prezime || ""} ${voditelj.ime || ""}`.trim() : "—"],
+    ["Rok:", `${datumHr(projekt?.rokPocetka)} – ${datumHr(projekt?.rokZavrsetka)}`],
+    ["Status:", projekt?.status || "—"],
+    ["Izvezeno:", datumHr(danas)],
+  ];
+  let red = 3;
+  detalji.forEach(([oznaka, vrijednost]) => { tekst("A", red, oznaka); tekst("B", red, vrijednost); spoji("B", red, "G"); red += 1; });
+
+  red += 1;
+  const zaglavlje = red;
+  ["Naziv", "Masa / kom (kg)", "Količina (kom)", "Ukupno (kg)", "Isporučeno (kom)", "Ostalo (kom)", "Otpremnice"].forEach((n, i) => tekst("ABCDEFG"[i], red, n));
+  const redovi = (rez?.redovi || []).filter((r) => String(r.naziv || "").trim() || r.kolicina);
+  const prvi = zaglavlje + 1;
+  redovi.forEach((r) => {
+    red += 1;
+    tekst("A", red, r.naziv);
+    brojC("B", red, r.masaJed, FMT_MASA);
+    brojC("C", red, r.kolicina, FMT_KOM);
+    formula("D", red, `B${red}*C${red}`, r.ukupnoKg, FMT_KG);
+    brojC("E", red, r.isporuceno, FMT_KOM);
+    formula("F", red, `C${red}-E${red}`, r.ostalo, FMT_KOM);
+    tekst("G", red, (r.otpremnice || []).map((o) => `${o.broj} (${datumHr(o.datum)}) ${o.komada} kom${o.evidencijska ? "" : ", višak"}`).join("; "));
+  });
+  const zadnji = Math.max(red, prvi);
+  red += 1;
+  const ukupnoRed = red;
+  const zbroj = (s) => (redovi.length ? `SUM(${s}${prvi}:${s}${zadnji})` : "0");
+  tekst("A", red, "UKUPNO");
+  formula("C", red, zbroj("C"), redovi.reduce((s, r) => s + r.kolicina, 0), FMT_KOM);
+  formula("D", red, zbroj("D"), rez?.ukupnoKg, FMT_KG);
+  formula("E", red, zbroj("E"), redovi.reduce((s, r) => s + r.isporuceno, 0), FMT_KOM);
+  formula("F", red, zbroj("F"), redovi.reduce((s, r) => s + r.ostalo, 0), FMT_KOM);
+
+  red += 2;
+  tekst("A", red, "Usporedba s masom stranica"); spoji("A", red, "C");
+  const stavka = (oznaka, upis) => { red += 1; tekst("A", red, oznaka); spoji("A", red, "C"); upis(red); };
+  const postotak = Math.round(PRAG_SPOJNIH * 100);
+  let masaRed = 0;
+  stavka("Masa stranica projekta (kg)", (r) => { masaRed = r; brojC("D", r, rez?.masaStranica, FMT_KG); });
+  stavka("Spojni profili ukupno (kg)", (r) => formula("D", r, `D${ukupnoRed}`, rez?.ukupnoKg, FMT_KG));
+  stavka("Isporučeno (kg)", (r) => formula("D", r, redovi.length ? `SUMPRODUCT(B${prvi}:B${zadnji},E${prvi}:E${zadnji})` : "0", rez?.isporucenoKg, FMT_KG));
+  if (rez?.masaStranica > 0) {
+    stavka("Udio spojnih profila u masi stranica", (r) => formula("D", r, `D${ukupnoRed}/D${masaRed}`, (rez.postotak || 0) / 100, "0.00%"));
+    let dopustenoRed = 0;
+    stavka(`U cijeni stranica do ${postotak} % (kg)`, (r) => { dopustenoRed = r; formula("D", r, `D${masaRed}*${PRAG_SPOJNIH}`, rez.dopustenoKg, FMT_KG); });
+    stavka(`Višak iznad ${postotak} % — nova narudžba kupca (kg)`, (r) => formula("D", r, `MAX(0,D${ukupnoRed}-D${dopustenoRed})`, rez.visakKg, FMT_KG));
+  } else {
+    stavka("Udio spojnih profila u masi stranica", (r) => tekst("D", r, "— (u tabu Kupaonice nema stranica s masom)"));
+  }
+
+  ws["!ref"] = `A1:G${red}`;
+  ws["!merges"] = merges;
+  ws["!cols"] = [{ wch: 30 }, { wch: 15 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 13 }, { wch: 48 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Spojni profili");
+  return wb;
+}
+
+export const nazivDatotekeSpojnih = (projekt, danas) => `Spojni profili ${sifraRn(projekt).replace(/[\\/:*?"<>|]+/g, "-")} ${String(danas || "").slice(0, 10)}.xlsx`;
