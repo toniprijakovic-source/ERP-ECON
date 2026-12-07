@@ -30,6 +30,7 @@ import { ZAVRSNI_NS, IZVORI_NS, MJERE_NS, BOJA_STATUSA_NS, prazniPodaciNs, novaA
 import { napraviPdfNesukladnosti } from "./pdfNesukladnosti";
 import { imaTermine, sortiraniTermini, rokIzTermina, stanjaTermina, projektSEfektivnimRokom, rokoviDijelova, posloviPoTerminima, redoviKalendara, grupirajPoTjednima, pocetakTjedna, dodajDane as dodajDaneISO } from "./terminiIsporuke";
 import { fakturiranjeOtpremnice, otpremniceZaObracun, redoviPodloge, obuhvatPodloge, fakturiraSeOtpremnica } from "./podlogeZaFakturu";
+import { izvuciSpojneIzPdfa, prijedlogUvoza, spojiUvoz, citajTekstPdfa } from "./spojniPdf";
 import { izracunSpojnih, trebaObavijestSpojnih, patchObavijestiSpojnih, prijedlogNarudzbeViska, narudzbeViska, provjeriOtpremuSpojnih, stavkeOtpremniceSpojnih, jeEvidencijska, VRSTA_EVIDENCIJSKA, PRAG_SPOJNIH } from "./spojniProfili";
 import { porukaZaStatus } from "./porukaSpremanja";
 import { razlikaGodisnjeg, primijeniRazlikuGodisnjeg } from "./godisnjiPatch";
@@ -13520,6 +13521,32 @@ function SpojniProfiliKartica({ projekt, db, update, patchProjekt, showToast, mo
   const [otpremaOtvorena, setOtpremaOtvorena] = useState(false);
   const [lijepljenje, setLijepljenje] = useState(false);
   const [tekst, setTekst] = useState("");
+  // Uvoz iz PDF nacrta: odabrani PDF-ovi se pročitaju u pregledniku (spojniPdf.js), korisnik provjeri retke pa doda označene.
+  const pdfUlaz = useRef(null);
+  const [citamPdf, setCitamPdf] = useState(false);
+  const [uvozPdf, setUvozPdf] = useState(null); // null | { retci, bezProfila: [nazivi], greske: [poruke] }
+  const ucitajPdfove = async (datoteke) => {
+    const popis = [...(datoteke || [])].filter((f) => /\.pdf$/i.test(f.name));
+    if (!popis.length) return;
+    setCitamPdf(true);
+    const retci = [], bezProfila = [], greske = [];
+    for (const f of popis) {
+      try {
+        const r = izvuciSpojneIzPdfa(await citajTekstPdfa(new Uint8Array(await f.arrayBuffer())), f.name);
+        if (r.length) retci.push(...r); else bezProfila.push(f.name);
+      } catch (e) { greske.push(`${f.name}: ${e?.message || "nije moguće pročitati"}`); }
+    }
+    setCitamPdf(false);
+    setUvozPdf({ retci: prijedlogUvoza(retci, redovi), bezProfila, greske });
+  };
+  const urediUvoz = (kljuc, patch) => setUvozPdf((u) => ({ ...u, retci: u.retci.map((r) => (r.kljuc === kljuc ? { ...r, ...patch } : r)) }));
+  const dodajIzPdfa = () => {
+    const odabrani = uvozPdf.retci.filter((r) => r.odabran);
+    if (!odabrani.length) { showToast("Nije označen nijedan redak."); return; }
+    const rez = spojiUvoz(redovi, odabrani, () => uid("spj"));
+    spremi(rez.spojniProfili, `Iz PDF-a: dodano ${rez.dodano}, ažurirano ${rez.azurirano}.`);
+    setUvozPdf(null);
+  };
 
   // Svako spremanje popisa provjeri prag: iznad 5 % (i višak veći nego pri zadnjoj obavijesti) voditelj dobiva zadatak u istom spremanju.
   const spremi = (redovi, poruka) => {
@@ -13571,6 +13598,8 @@ function SpojniProfiliKartica({ projekt, db, update, patchProjekt, showToast, mo
         <strong className="f-display" style={{ fontSize: 14 }}>Spojni profili ({redovi.length})</strong>
         {mozeUredjivati && (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input ref={pdfUlaz} type="file" accept="application/pdf,.pdf" multiple style={{ display: "none" }} onChange={(e) => { ucitajPdfove(e.target.files); e.target.value = ""; }} />
+            <Btn variant="ghost" size="sm" icon={Download} disabled={citamPdf} onClick={() => pdfUlaz.current?.click()}>{citamPdf ? "Čitam PDF…" : "Uvezi iz PDF-a"}</Btn>
             <Btn variant="ghost" size="sm" icon={FileText} onClick={() => setLijepljenje(true)}>Zalijepi popis</Btn>
             <Btn variant="ghost" size="sm" icon={Plus} onClick={dodaj}>Dodaj profil</Btn>
             {rez.iznadPraga && <Btn variant="ghost" size="sm" icon={Package} onClick={() => onNarudzbaViska(prijedlogNarudzbeViska(projekt, rez, { stavkaId: uid("nst"), danas: todayISO() }))}>Narudžba za višak</Btn>}
@@ -13625,6 +13654,40 @@ function SpojniProfiliKartica({ projekt, db, update, patchProjekt, showToast, mo
         <Modal title="Zalijepi spojne profile" onClose={() => setLijepljenje(false)} footer={<><Btn onClick={() => setLijepljenje(false)}>Odustani</Btn><Btn variant="primary" onClick={zalijepi}>Dodaj</Btn></>}>
           <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 8 }}>Iz Excela kopiraj tri stupca: <strong>naziv</strong>, <strong>masa po komadu (kg)</strong>, <strong>količina</strong>. Postojeći profil istog naziva dobiva novu količinu.</p>
           <textarea className="input f-mono" rows={10} style={{ width: "100%", fontSize: 12 }} value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder={"SB-DLE 01\t0,11\t12\nSB-DLE 02\t0,11\t22"} />
+        </Modal>
+      )}
+      {uvozPdf && (
+        <Modal wide maxSirina={1240} title="Uvoz spojnih profila iz PDF-a" onClose={() => setUvozPdf(null)} footer={<><Btn onClick={() => setUvozPdf(null)}>Odustani</Btn><Btn variant="primary" icon={Plus} onClick={dodajIzPdfa}>Dodaj označene ({uvozPdf.retci.filter((r) => r.odabran).length})</Btn></>}>
+          <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 8 }}>
+            Pročitano <strong>{uvozPdf.retci.length}</strong> {uvozPdf.retci.length === 1 ? "redak" : "redaka"} iz tablica na nacrtima. Provjeri naziv, masu i količinu — redak se može ispraviti prije dodavanja. Označeni se dodaju u popis; profil istog naziva koji već postoji dobiva novu količinu (i masu, ako je upisana). Retci bez količine („-” na nacrtu) nisu označeni.
+          </p>
+          {uvozPdf.bezProfila.length > 0 && <p style={{ fontSize: 12, color: "var(--rust)", marginBottom: 6 }}>Bez pročitanih profila: {uvozPdf.bezProfila.join(", ")} — upiši ih ručno.</p>}
+          {uvozPdf.greske.length > 0 && <p style={{ fontSize: 12, color: "var(--rust)", marginBottom: 6 }}>Nije pročitano: {uvozPdf.greske.join("; ")}</p>}
+          {uvozPdf.retci.length > 0 && (
+            <>
+              <div style={{ display: "flex", gap: 8, marginBottom: 6 }}>
+                <Btn size="sm" variant="ghost" onClick={() => setUvozPdf((u) => ({ ...u, retci: u.retci.map((r) => ({ ...r, odabran: !!String(r.naziv).trim() && Number(String(r.kolicina).replace(",", ".")) > 0 })) }))}>Označi sve s količinom</Btn>
+                <Btn size="sm" variant="ghost" onClick={() => setUvozPdf((u) => ({ ...u, retci: u.retci.map((r) => ({ ...r, odabran: false })) }))}>Odznači sve</Btn>
+              </div>
+              <div style={{ overflowX: "auto" }}>
+                <table className="erp-table" style={{ minWidth: 980 }}>
+                  <thead><tr><th style={{ width: 28 }} /><th style={{ minWidth: 160 }}>Naziv</th><th style={{ width: 110 }}>Masa / kom (kg)</th><th style={{ width: 100 }}>Količina</th><th>Nacrt</th><th>Napomena</th></tr></thead>
+                  <tbody>
+                    {uvozPdf.retci.map((r) => (
+                      <tr key={r.kljuc} style={{ opacity: r.odabran ? 1 : 0.65 }}>
+                        <td><input type="checkbox" checked={r.odabran} onChange={(e) => urediUvoz(r.kljuc, { odabran: e.target.checked })} /></td>
+                        <td><input className="input" value={r.naziv} onChange={(e) => urediUvoz(r.kljuc, { naziv: e.target.value })} /></td>
+                        <td><input className="input f-mono" style={{ textAlign: "right", borderColor: r.masaJed === "" ? "#F5D98A" : undefined }} value={String(r.masaJed).replace(".", ",")} onChange={(e) => urediUvoz(r.kljuc, { masaJed: e.target.value })} /></td>
+                        <td><input className="input f-mono" style={{ textAlign: "right", borderColor: r.kolicina === "" ? "#F5D98A" : undefined }} value={r.kolicina} onChange={(e) => urediUvoz(r.kljuc, { kolicina: e.target.value })} /></td>
+                        <td style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{r.izvor}</td>
+                        <td style={{ fontSize: 11.5, color: "var(--rust)" }}>{r.napomene.join("; ")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </Modal>
       )}
       {otpremaOtvorena && <SpojniOtpremnicaModal projekt={projekt} db={db} update={update} showToast={showToast} rez={rez} visak={visak} onClose={() => setOtpremaOtvorena(false)} />}
