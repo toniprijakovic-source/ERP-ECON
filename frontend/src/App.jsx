@@ -673,7 +673,9 @@ const vrstaPraznikaUnutarIzostanka = (db, zaposlenikId, datum) => {
    Obračunska jedinica je 30 min. Raniji dolazak od početka smjene se NE priznaje
    (računa se od početka smjene); kasniji dolazak zaokružuje se na sljedeću jedinicu.
    Odjava se uvijek zaokružuje na prethodnu jedinicu.
-   Primjer: 5:25–14:15 → 06:00–14:00 = 8 h; 6:05–14:28 → 06:30–14:00 = 7,5 h. */
+   Primjer: 5:25–14:15 → 06:00–14:00 = 8 h; 6:05–14:28 → 06:30–14:00 = 7,5 h.
+   MONTAŽA HR (teren): vrijeme dolaska i odlaska upisuje računovodstvo prema terenskoj evidenciji, pa se raniji polazak PRIZNAJE
+   (odStvarnogDolaska; npr. 04:30–18:00 = 13,5 h, odluka 7.12.2026.) — zaokruživanje na obračunsku jedinicu ostaje. */
 
 const minOdPonoci = (iso) => { const d = new Date(iso); return d.getHours() * 60 + d.getMinutes(); };
 const minPocetkaSmjene = (smjena) => { const [h, m] = String(smjena?.pocetak || "06:00").split(":").map(Number); return h * 60 + (m || 0); };
@@ -685,17 +687,19 @@ const odrediSmjenu = (dolazakISO, postavke) => {
   return smjene.reduce((naj, s) => (Math.abs(m - minPocetkaSmjene(s)) < Math.abs(m - minPocetkaSmjene(naj)) ? s : naj), smjene[0]);
 };
 
-const obracunskiSati = (dolazakISO, odlazakISO, smjena, postavke) => {
+const obracunskiSati = (dolazakISO, odlazakISO, smjena, postavke, { odStvarnogDolaska = false } = {}) => {
   if (!odlazakISO) return 0;
   const J = Number(postavke?.obracunskaJedinicaMin) || 30;
   const ps = minPocetkaSmjene(smjena);
   let start = minOdPonoci(dolazakISO);
-  start = start < ps ? ps : Math.ceil(start / J) * J;
+  start = start < ps && !odStvarnogDolaska ? ps : Math.ceil(start / J) * J;
   let end = Math.floor(minOdPonoci(odlazakISO) / J) * J;
   // smjena koja prelazi ponoć
   if (odlazakISO.slice(0, 10) > dolazakISO.slice(0, 10)) end += 24 * 60;
   return Math.max(0, (end - start) / 60);
 };
+// Obračunski sati jednog zapisa evidencije (rad ili Montaža HR) — Montaža HR broji od stvarnog (upisanog) dolaska.
+const obracunskiSatiZapisa = (e, postavke) => obracunskiSati(e.vrijemeDolaska, e.vrijemeOdlaska, odrediSmjenu(e.vrijemeDolaska, postavke), postavke, { odStvarnogDolaska: e.vrsta === "montazaHR" });
 
 // Obroci jednog dana (ili zbroja sati jednog datuma). Topli obrok: od min. sati (6 h). Tko jede u tvrtki ne dobiva ga u prehrani, ali za radnu
 // subotu i za popodnevnu smjenu (kad restoran ne radi) dobiva isti iznos kao gablec — u STIMULACIJI. Dan od 12 i više sati daje još jedan obrok
@@ -771,7 +775,7 @@ const obracunDana = (zapis, zaposlenik, postavke, praznici, satnica = 0, maxSati
   // MONTAŽA HR: dan može imati upisane sate (dolazak–odlazak na zapisu): plaćaju se kao rad (redovni / prekovremeni), ali bez putnog, toplog obroka i gableca,
   // bez dodatka za smjenu, a dan nosi terenski dodatak (vidi obracunMjeseca). Zapis bez sati (dolazak = odlazak) ostaje samo evidencija, kao dosad.
   const jeMontazaHR = vrsta === "montazaHR";
-  const odradjeniSati = vrsta === "rad" || jeMontazaHR ? Math.min(obracunskiSati(zapis.vrijemeDolaska, zapis.vrijemeOdlaska, smjena, postavke), maxSati ?? Infinity) : 0;
+  const odradjeniSati = vrsta === "rad" || jeMontazaHR ? Math.min(obracunskiSati(zapis.vrijemeDolaska, zapis.vrijemeOdlaska, smjena, postavke, { odStvarnogDolaska: jeMontazaHR }), maxSati ?? Infinity) : 0;
 
   // Kategorije plaćenih neradnih sati vode se odvojeno (praznik/godišnji/dopust/bolovanje) —
   // isti ukupni "placeniNerad" ostaje zbroj svih plaćenih (bolovanje se evidentira, ali NE
@@ -21871,7 +21875,7 @@ const sazetakDanaEvidencije = (zapisi, postavkePlaca, skinuto = 0) => {
   const posebna = zapisi.find((z) => z.vrsta !== "rad");
   if (posebna) {
     // Montaža HR može imati upisane sate (dolazak–odlazak na samom zapisu); stariji zapisi bez sati imaju sati = 0
-    const satiPrisutnosti = posebna.vrsta === "montazaHR" ? obracunskiSati(posebna.vrijemeDolaska, posebna.vrijemeOdlaska, odrediSmjenu(posebna.vrijemeDolaska, postavkePlaca), postavkePlaca) : 0;
+    const satiPrisutnosti = posebna.vrsta === "montazaHR" ? obracunskiSatiZapisa(posebna, postavkePlaca) : 0;
     const skinutoStvarno = Math.min(skinuto, satiPrisutnosti);
     return satiPrisutnosti > 0 ? { posebna: posebna.vrsta, sati: satiPrisutnosti - skinutoStvarno, satiPrisutnosti, skinuto: skinutoStvarno, prvi: posebna.vrijemeDolaska, zadnji: posebna.vrijemeOdlaska } : { posebna: posebna.vrsta };
   }
@@ -22462,7 +22466,7 @@ function EvidencijaTab({ db, patchEvidencija, showToast, mozeMijenjati = true, d
           {urediCeliju.vrsta === "montazaHR" && (() => {
             const od = urediCeliju.montazaOd || "", odjava = urediCeliju.montazaDo || "";
             const dolazakISO = `${urediCeliju.datum}T${od}:00`;
-            const h = od && odjava && odjava > od ? obracunskiSati(dolazakISO, `${urediCeliju.datum}T${odjava}:00`, odrediSmjenu(dolazakISO, db.postavkePlaca), db.postavkePlaca) : 0;
+            const h = od && odjava && odjava > od ? obracunskiSati(dolazakISO, `${urediCeliju.datum}T${odjava}:00`, odrediSmjenu(dolazakISO, db.postavkePlaca), db.postavkePlaca, { odStvarnogDolaska: true }) : 0;
             return (
               <div className="card" style={{ padding: 10, marginBottom: 8, background: "var(--surface-alt)" }}>
                 <div className="label">Radno vrijeme na montaži (prijava — odjava)</div>
@@ -23284,6 +23288,7 @@ function ObracunPlacaPrintModal({ redovi, naslovGrupe, mjesec, db, onClose, nasl
   const [pozivBroj, setPozivBroj] = useState("");
   const [napomenaTekst, setNapomenaTekst] = useState(napomena);
   const [prikaziTeren, setPrikaziTeren] = useState(false);
+  const [prikaziTerenHRKvacica, setPrikaziTerenHRKvacica] = useState(false);
   const [gmesec, gg] = mjesec.split("-");
 
   const radniSati = (r) => r.redovniPrikaz ?? r.redovni; // manjak do 1 h bez čega ga namiriti prikazuje se kao puni fond
@@ -23299,7 +23304,8 @@ function ObracunPlacaPrintModal({ redovi, naslovGrupe, mjesec, db, onClose, nasl
   const imaUsteg = redovi.some((r) => Math.abs(r.ustegPrehrane) > 0.005);
   // stupac "Terenski Njemačka" treba se rijetko: uključuje se kvačicom, a pojavi se sam ako je netko ima iznos
   const prikaziTerenStupac = prikaziTeren || redovi.some((r) => Math.abs(r.dnevnicaTeren) > 0.005);
-  const prikaziTerenHR = redovi.some((r) => Math.abs(r.terenskiHR || 0) > 0.005); // terenski dodatak za dane Montaže HR: stupac se pojavi sam kad netko ima iznos
+  // terenski dodatak za dane Montaže HR: isto kao Njemačka — uključuje se kvačicom, a pojavi se sam kad netko ima iznos
+  const prikaziTerenHR = prikaziTerenHRKvacica || redovi.some((r) => Math.abs(r.terenskiHR || 0) > 0.005);
 
   const stupci = [
     { naslov: "Red. br.", v: (r, i) => i + 1 },
@@ -23345,10 +23351,16 @@ function ObracunPlacaPrintModal({ redovi, naslovGrupe, mjesec, db, onClose, nasl
 
   return (
     <Modal wide maxSirina={1240} title={`Pregled za ispis — Obračun plaće ${naslovGrupe} ${mjesec}${naslovDodatak}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn><Btn variant="primary" icon={Save} onClick={() => ispisPdf(nazivDatoteke || `Placa_${naslovGrupe.replace(/\s+/g, "-")}_${gg}${gmesec}`)}>Ispis / Spremi kao PDF</Btn></>}>
-      <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, marginBottom: 10, cursor: "pointer" }}>
-        <input type="checkbox" checked={prikaziTeren} onChange={(e) => setPrikaziTeren(e.target.checked)} />
-        Prikaži stupac „Terenski Njemačka“ (za mjesec u kojem je bilo terena)
-      </label>
+      <div style={{ display: "flex", gap: 18, flexWrap: "wrap", marginBottom: 10 }}>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, cursor: "pointer" }}>
+          <input type="checkbox" checked={prikaziTeren} onChange={(e) => setPrikaziTeren(e.target.checked)} />
+          Prikaži stupac „Terenski Njemačka“ (za mjesec u kojem je bilo terena)
+        </label>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, cursor: "pointer" }}>
+          <input type="checkbox" checked={prikaziTerenHRKvacica} onChange={(e) => setPrikaziTerenHRKvacica(e.target.checked)} />
+          Prikaži stupac „Terenski Montaža HR“
+        </label>
+      </div>
       {onNapomena && (
         <div style={{ marginBottom: 12 }}>
           <div className="label">Napomena na ispisu (iznad bolovanja)</div>
@@ -23532,7 +23544,7 @@ const uskladenostSati = (db, od, do_, grupa = "radiona") => {
       if (IZOSTANCI_DJELOMICNI_RAD.includes(vrsta)) { const m = izostanci.get(e.zaposlenikId) || new Map(); m.set(d, vrsta); izostanci.set(e.zaposlenikId, m); }
       return;
     }
-    dodaj(ev, e.zaposlenikId, d, e.vrijemeOdlaska ? obracunskiSati(e.vrijemeDolaska, e.vrijemeOdlaska, odrediSmjenu(e.vrijemeDolaska, db.postavkePlaca), db.postavkePlaca) : 0);
+    dodaj(ev, e.zaposlenikId, d, e.vrijemeOdlaska ? obracunskiSatiZapisa(e, db.postavkePlaca) : 0);
   });
   // Skinuti sati (vidi korekcijeSatiMapa) nisu za raspodjelu: evidencija dana umanjuje se za njih, kao u dnevnom unosu.
   korekcijeSatiMapa(db).forEach((k) => {
@@ -23630,7 +23642,7 @@ function SatiPoNalozimaTab({ db, update, showToast, spremiCiljano, mozeMijenjati
     .map((z) => {
       const zapisi = db.evidencijaRada.filter((e) => e.zaposlenikId === z.id && e.vrijemeDolaska.slice(0, 10) === datum && zapisSaSatima(e));
       if (zapisi.length === 0) return null;
-      const satiPrijave = zapisi.reduce((s, e) => s + obracunskiSati(e.vrijemeDolaska, e.vrijemeOdlaska, odrediSmjenu(e.vrijemeDolaska, db.postavkePlaca), db.postavkePlaca), 0);
+      const satiPrijave = zapisi.reduce((s, e) => s + obracunskiSatiZapisa(e, db.postavkePlaca), 0);
       // Skinuti sati (vidi korekcijeSatiMapa) ne idu ni na jedan nalog: na naloge se raspoređuje prijava umanjena za skinuto.
       const korekcija = korekcijaSatiDana(db, z.id, datum);
       const skinuto = Math.min(Number(korekcija?.sati) || 0, satiPrijave);
