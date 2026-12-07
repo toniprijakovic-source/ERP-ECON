@@ -13579,7 +13579,7 @@ function SpojniProfiliKartica({ projekt, db, update, patchProjekt, showToast, mo
         )}
       </div>
       <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 10 }}>
-        Nacrti: mapa projekta → <span className="f-mono">02 Nacrti\Spojni profili</span> (od RN 180-77; stariji projekti imaju svoju mapu spojnih profila). Spojni profili do {Math.round(PRAG_SPOJNIH * 100)} % mase stranica uključeni su u cijenu stranica i otpremaju se evidencijskom otpremnicom (ne fakturira se). Iznad toga kupac šalje novu narudžbu za višak.
+        Nacrti: mapa projekta → <span className="f-mono">02 Nacrti\Za proizvodnju\Spojni profili</span> (stariji projekti imaju svoju mapu spojnih profila). Spojni profili do {Math.round(PRAG_SPOJNIH * 100)} % mase stranica uključeni su u cijenu stranica i otpremaju se evidencijskom otpremnicom (ne fakturira se). Iznad toga kupac šalje novu narudžbu za višak.
       </p>
 
       {redovi.length === 0 ? <EmptyState text="Još nema spojnih profila. Dodaj profil ili zalijepi popis iz Excela (naziv, masa/kom, količina)." /> : (

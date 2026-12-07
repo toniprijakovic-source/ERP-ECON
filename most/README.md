@@ -82,7 +82,7 @@ ručno upisana mapa se nikad ne mijenja. Na Z: se ništa ne stvara ni ne mijenja
 **Struktura:** za projekt otvoren u ERP-u nakon uvođenja ove funkcije (postojeći projekti se ne diraju) most svake minute napravi mapu
 `<šifra>_<naziv>` u korijenu projekata tekuće godine (ili dopuni ručno otvorenu mapu) s podmapama `01 Narudžba`, `02 Nacrti` (Od kupca,
 Za odobrenje, Za proizvodnju + Stare revizije, Za montažu, Laser za limove, Laser za profile), `03 Nabava` … `09 Slike`. RN 180 (kupaonice)
-ima nacrte po dijelovima (Za proizvodnju: Podovi, Stranice, Krovovi, Profili; uz to `02 NacrtiSpojni profili` i Šablone), bez `06 Montaža`. Usluge `RN 40-04-NN` dobivaju
+ima nacrte po dijelovima (Podovi, Stranice, Krovovi, Profili, Spojni profili, Šablone), bez `06 Montaža`. Usluge `RN 40-04-NN` dobivaju
 podmapu `NN-Kupac-opis` u zbirnoj mapi `RN 40-04_Usluge radione` (Narudžba, Laser za limove, Laser za profile, Fotografije - Utovar).
 U mapu ide i prečac `Otvori u ERP-u.url` (`ERP_APP_URL`, zadano https://erp-econ.vercel.app). Ništa se ne briše ni ne preimenuje.
 Fotografije utovara/montaže u novoj strukturi idu u `05 Isporuka` / `06 Montaža`; računi se traže i u `07 Fakture`.

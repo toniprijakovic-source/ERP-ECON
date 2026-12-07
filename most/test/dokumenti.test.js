@@ -60,7 +60,7 @@ try {
 
   // ---------------- struktura: kupaonice i usluge ----------------
   r = stvoriStrukturu({ id: "proj-5", sifra: "RN 180-77", naziv: "B&O_Grafing (500-90)" }, korijeni, {});
-  provjeri(postoji(path.join(r.mapa, "02 Nacrti", "Spojni profili")) && !postoji(path.join(r.mapa, "02 Nacrti", "Za proizvodnju", "Spojni profili")) && postoji(path.join(r.mapa, "02 Nacrti", "Šablone")) && !postoji(path.join(r.mapa, "06 Montaža")), "RN 180: nacrti po dijelovima kupaonice, bez 06 Montaža", r);
+  provjeri(postoji(path.join(r.mapa, "02 Nacrti", "Za proizvodnju", "Spojni profili")) && postoji(path.join(r.mapa, "02 Nacrti", "Šablone")) && !postoji(path.join(r.mapa, "06 Montaža")), "RN 180: nacrti po dijelovima kupaonice, bez 06 Montaža", r);
   r = stvoriStrukturu({ id: "proj-6", sifra: "RN 40-04-53", naziv: "Usluga rezanja", kupac: "STEELMONT d.o.o." }, korijeni, {});
   provjeri(r.mapa === path.join(korijen, "RN 40-04_Usluge radione", "53-Steelmont-Usluga rezanja") && postoji(path.join(r.mapa, "Laser za profile")) && postoji(path.join(r.mapa, "Fotografije - Utovar")), "usluga 40-04: podmapa NN-Kupac-opis u zbirnoj mapi (zbirna stvorena)", r);
   fs.mkdirSync(path.join(korijen, "RN 40-04_Usluge radione", "45-AC-Group"));
