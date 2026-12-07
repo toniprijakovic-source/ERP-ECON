@@ -22,7 +22,8 @@ import { nadjiMapuProjekta, SIFRA_USLUGE, ZBIRNA_USLUGE, NAZIV_ZBIRNE_USLUGE } f
 
 // ---------------- 1. Struktura ----------------
 const NACRTI_STANDARD = ["Od kupca", "Za odobrenje", "Za proizvodnju", "Za proizvodnju/Stare revizije", "Za montažu", "Laser za limove", "Laser za profile"];
-const NACRTI_KUPAONICE = ["Od kupca", "Za proizvodnju", ...["Podovi", "Stranice", "Krovovi", "Profili", "Spojni profili", "Stare revizije"].map((n) => `Za proizvodnju/${n}`), "Laser za limove", "Laser za profile", "Šablone"];
+// Spojni profili kupaonica (od RN 180-77) izravno pod 02 Nacrti: posebno se naručuju i otpremaju (kartica Spojni u ERP-u).
+const NACRTI_KUPAONICE = ["Od kupca", "Za proizvodnju", ...["Podovi", "Stranice", "Krovovi", "Profili", "Stare revizije"].map((n) => `Za proizvodnju/${n}`), "Spojni profili", "Laser za limove", "Laser za profile", "Šablone"];
 export const PREDLOSCI = {
   standard: ["01 Narudžba", "02 Nacrti", ...NACRTI_STANDARD.map((n) => `02 Nacrti/${n}`), "03 Nabava", "04 Kontrola kvalitete", "05 Isporuka", "06 Montaža", "07 Fakture", "08 Problemi i reklamacije", "09 Slike"],
   kupaonice: ["01 Narudžba", "02 Nacrti", ...NACRTI_KUPAONICE.map((n) => `02 Nacrti/${n}`), "03 Nabava", "04 Kontrola kvalitete", "05 Isporuka", "07 Fakture", "08 Problemi i reklamacije", "09 Slike"],
