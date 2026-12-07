@@ -29,7 +29,8 @@ import { parsirajOznake, sazetakPozicija, rasporediNaljepnice, adresaMontaze, to
 import { ZAVRSNI_NS, IZVORI_NS, MJERE_NS, BOJA_STATUSA_NS, prazniPodaciNs, novaAktivnost, kasneAktivnosti, sljedeciRok, nedostajeZaOcjenu, filtrirajNs, sazetakNs, zadaniNositelj, vrijemeHr } from "./nesukladnosti";
 import { napraviPdfNesukladnosti } from "./pdfNesukladnosti";
 import { imaTermine, sortiraniTermini, rokIzTermina, stanjaTermina, projektSEfektivnimRokom, rokoviDijelova, posloviPoTerminima, redoviKalendara, grupirajPoTjednima, pocetakTjedna, dodajDane as dodajDaneISO } from "./terminiIsporuke";
-import { fakturiranjeOtpremnice, otpremniceZaObracun, redoviPodloge, obuhvatPodloge } from "./podlogeZaFakturu";
+import { fakturiranjeOtpremnice, otpremniceZaObracun, redoviPodloge, obuhvatPodloge, fakturiraSeOtpremnica } from "./podlogeZaFakturu";
+import { izracunSpojnih, trebaObavijestSpojnih, patchObavijestiSpojnih, prijedlogNarudzbeViska, narudzbeViska, provjeriOtpremuSpojnih, stavkeOtpremniceSpojnih, jeEvidencijska, VRSTA_EVIDENCIJSKA, PRAG_SPOJNIH } from "./spojniProfili";
 import { porukaZaStatus } from "./porukaSpremanja";
 import { razlikaGodisnjeg, primijeniRazlikuGodisnjeg } from "./godisnjiPatch";
 import { stavkeBezMase, prijedlogMase, provjeriPorezniBroj } from "./kvalitetaPodataka";
@@ -101,7 +102,7 @@ async function napraviPdfOtpremniceErp(otpremnica, db) {
   try { qrUrl = adresaUtovara(window.location.origin, window.location.pathname, (await potrosniApi("GET", `/api/utovar/veza-za/${encodeURIComponent(otpremnica.id)}`)).token); } catch { /* bez QR koda */ }
   return napraviPdfOtpremnice({
     broj: otpremnica.broj, datumTekst: fmtDate(otpremnica.datum), mjesto: otpremnica.mjesto || "", logo: await ucitajLogoZaPdf(), tvrtka: db.postavkeTvrtke,
-    jeKooperant, primatelj: jeKooperant ? db.dobavljaci.find((d) => d.id === otpremnica.dobavljacId)?.naziv : db.kupci.find((k) => k.id === otpremnica.kupacId)?.naziv,
+    jeKooperant, evidencijska: jeEvidencijska(otpremnica), primatelj: jeKooperant ? db.dobavljaci.find((d) => d.id === otpremnica.dobavljacId)?.naziv : db.kupci.find((k) => k.id === otpremnica.kupacId)?.naziv,
     narudzbe: brojeviNarudzbi(narudzbeDok), projekt: `${projekt?.sifra || ""}${projekt?.naziv ? ` — ${projekt.naziv}` : ""}`, napomena: otpremnica.napomena || "",
     stavke: (otpremnica.stavke || []).map((st, i) => ({ naziv: st.naziv, opis: st.opis, jm: st.jm, kolicina: st.kolicina, narudzba: narudzbaStavke[i]?.broj || "" })),
     izdao: izdao ? `${izdao.prezime} ${izdao.ime}` : "", qrUrl,
@@ -11524,7 +11525,7 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
   };
 
   return (
-    <Modal wide maxSirina={1066} title={narudzba ? `Narudžba ${narudzba.broj}` : "Nova narudžba kupca"} onClose={onClose} footer={<>{narudzba && <Btn variant="danger" icon={Trash2} onClick={obrisi}>Obriši narudžbu</Btn>}<Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={spremi}>Spremi</Btn></>}>
+    <Modal wide maxSirina={1066} title={narudzba?.id ? `Narudžba ${narudzba.broj}` : narudzba?.spojniVisak ? "Nova narudžba kupca — višak spojnih profila" : "Nova narudžba kupca"} onClose={onClose} footer={<>{narudzba?.id && <Btn variant="danger" icon={Trash2} onClick={obrisi}>Obriši narudžbu</Btn>}<Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={spremi}>Spremi</Btn></>}>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
         <Field label="Broj narudžbe kupca"><input className="input f-mono" value={form.broj} onChange={(e) => setForm({ ...form, broj: e.target.value })} placeholder="npr. E-BEST-2026-106" /></Field>
         <Field label="Datum narudžbe"><input className="input" type="date" value={form.datum} onChange={(e) => setForm({ ...form, datum: e.target.value })} /></Field>
@@ -11982,6 +11983,7 @@ function OtpremnicaPrintModal({ otpremnica, db, onClose, showToast }) {
           </div>
           <div style={{ textAlign: "right" }}>
             <div style={{ fontWeight: 700, fontSize: 20, whiteSpace: "nowrap" }}>OTPREMNICA / <span style={{ fontStyle: "italic" }}>LIEFERSCHEIN</span> :&nbsp;<span className="f-mono">{otpremnica.broj}</span></div>
+            {jeEvidencijska(otpremnica) && <div style={{ fontSize: 11.5, fontWeight: 600, marginTop: 3 }}>Evidencijska — ne fakturira se / <span style={{ fontStyle: "italic" }}>Nur zur Dokumentation — keine Rechnung</span></div>}
             <table style={{ fontSize: 11.5, marginTop: 10, marginLeft: "auto", borderCollapse: "collapse" }}>
               <tbody>
                 <tr><td style={{ paddingRight: 10, color: "#555", textAlign: "right" }}>Datum :</td><td style={{ fontWeight: 600, textAlign: "left" }}>{fmtDate(otpremnica.datum)}</td></tr>
@@ -13507,6 +13509,210 @@ function ProjektPoljaFaze({ forma, setForma, db, showToast, disabled = false }) 
   );
 }
 
+// ===== Kartica "Spojni" (tipski projekti / kupaonice): spojni profili koji se naručuju posebno =====
+// Popis (naziv, masa/kom, količina), isporučeno iz otpremnica, udio u masi stranica. Do 5 % mase stranica profili su u cijeni stranica i otpremaju
+// se EVIDENCIJSKOM otpremnicom (ne fakturira se); iznad 5 % voditelj projekta dobiva zadatak, a za višak kupac šalje novu narudžbu (spojniProfili.js).
+const fmtKgSpoj = (x) => (Math.round((Number(x) || 0) * 100) / 100).toLocaleString("hr-HR", { maximumFractionDigits: 2 });
+function SpojniProfiliKartica({ projekt, db, update, patchProjekt, showToast, mojId, mozeUredjivati, onNarudzbaViska }) {
+  const rez = useMemo(() => izracunSpojnih(projekt, db.otpremnice), [projekt, db.otpremnice]);
+  const visak = narudzbeViska(projekt, db.narudzbe, db.otpremnice);
+  const voditelj = db.zaposlenici.find((z) => z.id === projekt.voditeljId);
+  const [otpremaOtvorena, setOtpremaOtvorena] = useState(false);
+  const [lijepljenje, setLijepljenje] = useState(false);
+  const [tekst, setTekst] = useState("");
+
+  // Svako spremanje popisa provjeri prag: iznad 5 % (i višak veći nego pri zadnjoj obavijesti) voditelj dobiva zadatak u istom spremanju.
+  const spremi = (redovi, poruka) => {
+    const novi = { ...projekt, spojniProfili: redovi };
+    const r = izracunSpojnih(novi, db.otpremnice);
+    let patch = { spojniProfili: redovi };
+    const obavijest = trebaObavijestSpojnih(novi, r);
+    if (obavijest) patch = { ...patch, ...patchObavijestiSpojnih(novi, r, { id: uid("zad"), mojId, sada: sadaISO(), danas: todayISO() }) };
+    patchProjekt(patch);
+    if (obavijest) showToast(`Spojni profili su ${fmtKgSpoj(r.postotak)} % mase stranica — voditelj projekta dobio je zadatak.`, 7000);
+    else if (poruka) showToast(poruka);
+  };
+  const redovi = projekt.spojniProfili || [];
+  const azuriraj = (id, polje, vrijednost) => {
+    const stari = redovi.find((r) => r.id === id);
+    if (!stari) return;
+    const v = polje === "naziv" ? String(vrijednost).trim() : brojIzUnosa(vrijednost);
+    if (stari[polje] === v || (polje !== "naziv" && Number(stari[polje]) === v)) return;
+    const r = rez.redovi.find((x) => x.id === id);
+    if (polje === "kolicina" && r && v < r.isporuceno) { showToast(`Količina ne može biti manja od isporučenog (${r.isporuceno} kom).`); return; }
+    spremi(redovi.map((x) => (x.id === id ? { ...x, [polje]: v } : x)));
+  };
+  const dodaj = () => patchProjekt({ spojniProfili: [...redovi, { id: uid("spj"), naziv: "", masaJed: 0, kolicina: 0 }] });
+  const obrisi = (r) => {
+    if (r.isporuceno > 0) { showToast("Profil je već na otpremnici — ne može se obrisati."); return; }
+    potvrdiBrisanje(() => spremi(redovi.filter((x) => x.id !== r.id), "Profil obrisan."), `spojni profil ${r.naziv || "(bez naziva)"}`);
+  };
+  // Zalijepljeni popis iz Excela: naziv, masa/kom, količina (tabulator ili točka-zarez); isti naziv povećava postojeći redak.
+  const zalijepi = () => {
+    const novi = [...redovi];
+    let dodano = 0;
+    tekst.split(/\r?\n/).map((l) => l.split(/\t|;/).map((x) => x.trim())).filter((d) => d[0]).forEach(([naziv, masa, kol]) => {
+      if (/^naziv$/i.test(naziv)) return;
+      const postojeci = novi.findIndex((x) => x.naziv.toLowerCase() === naziv.toLowerCase());
+      const zapis = { naziv, masaJed: brojIzUnosa(masa), kolicina: brojIzUnosa(kol) };
+      if (postojeci >= 0) novi[postojeci] = { ...novi[postojeci], masaJed: zapis.masaJed || novi[postojeci].masaJed, kolicina: zapis.kolicina };
+      else novi.push({ id: uid("spj"), ...zapis });
+      dodano++;
+    });
+    if (!dodano) { showToast("Nema redaka za dodavanje (naziv, masa/kom, količina)."); return; }
+    spremi(novi, `Spojni profili: ${dodano} ${dodano === 1 ? "redak" : "redaka"}.`);
+    setTekst(""); setLijepljenje(false);
+  };
+  const preostaloZaOtpremu = rez.redovi.some((r) => r.ostalo > 0 && r.naziv);
+
+  return (
+    <div className="card" style={{ padding: 14, marginBottom: 16 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
+        <strong className="f-display" style={{ fontSize: 14 }}>Spojni profili ({redovi.length})</strong>
+        {mozeUredjivati && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Btn variant="ghost" size="sm" icon={FileText} onClick={() => setLijepljenje(true)}>Zalijepi popis</Btn>
+            <Btn variant="ghost" size="sm" icon={Plus} onClick={dodaj}>Dodaj profil</Btn>
+            {rez.iznadPraga && <Btn variant="ghost" size="sm" icon={Package} onClick={() => onNarudzbaViska(prijedlogNarudzbeViska(projekt, rez, { stavkaId: uid("nst"), danas: todayISO() }))}>Narudžba za višak</Btn>}
+            <Btn variant="primary" size="sm" icon={Truck} disabled={!preostaloZaOtpremu} onClick={() => setOtpremaOtvorena(true)}>Otpremnica</Btn>
+          </div>
+        )}
+      </div>
+      <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 10 }}>
+        Nacrti: mapa projekta → <span className="f-mono">02 Nacrti\Spojni profili</span> (od RN 180-77; stariji projekti imaju svoju mapu spojnih profila). Spojni profili do {Math.round(PRAG_SPOJNIH * 100)} % mase stranica uključeni su u cijenu stranica i otpremaju se evidencijskom otpremnicom (ne fakturira se). Iznad toga kupac šalje novu narudžbu za višak.
+      </p>
+
+      {redovi.length === 0 ? <EmptyState text="Još nema spojnih profila. Dodaj profil ili zalijepi popis iz Excela (naziv, masa/kom, količina)." /> : (
+        <div style={{ overflowX: "auto" }}>
+          <table className="erp-table" style={{ minWidth: 760 }}>
+            <thead><tr><th>Naziv</th><th style={{ width: 120, textAlign: "right" }}>Masa / kom (kg)</th><th style={{ width: 110, textAlign: "right" }}>Količina (kom)</th><th style={{ width: 110, textAlign: "right" }}>Ukupno (kg)</th><th style={{ width: 110, textAlign: "right" }}>Isporučeno</th><th style={{ width: 90, textAlign: "right" }}>Ostalo</th><th style={{ width: 36 }} /></tr></thead>
+            <tbody>
+              {rez.redovi.map((r) => (
+                <tr key={r.id}>
+                  <td><input key={`${r.id}-n-${r.naziv}`} className="input" disabled={!mozeUredjivati} defaultValue={r.naziv} placeholder="npr. SB-DLE 01" onBlur={(e) => azuriraj(r.id, "naziv", e.target.value)} /></td>
+                  <td><input key={`${r.id}-m-${r.masaJed}`} className="input f-mono" style={{ textAlign: "right" }} disabled={!mozeUredjivati} defaultValue={r.masaJed ? String(r.masaJed).replace(".", ",") : ""} onBlur={(e) => azuriraj(r.id, "masaJed", e.target.value)} /></td>
+                  <td><input key={`${r.id}-k-${r.kolicina}`} className="input f-mono" style={{ textAlign: "right" }} disabled={!mozeUredjivati} defaultValue={r.kolicina || ""} onBlur={(e) => azuriraj(r.id, "kolicina", e.target.value)} /></td>
+                  <td className="f-mono" style={{ textAlign: "right" }}>{fmtKgSpoj(r.ukupnoKg)}</td>
+                  <td className="f-mono" style={{ textAlign: "right" }} title={r.otpremnice.map((o) => `${o.broj} (${fmtDate(o.datum)}): ${o.komada} kom${o.evidencijska ? "" : " — na narudžbu viška"}`).join("\n")}>{r.isporuceno}</td>
+                  <td className="f-mono" style={{ textAlign: "right", color: r.ostalo < 0 ? "var(--rust)" : r.ostalo === 0 && r.kolicina > 0 ? "var(--green)" : "inherit" }}>{r.ostalo}</td>
+                  <td>{mozeUredjivati && <button className="btn btn-icon btn-ghost" disabled={r.isporuceno > 0} title={r.isporuceno > 0 ? "Već na otpremnici" : "Obriši"} onClick={() => obrisi(r)}><Trash2 size={14} color={r.isporuceno > 0 ? "var(--ink-faint)" : "var(--rust)"} /></button>}</td>
+                </tr>
+              ))}
+              <tr style={{ fontWeight: 700, background: "var(--surface-alt)" }}>
+                <td>UKUPNO</td><td /><td className="f-mono" style={{ textAlign: "right" }}>{rez.redovi.reduce((s, r) => s + r.kolicina, 0)}</td>
+                <td className="f-mono" style={{ textAlign: "right" }}>{fmtKgSpoj(rez.ukupnoKg)} kg</td>
+                <td className="f-mono" style={{ textAlign: "right" }} title="Isporučena masa">{fmtKgSpoj(rez.isporucenoKg)} kg</td><td /><td />
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="card" style={{ padding: "10px 14px", marginTop: 12, fontSize: 12.5, display: "grid", gap: 4, background: rez.iznadPraga ? "#FDECEA" : "var(--surface-alt)", borderColor: rez.iznadPraga ? "#F0B4AE" : undefined }}>
+        {rez.masaStranica > 0 ? (
+          <>
+            <div>Masa stranica projekta: <strong className="f-mono">{fmtKgSpoj(rez.masaStranica)} kg</strong> · spojni profili: <strong className="f-mono">{fmtKgSpoj(rez.ukupnoKg)} kg</strong> = <strong className="f-mono" style={{ color: rez.iznadPraga ? "var(--rust)" : "var(--green)" }}>{(Math.round((rez.postotak || 0) * 100) / 100).toLocaleString("hr-HR")} %</strong> <span style={{ color: "var(--ink-soft)" }}>(u cijeni do {Math.round(PRAG_SPOJNIH * 100)} % = {fmtKgSpoj(rez.dopustenoKg)} kg)</span></div>
+            {rez.iznadPraga && <div style={{ color: "var(--rust)", fontWeight: 600 }}><AlertTriangle size={13} style={{ verticalAlign: "-2px" }} /> Iznad {Math.round(PRAG_SPOJNIH * 100)} %: višak {fmtKgSpoj(rez.visakKg)} kg — kupac treba poslati novu narudžbu za višak.{voditelj ? ` Voditelj projekta (${voditelj.prezime} ${voditelj.ime}) dobiva zadatak.` : " Projekt nema voditelja — obavijest nema kome otići."}</div>}
+            {projekt.spojniObavijest && <div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Zadnja obavijest voditelju: {fmtDate(projekt.spojniObavijest.datum)} ({(projekt.spojniObavijest.postotak || 0).toLocaleString("hr-HR")} %, višak {fmtKgSpoj(projekt.spojniObavijest.visakKg)} kg)</div>}
+          </>
+        ) : <div style={{ color: "var(--ink-soft)" }}>Postotak se ne može izračunati — u tabu Kupaonice nema stranica s masom.</div>}
+        {visak.map((v) => (
+          <div key={v.narudzba.id}>Narudžba za višak <strong className="f-mono">{v.narudzba.broj || "(bez broja)"}</strong>: naručeno {fmtKgSpoj(v.naruceno)} kg · otpremljeno {fmtKgSpoj(v.otpremljeno)} kg · preostalo {fmtKgSpoj(v.preostalo)} kg</div>
+        ))}
+      </div>
+
+      {lijepljenje && (
+        <Modal title="Zalijepi spojne profile" onClose={() => setLijepljenje(false)} footer={<><Btn onClick={() => setLijepljenje(false)}>Odustani</Btn><Btn variant="primary" onClick={zalijepi}>Dodaj</Btn></>}>
+          <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 8 }}>Iz Excela kopiraj tri stupca: <strong>naziv</strong>, <strong>masa po komadu (kg)</strong>, <strong>količina</strong>. Postojeći profil istog naziva dobiva novu količinu.</p>
+          <textarea className="input f-mono" rows={10} style={{ width: "100%", fontSize: 12 }} value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder={"SB-DLE 01\t0,11\t12\nSB-DLE 02\t0,11\t22"} />
+        </Modal>
+      )}
+      {otpremaOtvorena && <SpojniOtpremnicaModal projekt={projekt} db={db} update={update} showToast={showToast} rez={rez} visak={visak} onClose={() => setOtpremaOtvorena(false)} />}
+    </div>
+  );
+}
+
+// Otpremnica spojnih profila: evidencijska (zadano, ne fakturira se) ili na narudžbu viška (jedna stavka u kg — fakturira se kroz podlogu).
+function SpojniOtpremnicaModal({ projekt, db, update, showToast, rez, visak, onClose }) {
+  const [datum, setDatum] = useState(todayISO());
+  const [mjesto, setMjesto] = useState("Prelog");
+  const [izdaoId, setIzdaoId] = useState("");
+  const [napomena, setNapomena] = useState("");
+  const [naVisakId, setNaVisakId] = useState(""); // "" = evidencijska
+  const [kolicine, setKolicine] = useState({});
+  const [sprema, setSprema] = useState(false);
+  const redovi = rez.redovi.filter((r) => r.ostalo > 0 && r.naziv);
+  const { odabrani, greske } = provjeriOtpremuSpojnih(rez, kolicine);
+  const naVisak = visak.find((v) => v.narudzba.id === naVisakId) || null;
+  const kg = odabrani.reduce((s, { r, komada }) => s + r.masaJed * komada, 0);
+  // Evidencijska otpremnica nosi glavnu narudžbu projekta (broj narudžbe na ispisu), ne narudžbu viška.
+  const glavnaNarudzba = db.narudzbe.find((n) => n.projektId === projekt.id && !n.spojniVisak) || null;
+  const spremi = async () => {
+    if (sprema) return;
+    if (Object.keys(greske).length) { showToast("Količine nisu ispravne — vidi napomene uz retke."); return; }
+    if (!odabrani.length) { showToast("Upiši količinu za barem jedan profil."); return; }
+    if (naVisak && kg > naVisak.preostalo + 0.05 && !window.confirm(`Na narudžbu viška ${naVisak.narudzba.broj || ""} preostalo je ${fmtKgSpoj(naVisak.preostalo)} kg, a otprema se ${fmtKgSpoj(kg)} kg. Ipak kreirati?`)) return;
+    const nova = {
+      id: uid("otp"), broj: sljedeciBrojOtpremnice(db.otpremnice, datum), datum, mjesto,
+      projektId: projekt.id, kupacId: projekt.kupacId || "", narudzbaId: naVisak ? naVisak.narudzba.id : glavnaNarudzba?.id || null, izdaoId, napomena,
+      ...(naVisak ? {} : { vrsta: VRSTA_EVIDENCIJSKA }),
+      stavke: stavkeOtpremniceSpojnih(odabrani, { naVisak, idStavke: () => uid("ost") }),
+    };
+    setSprema(true);
+    const rezultat = await update("otpremnice", [...db.otpremnice, nova]);
+    setSprema(false);
+    if (rezultat && rezultat.ok === false) return;
+    const uvod = naVisak ? "Otpremnica na narudžbu viška kreirana." : "Evidencijska otpremnica kreirana.";
+    showToast(uvod);
+    onClose();
+    const spremljena = (rezultat?.zapisi || []).find((o) => o.id === nova.id) || nova;
+    spremiDokumentNaZ({ vrsta: "otpremnica", id: spremljena.id, broj: spremljena.broj, izradiPdf: () => napraviPdfOtpremniceErp(spremljena, db), showToast, uvod });
+  };
+  return (
+    <Modal wide title="Otpremnica — spojni profili" onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={sprema} onClick={spremi}>{sprema ? "Spremam…" : "Kreiraj otpremnicu"}</Btn></>}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+        <Field label="Datum"><input className="input" type="date" value={datum} onChange={(e) => setDatum(e.target.value)} /></Field>
+        <Field label="Mjesto"><input className="input" value={mjesto} onChange={(e) => setMjesto(e.target.value)} /></Field>
+        <Field label="Izdao (zaposlenik)">
+          <select className="select" value={izdaoId} onChange={(e) => setIzdaoId(e.target.value)}>
+            <option value="">—</option>
+            {izborZaposlenika(db).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")).map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
+          </select>
+        </Field>
+      </div>
+      <Field label="Vrsta otpremnice">
+        <select className="select" value={naVisakId} onChange={(e) => setNaVisakId(e.target.value)}>
+          <option value="">Evidencijska — ne fakturira se (spojni profili u cijeni stranica)</option>
+          {visak.map((v) => <option key={v.narudzba.id} value={v.narudzba.id}>Na narudžbu viška {v.narudzba.broj || "(bez broja)"} — fakturira se (preostalo {fmtKgSpoj(v.preostalo)} kg)</option>)}
+        </select>
+      </Field>
+      {naVisak && <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: -4 }}>Na otpremnicu ide jedna stavka „{naVisak.stavka?.naziv}” u kg (cijena iz narudžbe viška), a profili su navedeni u opisu stavke.</p>}
+      <Field label="Napomena"><input className="input" value={napomena} onChange={(e) => setNapomena(e.target.value)} /></Field>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "6px 0" }}>
+        <div className="label">Profili (upiši koliko se sada šalje)</div>
+        <Btn size="sm" variant="ghost" onClick={() => setKolicine(Object.fromEntries(redovi.map((r) => [r.id, String(r.ostalo)])))}>Sve preostalo</Btn>
+      </div>
+      <table className="erp-table">
+        <thead><tr><th>Naziv</th><th style={{ width: 110, textAlign: "right" }}>Masa / kom</th><th style={{ width: 90, textAlign: "right" }}>Preostalo</th><th style={{ width: 130 }}>Šalje se (kom)</th></tr></thead>
+        <tbody>
+          {redovi.map((r) => (
+            <tr key={r.id}>
+              <td>{r.naziv}</td>
+              <td className="f-mono" style={{ textAlign: "right" }}>{fmtKgSpoj(r.masaJed)} kg</td>
+              <td className="f-mono" style={{ textAlign: "right" }}>{r.ostalo}</td>
+              <td>
+                <input className="input f-mono" value={kolicine[r.id] || ""} onChange={(e) => setKolicine((k) => ({ ...k, [r.id]: e.target.value }))} style={{ borderColor: greske[r.id] ? "var(--rust)" : undefined }} />
+                {greske[r.id] && <div style={{ fontSize: 11, color: "var(--rust)" }}>{greske[r.id]}</div>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div style={{ marginTop: 8, fontSize: 12.5 }}>Odabrano: <strong className="f-mono">{odabrani.reduce((s, x) => s + x.komada, 0)} kom · {fmtKgSpoj(kg)} kg</strong></div>
+    </Modal>
+  );
+}
+
 function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt: patchProjektAsync, patchUpiti, showToast, setPage, onClose, mojId, otvoriKvalitetu, spremiProjekt, mozeUredjivati = true, vidiZaradu = false }) {
   const kupac = db.kupci.find((k) => k.id === projekt.kupacId);
   const voditelj = db.zaposlenici.find((z) => z.id === projekt.voditeljId);
@@ -13727,6 +13933,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
   const vidiIzdatnice = (db.izdatnice || []).length > 0;
   const izdatniceProjekta = (db.izdatnice || []).filter((i) => i.projektId === projekt.id).sort((a, b) => String(b.datum).localeCompare(String(a.datum)));
   const ponudaIzvor = projekt.izvorPonudaId ? db.ponude.find((p) => p.id === projekt.izvorPonudaId) : null;
+  const spojniRez = useMemo(() => (koristiNormativ ? izracunSpojnih(projekt, db.otpremnice) : null), [koristiNormativ, projekt, db.otpremnice]);
   const tabovi = [
     { key: "osnovno", naziv: "Osnovni podaci", broj: promijenjenoOsnovno ? "● nije spremljeno" : "" },
     { key: "faze", naziv: "Faze izrade", broj: promijenjeneFaze ? "● nije spremljeno" : ukupnoPlanFaze > 0 ? `${ukupnoPlanFaze.toLocaleString("hr-HR")} h` : "" },
@@ -13734,6 +13941,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
     { key: "zadaci", naziv: "Zadaci", broj: zadaci.length ? `${zadaciDone}/${zadaci.length}` : "" },
     { key: "materijal", naziv: "Materijal", broj: materijalStavke.length ? String(materijalStavke.length) : "" },
     { key: "nalozi", naziv: "Radni nalozi", broj: nalozi.length ? String(nalozi.length) : "" },
+    ...(koristiNormativ ? [{ key: "spojni", naziv: "Spojni", broj: spojniRez && spojniRez.redovi.length ? `${spojniRez.redovi.length}${spojniRez.postotak != null ? ` · ${(Math.round(spojniRez.postotak * 10) / 10).toLocaleString("hr-HR")} %${spojniRez.iznadPraga ? " ⚠" : ""}` : ""}` : "" }] : []),
     ...(koristiNormativ ? [{ key: "kupaonice", naziv: "Kupaonice", broj: proizvodniBrojevi.length ? `${proizvodniBrojevi.length} PB` : "" }] : []),
     ...(vidiZaradu ? [{ key: "zarada", naziv: "Zarada", broj: "" }] : []),
   ];
@@ -13806,6 +14014,10 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
       </div>
 
       {tab === "zarada" && vidiZaradu && <ZaradaProjektaTab projekt={projekt} db={db} />}
+
+      {tab === "spojni" && koristiNormativ && (
+        <SpojniProfiliKartica projekt={projekt} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast || (() => {})} mojId={mojId} mozeUredjivati={mozeUredjivati} onNarudzbaViska={(n) => setNarudzbaModal({ narudzba: n })} />
+      )}
 
       {tab === "osnovno" && (
         <div style={{ marginBottom: 16 }}>
@@ -16510,7 +16722,7 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
   const [datum, setDatum] = useState(todayISO());
   const [dodatneStavke, setDodatneStavke] = useState([]);
 
-  const otpremniceZaProjekt = db.otpremnice.filter((o) => o.projektId === projektId && o.vrsta !== "kooperant");
+  const otpremniceZaProjekt = db.otpremnice.filter((o) => o.projektId === projektId && fakturiraSeOtpremnica(o));
   const stanjeOtp = new Map(otpremniceZaProjekt.map((o) => [o.id, fakturiranjeOtpremnice(o, podloge)]));
   const projekt = db.projekti.find((p) => p.id === projektId);
   const narudzbeProjekta = db.narudzbe.filter((n) => n.projektId === projektId);
@@ -17182,11 +17394,12 @@ function OtpremniceTab({ db, update, patchProjekt, showToast, mozeMijenjati = tr
                   <td className="f-mono">{o.broj}</td>
                   <td>{projekt?.sifra}{projekt?.naziv ? ` — ${projekt.naziv}` : ""}</td>
                   <td>{primatelj || "—"}</td>
-                  <td>{jeKooperant ? <span style={{ color: "var(--steel)" }}>Kooperant (dorada)</span> : "Kupac"}</td>
+                  <td>{jeKooperant ? <span style={{ color: "var(--steel)" }}>Kooperant (dorada)</span> : jeEvidencijska(o) ? <span style={{ color: "var(--steel)" }} title="Spojni profili kupaonica — otprema se, ne fakturira se">Kupac (evidencijska)</span> : "Kupac"}</td>
                   <td>{fmtDate(o.datum)}</td>
                   <td className="f-mono">{o.stavke.length}</td>
                   <td style={{ fontSize: 12 }}>{(() => {
                     if (jeKooperant) return <span style={{ color: "var(--ink-faint)" }}>—</span>;
+                    if (jeEvidencijska(o)) return <span style={{ color: "var(--ink-faint)" }}>ne fakturira se</span>;
                     const st = fakturiranjeOtpremnice(o, db.podlogeZaFakturu || []);
                     if (st.podloge.length && !st.djelomicno) return <div><Badge status="Plaćeno" label="Fakturirano" /><div style={{ fontSize: 10.5, color: "var(--ink-faint)", marginTop: 2 }}>podloga {brojeviPodloga(st)}</div></div>;
                     if (o.fakturiranoRucno) return <div><Badge status="Plaćeno" label="Fakturirano" /><div style={{ fontSize: 10.5, color: "var(--ink-faint)", marginTop: 2 }}>{st.djelomicno ? `podloga ${brojeviPodloga(st)}, ostatak ` : ""}izvan aplikacije{mozeMijenjati && <> · <a href="#" onClick={(e) => { e.preventDefault(); update("otpremnice", db.otpremnice.map((x) => (x.id === o.id ? { ...x, fakturiranoRucno: false } : x))); }}>poništi</a></>}</div></div>;
@@ -18207,7 +18420,7 @@ const fmtPosto = (n) => `${(Math.round((Number(n) || 0) * 10) / 10).toLocaleStri
 
 function isporucenoProjekta(p, db, doDatuma) {
   if (projektDovrsen(p) && (!p.zavrsenDatum || p.zavrsenDatum <= doDatuma)) return { posto: 100, izvor: "projekt završen" };
-  const otpremnice = (db.otpremnice || []).filter((o) => o.projektId === p.id && o.vrsta !== "kooperant" && (o.datum || "") <= doDatuma);
+  const otpremnice = (db.otpremnice || []).filter((o) => o.projektId === p.id && fakturiraSeOtpremnica(o) && (o.datum || "") <= doDatuma);
   if (p.koristiNormativ) {
     const sve = [...(p.stavkePod || []), ...(p.stavkeKomplet || [])];
     const masaJed = new Map(sve.map((s) => [s.id, Number(s.masaJed) || 0]));
@@ -19579,6 +19792,7 @@ function satiRadionePoMjesecu(db) {
 const cijenaKgNormativa = (db, projekt, grupa) => Number((normativProjekta(db, projekt)?.grupe || []).find((g) => g.kljuc === grupa)?.cijenaKg) || 0;
 // Vrijednost otpremnice kupcu: kupaonice po masi × €/kg normativa (preko rasporeda isporuka), ostalo po cijenama iz narudžbe kupca.
 function vrijednostOtpremniceKupcu(o, db) {
+  if (jeEvidencijska(o)) return 0; // spojni profili kupaonica: otpremaju se, ali se ne fakturiraju
   const p = (db.projekti || []).find((x) => x.id === o.projektId);
   if (p?.koristiNormativ) {
     const stavke = new Map([...(p.stavkePod || []).map((s) => [s.id, { s, g: "pod" }]), ...(p.stavkeKomplet || []).map((s) => [s.id, { s, g: "komplet" }])]);

@@ -6,7 +6,7 @@ import { ucitajPdfMake } from "./pdfNabave";
 const PLAVA = "#2E5E7A";
 const RAZMAK_REDOVA = 20; // ispis popunjava tablicu praznim redovima do 20
 
-// podaci = { broj, datumTekst, mjesto, logo (data URL ili ""), djelatnost, tvrtka, jeKooperant, primatelj, narudzbe, projekt, napomena,
+// podaci = { broj, datumTekst, mjesto, logo (data URL ili ""), djelatnost, tvrtka, jeKooperant, evidencijska (spojni profili, ne fakturira se), primatelj, narudzbe, projekt, napomena,
 //            stavke: [{ naziv, opis, jm, kolicina, narudzba }], izdao, qrUrl }
 export function definicijaPdfOtpremnice(podaci) {
   const t = podaci.tvrtka || {};
@@ -67,6 +67,7 @@ export function definicijaPdfOtpremnice(podaci) {
             width: "*",
             stack: [
               { text: [{ text: "OTPREMNICA / " }, { text: "LIEFERSCHEIN", italics: true }, { text: ` : ${podaci.broj}` }], bold: true, fontSize: 12.5, alignment: "right" },
+              ...(podaci.evidencijska ? [{ text: [{ text: "Evidencijska — ne fakturira se / " }, { text: "Nur zur Dokumentation — keine Rechnung", italics: true }], bold: true, fontSize: 8.5, alignment: "right", margin: [0, 2, 0, 0] }] : []),
               {
                 margin: [0, 8, 0, 0],
                 columns: [

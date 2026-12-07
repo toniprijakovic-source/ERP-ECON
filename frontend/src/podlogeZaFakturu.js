@@ -29,9 +29,12 @@ export const fakturiranjeOtpremnice = (otpremnica, podloge) => {
   return { podloge: svePodloge, otvorene, ukupno, rucno, gotovo, djelomicno: svePodloge.length > 0 && nepokrivene.length > 0 };
 };
 
-// Otpremnice kupcima (ne kooperantima) s još neobračunatim stavkama — za obavijest, izbor projekta i direktorski pregled.
+// Otpremnica se fakturira kupcu: nije kooperantska (dorada) ni evidencijska (spojni profili kupaonica — vidi spojniProfili.js).
+export const fakturiraSeOtpremnica = (o) => o?.vrsta !== "kooperant" && o?.vrsta !== "evidencijska";
+
+// Otpremnice kupcima (ne kooperantima ni evidencijske) s još neobračunatim stavkama — za obavijest, izbor projekta i direktorski pregled.
 export const otpremniceZaObracun = (otpremnice, podloge) =>
-  (otpremnice || []).filter((o) => o.vrsta !== "kooperant" && !fakturiranjeOtpremnice(o, podloge).gotovo);
+  (otpremnice || []).filter((o) => fakturiraSeOtpremnica(o) && !fakturiranjeOtpremnice(o, podloge).gotovo);
 
 // Stavka narudžbe kupca za stavku otpremnice. Stavke otpremnica tipskih projekata (po normativu) nemaju narudzbaStavkaId pa se
 // traži: po id-u; preko isporuke → stavke normativa → izNarudzbeId (uvoz iz narudžbe); po nazivu; po nazivu bez prefiksa
