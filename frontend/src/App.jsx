@@ -12295,8 +12295,14 @@ function ProizvodniBrojeviPopisModal({ stavkePod, stavkeKomplet, postojeciBrojev
 // kvačica "Spremno za otpremu" uvijek ista na oba mjesta (nema odvojene kopije podataka).
 // Kad je isporuka već uključena u otpremnicu (uOtpremniciId), kvačica se zaključava — status
 // se tada mijenja samo brisanjem/izmjenom te otpremnice, ne ovdje.
+// Padajući izbornik "Prikaz" (pamti se u pregledniku): bez otpremljenih (zadano) / sve / samo otpremljene. Otpremljen = na otpremnici ili
+// "zatvoreno bez otpremnice" (npr. otpremljeno izvan ERP-a) — takav komad ima sivu (zaključanu) kvačicu i napomenu.
+const PRIKAZ_ISPORUKA_KLJUC = "erp_isporuke_kupaonica_prikaz";
 function IsporukeKupaonicaView({ db, patchProjekt, mozeMijenjati = true }) {
-  const redovi = [];
+  const [prikaz, setPrikaz] = useState(() => { try { return localStorage.getItem(PRIKAZ_ISPORUKA_KLJUC) || "neotpremljene"; } catch { return "neotpremljene"; } });
+  const promijeniPrikaz = (v) => { setPrikaz(v); try { localStorage.setItem(PRIKAZ_ISPORUKA_KLJUC, v); } catch { /* preglednik ne da spremiti — vrijedi do osvježavanja */ } };
+  const sviRedovi = [];
+  const redovi = sviRedovi;
   db.projekti.forEach((p) => {
     if (!p.koristiNormativ) return;
     const stavkePod = p.stavkePod || [];
@@ -12307,6 +12313,9 @@ function IsporukeKupaonicaView({ db, patchProjekt, mozeMijenjati = true }) {
     });
   });
   redovi.sort((a, b) => (a.isporuka.datum || "9999").localeCompare(b.isporuka.datum || "9999") || usporediPrirodno(a.pbBroj, b.pbBroj));
+  const otpremljen = (i) => !!i.zatvorenoBezOtpremnice || (!!i.uOtpremniciId && db.otpremnice.some((o) => o.id === i.uOtpremniciId));
+  const brojOtpremljenih = sviRedovi.filter((r) => otpremljen(r.isporuka)).length;
+  const prikazani = sviRedovi.filter((r) => (prikaz === "sve" ? true : prikaz === "otpremljene" ? otpremljen(r.isporuka) : !otpremljen(r.isporuka)));
 
   const azurirajIsporuku = (projektId, isporukaId, patch) => {
     const projekt = db.projekti.find((p) => p.id === projektId);
@@ -12316,15 +12325,28 @@ function IsporukeKupaonicaView({ db, patchProjekt, mozeMijenjati = true }) {
 
   return (
     <div>
-      {redovi.length === 0 ? (
+      {sviRedovi.length > 0 && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, fontSize: 12.5 }}>
+          <span style={{ color: "var(--ink-soft)" }}>Prikaz</span>
+          <select className="select" style={{ width: "auto", fontSize: 12.5 }} aria-label="Prikaz isporuka kupaonica" value={prikaz} onChange={(e) => promijeniPrikaz(e.target.value)}>
+            <option value="neotpremljene">Bez otpremljenih ({sviRedovi.length - brojOtpremljenih})</option>
+            <option value="sve">Sve ({sviRedovi.length})</option>
+            <option value="otpremljene">Samo otpremljene ({brojOtpremljenih})</option>
+          </select>
+        </div>
+      )}
+      {sviRedovi.length === 0 ? (
         <EmptyState text="Nema unesenih isporuka na tipskim projektima (kupaonicama). Raspored isporuka uređuje se u detaljima projekta." />
+      ) : prikazani.length === 0 ? (
+        <EmptyState text={prikaz === "otpremljene" ? "Nema otpremljenih kupaonica." : "Sve kupaonice su otpremljene — za pregled odaberi „Sve” ili „Samo otpremljene”."} />
       ) : (
         <table className="erp-table">
           <thead><tr><th>Projekt</th><th style={{ width: 100 }}>Prod. broj</th><th>Tip</th><th style={{ width: 90 }}>Grupa</th><th style={{ width: 70 }}>Komada</th><th style={{ width: 130 }}>Datum</th><th style={{ width: 130 }}>Spremno za otpremu</th><th></th></tr></thead>
           <tbody>
-            {redovi.map(({ projekt, isporuka: i, stavka, pbBroj }) => {
-              const kasni = i.datum && !i.isporuceno && i.datum < todayISO();
+            {prikazani.map(({ projekt, isporuka: i, stavka, pbBroj }) => {
+              const kasni = i.datum && !i.isporuceno && !i.zatvorenoBezOtpremnice && i.datum < todayISO();
               const otpremnica = i.uOtpremniciId ? db.otpremnice.find((o) => o.id === i.uOtpremniciId) : null;
+              const zatvoreno = !!i.zatvorenoBezOtpremnice && !otpremnica;
               return (
                 <tr key={i.id}>
                   <td>{projekt.sifra} — {projekt.naziv}</td>
@@ -12334,10 +12356,12 @@ function IsporukeKupaonicaView({ db, patchProjekt, mozeMijenjati = true }) {
                   <td className="f-mono">{i.komada}</td>
                   <td>{fmtDate(i.datum) || "—"}</td>
                   <td>
-                    <input type="checkbox" checked={!!i.isporuceno} disabled={!!i.uOtpremniciId || !mozeMijenjati} title={otpremnica ? `Uključeno u otpremnicu ${otpremnica.broj} — status se mijenja preko te otpremnice` : ""} onChange={(e) => azurirajIsporuku(projekt.id, i.id, { isporuceno: e.target.checked })} />
+                    <input type="checkbox" checked={!!i.isporuceno || zatvoreno} disabled={!!i.uOtpremniciId || zatvoreno || !mozeMijenjati} title={otpremnica ? `Uključeno u otpremnicu ${otpremnica.broj} — status se mijenja preko te otpremnice` : zatvoreno ? "Zatvoreno bez otpremnice — vraća se u rasporedu isporuka u detaljima projekta" : ""} onChange={(e) => azurirajIsporuku(projekt.id, i.id, { isporuceno: e.target.checked })} />
                   </td>
                   <td style={{ fontSize: 11 }}>
-                    {otpremnica ? <span style={{ color: "var(--ink-soft)" }}>U otpremnici {otpremnica.broj}</span> : kasni ? <span style={{ color: "var(--rust)", fontWeight: 600 }}>Kasni</span> : null}
+                    {otpremnica ? <span style={{ color: "var(--ink-soft)" }}>U otpremnici {otpremnica.broj}</span>
+                      : zatvoreno ? <span style={{ color: "var(--ink-soft)" }}>{i.zatvorenoNapomena || "Zatvoreno bez otpremnice"}{i.zatvorenoDatum ? ` (${fmtDate(i.zatvorenoDatum)})` : ""}</span>
+                      : kasni ? <span style={{ color: "var(--rust)", fontWeight: 600 }}>Kasni</span> : null}
                   </td>
                 </tr>
               );
@@ -14282,7 +14306,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
                           <td><input className="input" type="date" disabled={zakljucan(retci.pod) && zakljucan(retci.stranica)} value={datum} onChange={(e) => patchProjekt(pbPostaviDatum(projekt, [pb.id], e.target.value))} /></td>
                           <td style={{ textAlign: "center" }}><input type="checkbox" disabled={!retci.pod || zakljucan(retci.pod)} checked={!!retci.pod?.isporuceno} title={zakljucan(retci.pod) ? "Uključeno u otpremnicu — status se mijenja preko te otpremnice" : ""} onChange={(e) => patchProjekt(pbPostaviIsporuceno(projekt, pb.id, GRUPA_POD, e.target.checked))} /></td>
                           <td style={{ textAlign: "center" }}><input type="checkbox" disabled={!retci.stranica || zakljucan(retci.stranica)} checked={!!retci.stranica?.isporuceno} title={zakljucan(retci.stranica) ? "Uključeno u otpremnicu — status se mijenja preko te otpremnice" : ""} onChange={(e) => patchProjekt(pbPostaviIsporuceno(projekt, pb.id, GRUPA_STRANICA, e.target.checked))} /></td>
-                          <td style={{ fontSize: 11 }}>{otpremniceBr.length > 0 ? <span style={{ color: "var(--ink-soft)" }}>U otpremnici {otpremniceBr.join(", ")}</span> : kasni ? <span style={{ color: "var(--rust)", fontWeight: 600 }}>Kasni</span> : null}{zatvorene.length > 0 && <div style={{ color: "var(--ink-soft)" }}>Zatvoreno bez otpremnice <button className="btn btn-ghost" style={{ padding: "0 4px", fontSize: 11 }} title="Vrati komad među one koji idu na otpremnicu" onClick={() => patchProjekt({ isporuke: vratiZatvoreneIsporuke(isporuke, zatvorene.map((r) => r.id)) })}>Vrati</button></div>}</td>
+                          <td style={{ fontSize: 11 }}>{otpremniceBr.length > 0 ? <span style={{ color: "var(--ink-soft)" }}>U otpremnici {otpremniceBr.join(", ")}</span> : kasni ? <span style={{ color: "var(--rust)", fontWeight: 600 }}>Kasni</span> : null}{zatvorene.length > 0 && <div style={{ color: "var(--ink-soft)" }}>{zatvorene.find((r) => r.zatvorenoNapomena)?.zatvorenoNapomena || "Zatvoreno bez otpremnice"} <button className="btn btn-ghost" style={{ padding: "0 4px", fontSize: 11 }} title="Vrati komad među one koji idu na otpremnicu" onClick={() => patchProjekt({ isporuke: vratiZatvoreneIsporuke(isporuke, zatvorene.map((r) => r.id)) })}>Vrati</button></div>}</td>
                           <td><button className="btn btn-icon btn-ghost" title="Kopiraj proizvodni broj (isti pod, stranica i datum, novi broj)" onClick={() => { setPbPocetno({ izBroja: pb.broj, podId: pb.podId || "", stranicaId: pb.stranicaId || "", datum }); setPbDodajOtvoren(true); }}><Copy size={14} color="var(--ink-soft)" /></button></td>
                           <td><button className="btn btn-icon btn-ghost" disabled={zakljucan(retci.pod) || zakljucan(retci.stranica)} onClick={() => potvrdiBrisanje(() => primijeniPB(pbObrisi(projekt, pb.id)), `proizvodni broj ${pb.broj}`)}><Trash2 size={14} color={zakljucan(retci.pod) || zakljucan(retci.stranica) ? "var(--ink-faint)" : "var(--rust)"} /></button></td>
                         </tr>
@@ -14333,8 +14357,8 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
                       </td>
                       <td><input className="input f-mono" type="number" min="0" step="1" max={stavka?.komada || undefined} disabled={!!i.uOtpremniciId} value={i.komada} onChange={(e) => azurirajIsporuku(i.id, { komada: e.target.value })} /></td>
                       <td><input className="input" type="date" disabled={!!i.uOtpremniciId} value={i.datum || ""} onChange={(e) => azurirajIsporuku(i.id, { datum: e.target.value })} /></td>
-                      <td><input type="checkbox" checked={!!i.isporuceno} disabled={!!i.uOtpremniciId} title={i.uOtpremniciId ? `Uključeno u otpremnicu ${db.otpremnice.find((o) => o.id === i.uOtpremniciId)?.broj || ""}` : ""} onChange={(e) => azurirajIsporuku(i.id, { isporuceno: e.target.checked })} /></td>
-                      <td style={{ fontSize: 11 }}>{i.uOtpremniciId ? <span style={{ color: "var(--ink-soft)" }}>U otpremnici {db.otpremnice.find((o) => o.id === i.uOtpremniciId)?.broj || ""}</span> : kasni ? <span style={{ color: "var(--rust)", fontWeight: 600 }}>Kasni</span> : null}{i.zatvorenoBezOtpremnice && <div style={{ color: "var(--ink-soft)" }}>Zatvoreno bez otpremnice <button className="btn btn-ghost" style={{ padding: "0 4px", fontSize: 11 }} title="Vrati komad među one koji idu na otpremnicu" onClick={() => patchProjekt({ isporuke: vratiZatvoreneIsporuke(isporuke, [i.id]) })}>Vrati</button></div>}</td>
+                      <td><input type="checkbox" checked={!!i.isporuceno} disabled={!!i.uOtpremniciId || !!i.zatvorenoBezOtpremnice} title={i.uOtpremniciId ? `Uključeno u otpremnicu ${db.otpremnice.find((o) => o.id === i.uOtpremniciId)?.broj || ""}` : i.zatvorenoBezOtpremnice ? "Zatvoreno bez otpremnice — za izmjenu prvo Vrati" : ""} onChange={(e) => azurirajIsporuku(i.id, { isporuceno: e.target.checked })} /></td>
+                      <td style={{ fontSize: 11 }}>{i.uOtpremniciId ? <span style={{ color: "var(--ink-soft)" }}>U otpremnici {db.otpremnice.find((o) => o.id === i.uOtpremniciId)?.broj || ""}</span> : kasni && !i.zatvorenoBezOtpremnice ? <span style={{ color: "var(--rust)", fontWeight: 600 }}>Kasni</span> : null}{i.zatvorenoBezOtpremnice && <div style={{ color: "var(--ink-soft)" }}>{i.zatvorenoNapomena || "Zatvoreno bez otpremnice"} <button className="btn btn-ghost" style={{ padding: "0 4px", fontSize: 11 }} title="Vrati komad među one koji idu na otpremnicu" onClick={() => patchProjekt({ isporuke: vratiZatvoreneIsporuke(isporuke, [i.id]) })}>Vrati</button></div>}</td>
                       <td><button className="btn btn-icon btn-ghost" disabled={!!i.uOtpremniciId} onClick={() => potvrdiBrisanje(() => obrisiIsporuku(i.id))}><Trash2 size={14} color={i.uOtpremniciId ? "var(--ink-faint)" : "var(--rust)"} /></button></td>
                     </tr>
                   );

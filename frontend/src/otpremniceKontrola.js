@@ -30,7 +30,7 @@ export function slobodneIsporuke(projekt, otpremnice = []) {
 export const zatvoriIsporuke = (isporuke = [], ids = [], datum = "") => isporuke.map((i) => (ids.includes(i.id) && !i.uOtpremniciId ? { ...i, zatvorenoBezOtpremnice: true, zatvorenoDatum: datum } : i));
 export const vratiZatvoreneIsporuke = (isporuke = [], ids = []) => isporuke.map((i) => {
   if (!ids.includes(i.id) || !i.zatvorenoBezOtpremnice) return i;
-  const { zatvorenoBezOtpremnice, zatvorenoDatum, ...ostalo } = i;
+  const { zatvorenoBezOtpremnice, zatvorenoDatum, zatvorenoNapomena, ...ostalo } = i; // zatvorenoNapomena: npr. "Otpremljeno izvan ERP-a"
   return ostalo;
 });
 
