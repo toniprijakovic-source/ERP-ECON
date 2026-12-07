@@ -874,7 +874,9 @@ const obracunMjeseca = (zaposlenik, mjesec, db) => {
   // PRAKTIKANT: u obračun ulazi najviše norma (8 h) po danu — sati iznad toga brišu se iz obračuna (evidencija ostaje netaknuta).
   // Ograničenje vrijedi za zbroj svih zapisa istog datuma, a briše i dodatni obrok za 12+ h.
   // PRAKTIKANTU se praznik ne plaća (odluka 4.12.2026.) — plaćaju se samo odrađeni sati, pa i rad na praznik vrijedi kao običan rad (obračun bez praznika).
-  const prazniciObracuna = jePraktikant ? [] : db.praznici;
+  // Isto za osobu s fiksnim iznosom (pozicija "Zaštita na radu"; odluka 7.12.2026.): isplata je fiksna, a u evidenciji mu se ne prikazuju sati praznika.
+  const bezPraznika = jePraktikant || jeVanjskiSuradnik(zaposlenik, db.pozicijeZaposlenika);
+  const prazniciObracuna = bezPraznika ? [] : db.praznici;
   const potrosenoPoDatumu = new Map();
   const dani = zapisi.map((z) => {
     if (!jePraktikant || (z.vrsta || "rad") !== "rad") return obracunDana(z, zaposlenik, postavke, prazniciObracuna, satnica);
@@ -888,7 +890,7 @@ const obracunMjeseca = (zaposlenik, mjesec, db) => {
   // Praznici u mjesecu za koje zaposlenik nema NIKAKAV zapis (npr. cijela tvrtka ne radi tog
   // dana) svejedno se plaćaju kao puna norma — ali samo ako padaju na radni dan (pon-pet).
   // Iznimke (odluka 4.12.2026.): praznik usred bolovanja ili detašmana vodi se kao ta vrsta (vidi vrstaPraznikaUnutarIzostanka);
-  // praktikantu se praznik ne plaća.
+  // praktikantu i osobi s fiksnim iznosom (Zaštita na radu) praznik se ne računa.
   const datumiSaZapisom = new Set(dani.map((d) => d.datum));
   for (let dan = 1; dan <= brojDanaMjeseca; dan++) {
     const datum = `${mjesec}-${String(dan).padStart(2, "0")}`;
@@ -896,7 +898,7 @@ const obracunMjeseca = (zaposlenik, mjesec, db) => {
     if (jePraznik(datum, db.praznici) && dow >= 1 && dow <= 5 && !datumiSaZapisom.has(datum)) {
       if (otisaoPrije(zaposlenik, datum)) continue; // praznik nakon odlaska iz tvrtke se ne plaća
       const vrstaIzostanka = vrstaPraznikaUnutarIzostanka(db, zaposlenik.id, datum);
-      if (!vrstaIzostanka && jePraktikant) continue;
+      if (!vrstaIzostanka && bezPraznika) continue;
       const d = obracunDana({ vrijemeDolaska: `${datum}T00:00:00`, vrijemeOdlaska: null, vrsta: vrstaIzostanka || "rad" }, zaposlenik, postavke, db.praznici, satnica);
       if (vrstaIzostanka) d.praznikUnutarIzostanka = true;
       dani.push(d);
