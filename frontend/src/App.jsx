@@ -650,7 +650,10 @@ const vrsteDanaMapa = (db) => {
 };
 const pomakniDatum = (datum, n) => { const d = new Date(`${datum}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 // Vrsta dana kojom se vodi praznik BEZ zapisa (null = praznik se plaća kao praznik).
+// Praznik koji pada u subotu ili nedjelju nije radni dan (ne plaća se ni ne broji), pa ostaje samo "P" i usred bolovanja (Sara, 7.12.2026.).
 const vrstaPraznikaUnutarIzostanka = (db, zaposlenikId, datum) => {
+  const dowPraznika = new Date(`${datum}T12:00:00Z`).getUTCDay();
+  if (dowPraznika === 0 || dowPraznika === 6) return null;
   const mapa = vrsteDanaMapa(db);
   const susjed = (smjer) => {
     let d = datum;
