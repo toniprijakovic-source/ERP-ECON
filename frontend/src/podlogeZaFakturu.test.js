@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { podlogaPokrivaStavku, fakturiranjeOtpremnice, otpremniceZaObracun, redoviPodloge, obuhvatPodloge } from "./podlogeZaFakturu.js";
+import { podlogaPokrivaStavku, fakturiranjeOtpremnice, otpremniceZaObracun, redoviPodloge, obuhvatPodloge, nadjiStavkuNarudzbe } from "./podlogeZaFakturu.js";
 
 // RN 140-934 u malom: dvije otpremnice, reaktori EMS 120 i EMS 80 iz iste narudžbe.
 const narudzba = { id: "n1", stavke: [{ id: "s120", naziv: "Reaktor EMS 120", cijena: 3700 }, { id: "s80", naziv: "Reaktor EMS 80", cijena: 1800 }] };
@@ -65,4 +65,19 @@ test("ručna oznaka Već fakturirano zatvara i djelomično obračunatu otpremnic
   const st = fakturiranjeOtpremnice({ ...o23, fakturiranoRucno: true }, [prva]);
   assert.deepEqual([st.gotovo, st.djelomicno, st.otvorene], [true, true, []]);
   assert.deepEqual(otpremniceZaObracun([{ ...o23, fakturiranoRucno: true }, { ...o24, vrsta: "kooperant" }, { id: "x", stavke: [] }], [prva]).map((o) => o.id), ["x"]);
+});
+
+test("ručno upisani pod pronađe stavku narudžbe 'Pod Typ X (…)' — samo jednoznačno", () => {
+  const nar = [
+    { id: "n1", naziv: "Pod Typ Q7 (900-01)", cijena: 700 },
+    { id: "n2", naziv: "Pod Typ Q7 GS (900-01)", cijena: 710 },
+    { id: "n3", naziv: "Stranica Typ Q7-IT (900-01)", cijena: 800 },
+  ];
+  assert.equal(nadjiStavkuNarudzbe({ naziv: "Pod — Q7" }, nar, {})?.id, "n1");
+  assert.equal(nadjiStavkuNarudzbe({ naziv: "Pod — Q7-GS" }, nar, {})?.id, "n2");
+  assert.equal(nadjiStavkuNarudzbe({ naziv: "Stranica — Q7-IT " }, nar, {})?.id, "n3");
+  assert.equal(nadjiStavkuNarudzbe({ naziv: "Stranica — Q7" }, nar, {}), null); // druga vrsta
+  assert.equal(nadjiStavkuNarudzbe({ naziv: "Q7" }, [...nar, { id: "n4", naziv: "Komplet Typ Q7 (900-01)" }], {}), null); // dvoznačno
+  const r = redoviPodloge([{ otpremnica: { id: "o", stavke: [{ naziv: "Pod — Q7", kolicina: 2, jm: "kom" }] }, indeksi: [0] }], { stavke: nar }, {});
+  assert.deepEqual([r[0].cijena, r[0].ukupno, r[0].nemaVezeSNarudzbom], [700, 1400, false]);
 });

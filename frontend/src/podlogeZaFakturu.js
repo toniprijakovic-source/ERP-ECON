@@ -38,7 +38,14 @@ export const otpremniceZaObracun = (otpremnice, podloge) =>
 
 // Stavka narudžbe kupca za stavku otpremnice. Stavke otpremnica tipskih projekata (po normativu) nemaju narudzbaStavkaId pa se
 // traži: po id-u; preko isporuke → stavke normativa → izNarudzbeId (uvoz iz narudžbe); po nazivu; po nazivu bez prefiksa
-// "Pod — / Komplet — / Stranica — ".
+// "Pod — / Komplet — / Stranica — "; na kraju po "ključu naziva" (vidi kljucNaziva) — samo ako je pogodak jednoznačan.
+// Ključ naziva: bez "Typ"/"Type"/"Tip", bez oznake u zagradi, crtica = razmak; vrsta (pod / stranica / komplet) se odvaja s početka.
+// Tako ručno upisani pod "B3" (otpremnica "Pod — B3") pronađe stavku narudžbe "Pod Typ B3 (500-72)" (odluka 7.12.2026.).
+const kljucNaziva = (t) => {
+  const s = String(t || "").toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[—–_-]+/g, " ").replace(/\b(typ|type|tip)\b/g, " ").replace(/\s+/g, " ").trim();
+  const m = s.match(/^(pod|komplet|stranica)\s+(.*)$/);
+  return m ? { vrsta: m[1], ostatak: m[2].trim() } : { vrsta: "", ostatak: s };
+};
 export const nadjiStavkuNarudzbe = (s, stavkeNarudzbe, projekt) => {
   const poId = (id) => stavkeNarudzbe.find((n) => n.id === id);
   if (s.narudzbaStavkaId && poId(s.narudzbaStavkaId)) return poId(s.narudzbaStavkaId);
@@ -50,7 +57,15 @@ export const nadjiStavkuNarudzbe = (s, stavkeNarudzbe, projekt) => {
   const norm = (t) => String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
   const naziv = norm(s.naziv);
   const bezPrefiksa = naziv.replace(/^(pod|komplet|stranica)\s+[—–-]\s+/, "");
-  return stavkeNarudzbe.find((n) => norm(n.naziv) === naziv) || stavkeNarudzbe.find((n) => norm(n.naziv) === bezPrefiksa) || null;
+  const tocno = stavkeNarudzbe.find((n) => norm(n.naziv) === naziv) || stavkeNarudzbe.find((n) => norm(n.naziv) === bezPrefiksa);
+  if (tocno) return tocno;
+  const k = kljucNaziva(s.naziv);
+  if (!k.ostatak) return null;
+  const kandidati = stavkeNarudzbe.filter((n) => {
+    const kn = kljucNaziva(n.naziv);
+    return kn.ostatak === k.ostatak && (!k.vrsta || !kn.vrsta || k.vrsta === kn.vrsta);
+  });
+  return kandidati.length === 1 ? kandidati[0] : null;
 };
 
 // Redovi pregleda podloge: stavke odabranih otpremnica spojene po istoj stavci narudžbe (zbrajaju se količine ako se ista stavka
