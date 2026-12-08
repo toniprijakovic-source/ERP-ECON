@@ -37,6 +37,9 @@ try {
   r = spremiDokument({ mapa: "nabava", godina: 2026, naziv: "Narudžba NAR-2026-076.pdf", nacin: "revizija" }, PDF("v1"), okolina);
   provjeri(r.status === "postoji" && r.putanja.endsWith("_rev1.pdf"), "izmjena istog sadržaja kao _rev1 → već postoji");
 
+  r = spremiDokument({ mapa: "upitiTransport", godina: 2026, naziv: "UPIT ZA TRANSPORT TU-2026-027.pdf", nacin: "novi" }, PDF("t"), okolina);
+  provjeri(r.status === "spremljeno" && r.putanja === path.join(god, "Econ_2026_Upiti", "Upiti za transport", "UPIT ZA TRANSPORT TU-2026-027.pdf"), "upit za transport: Econ_2026_Upiti\\Upiti za transport");
+
   r = spremiDokument({ mapa: "otpremnice", godina: 2026, naziv: "OTP-30-11-2_26.pdf", nacin: "novi" }, PDF("o"), okolina);
   provjeri(r.putanja === path.join(god, "Econ_2026_Podloge", "Otpremnice", "2026", "OTP-30-11-2_26.pdf"), "otpremnica: Podloge\\Otpremnice\\<godina> (podmape koje fale se stvaraju unutar godine)");
 
@@ -57,7 +60,7 @@ try {
 
   // Probni način: ništa na Z:
   r = spremiDokument({ mapa: "upiti", godina: 2026, naziv: "Upit 26-132.pdf" }, PDF("p"), { ...okolina, probno: true });
-  provjeri(r.putanja.startsWith(path.join(baza, "proba-izlaz")) && !fs.existsSync(path.join(god, "Econ_2026_Upiti")), "probni način piše samo u proba-izlaz");
+  provjeri(r.putanja.startsWith(path.join(baza, "proba-izlaz")) && !fs.existsSync(path.join(god, "Econ_2026_Upiti", "Upit 26-132.pdf")), "probni način piše samo u proba-izlaz");
 
   // Krug s ERP-om (lažni api): uspjeh, postojeća datoteka i greška javljaju se ERP-u.
   const poslano = [];

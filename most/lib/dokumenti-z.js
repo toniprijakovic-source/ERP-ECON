@@ -18,6 +18,7 @@ export const MAPE_DOKUMENATA = {
   ponudeINO: "Econ_{godina}_Ponude/ECON_Ponude_{godina}_INO",
   ponudeLaser: "Econ_{godina}_Ponude/ECON_Ponude_{godina}_LASER",
   upiti: "Econ_{godina}_Upiti",
+  upitiTransport: "Econ_{godina}_Upiti/Upiti za transport",
   nabava: "Econ_{godina}_Nabava",
   otpremnice: "Econ_{godina}_Podloge/Otpremnice/{godina}",
   cmr: "Econ_{godina}_Podloge/CMR-ispunjeno",

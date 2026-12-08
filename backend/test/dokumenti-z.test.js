@@ -24,6 +24,8 @@ provjeri("revizija ponude HR zadržava broj iz ERP-a", ime("ponuda", { broj: "PO
 provjeri("ponuda bez HR/INO → 400 s porukom", ime("ponuda", { broj: "PON-2026-041" }).status === 400 && /HR ili INO/.test(ime("ponuda", { broj: "PON-2026-041" }).greska));
 provjeri("laser uvijek u LASER", ime("ponudaLaser", { broj: "LAS-2026-042", trziste: "INO" }).mapa === "ponudeLaser" && ime("ponudaLaser", { broj: "LAS-2026-042" }).naziv === "LAS-2026-042.pdf");
 provjeri("upit: 'Upit 26-132.pdf', godina 2026", JSON.stringify(ime("upit", { broj: "26-132" })) === JSON.stringify({ naziv: "Upit 26-132.pdf", mapa: "upiti", godina: 2026 }));
+provjeri("upit za transport: 'UPIT ZA TRANSPORT TU-2026-027.pdf' u Upiti za transport", JSON.stringify(ime("upitTransport", { broj: "TU-2026-027" })) === JSON.stringify({ naziv: "UPIT ZA TRANSPORT TU-2026-027.pdf", mapa: "upitiTransport", godina: 2026 }));
+provjeri("upit za transport s krivim brojem → 400", ime("upitTransport", { broj: "26-027" }).status === 400 && ime("upitTransport", { broj: "TU-2026-1/../x" }).status === 400);
 provjeri("narudžbenica: 'Narudžba NAR-2026-076.pdf'", ime("narudzbenica", { broj: "NAR-2026-076" }).naziv === "Narudžba NAR-2026-076.pdf");
 provjeri("otpremnica: kosa crta → _", JSON.stringify(ime("otpremnica", { broj: "OTP-30-11-2/26" })) === JSON.stringify({ naziv: "OTP-30-11-2_26.pdf", mapa: "otpremnice", godina: 2026 }));
 provjeri("CMR s dva projekta", ime("cmr", { broj: "CMR-30-11-1/26", datum: "2026-11-30", projektIds: ["p1", "p2"] }).naziv === "261130_CMR_RN_170-298+RN_170-314.pdf");

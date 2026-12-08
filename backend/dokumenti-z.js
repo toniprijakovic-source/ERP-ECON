@@ -6,6 +6,7 @@
 //   ponuda HR / INO     Econ_<god>_Ponude\ECON_Ponude_<god>_HR|INO\PON-2026-040.pdf   (revizija: PON-2026-032_rev1.pdf — broj iz ERP-a)
 //   ponuda za laser     Econ_<god>_Ponude\ECON_Ponude_<god>_LASER\LAS-2026-042.pdf
 //   upit materijala     Econ_<god>_Upiti\Upit 26-132.pdf
+//   upit za transport   Econ_<god>_Upiti\Upiti za transport\UPIT ZA TRANSPORT TU-2026-027.pdf   (isto ime kao dosadašnji ručni ispis)
 //   narudžbenica        Econ_<god>_Nabava\Narudžba NAR-2026-076.pdf
 //   otpremnica          Econ_<god>_Podloge\Otpremnice\<god>\OTP-30-11-2_26.pdf
 //   CMR                 Econ_<god>_Podloge\CMR-ispunjeno\261130_CMR_RN_170-298.pdf   (više projekata: RN_170-317+RN_170-314)
@@ -25,13 +26,14 @@ const VRSTE = {
   ponuda: { kljuc: "ponude", opis: "Ponuda" },
   ponudaLaser: { kljuc: "ponudeLasera", opis: "Ponuda za laser" },
   upit: { kljuc: "upitiNabave", opis: "Upit materijala" },
+  upitTransport: { kljuc: "upitiTransporta", opis: "Upit za transport" },
   narudzbenica: { kljuc: "narudzbenice", opis: "Narudžbenica" },
   otpremnica: { kljuc: "otpremnice", opis: "Otpremnica" },
   cmr: { kljuc: "cmr", opis: "CMR" },
 };
 // Oznake mapa (most ih prevodi u putanje) — za prikaz u aplikaciji.
 const OPIS_MAPE = {
-  ponudeHR: "Ponude HR", ponudeINO: "Ponude INO", ponudeLaser: "Ponude LASER", upiti: "Upiti", nabava: "Nabava",
+  ponudeHR: "Ponude HR", ponudeINO: "Ponude INO", ponudeLaser: "Ponude LASER", upiti: "Upiti", upitiTransport: "Upiti\\Upiti za transport", nabava: "Nabava",
   otpremnice: "Podloge\\Otpremnice", cmr: "Podloge\\CMR-ispunjeno",
 };
 // Vrste koje nemaju vlastite revizije u ERP-u — za njih ručno spremanje izmjene dobiva sljedeći slobodni _revN na Z:.
@@ -68,6 +70,9 @@ function odrediDokument(vrsta, zapis, { projekti = [] } = {}) {
     case "upit":
       if (!(m = broj.match(/^(\d{2})-\d{1,4}$/))) throw nijeBroj();
       return { naziv: `Upit ${broj}.pdf`, mapa: "upiti", godina: 2000 + Number(m[1]) };
+    case "upitTransport":
+      if (!(m = broj.match(/^TU-(\d{4})-\d{1,4}$/))) throw nijeBroj();
+      return { naziv: `UPIT ZA TRANSPORT ${broj}.pdf`, mapa: "upitiTransport", godina: Number(m[1]) };
     case "narudzbenica":
       if (!(m = broj.match(/^NAR-(\d{4})-\d{1,4}$/))) throw nijeBroj();
       return { naziv: `Narudžba ${broj}.pdf`, mapa: "nabava", godina: Number(m[1]) };
