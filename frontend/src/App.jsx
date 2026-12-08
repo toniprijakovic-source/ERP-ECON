@@ -15,7 +15,7 @@ import { satiPoRadnicimaIOperacijama, projektiSaSatima } from "./satiPoProjektu"
 import { trosakKooperanataPoProjektima } from "./kooperantiTrosak";
 import { razlikaProgramaRezanja } from "./programiRezanjaPatch";
 import { cjenikZaPonudu, prilagodjeneSatnice, postotakPopustaPonude, primijeniPopust, tekstPostotka } from "./ponudaCijena";
-import { prefiksGodine, sljedeciBroj, sljedeciBrojUpita } from "./brojeviDokumenata";
+import { prefiksGodine, sljedeciBroj, sljedeciBrojUpita, jePocetnaLaserPonuda } from "./brojeviDokumenata";
 import { praznikaZaDodati, praznikaIzvanZakona, imaPraznikeGodine } from "./praznici";
 import { STATUSI_PROJEKTA, projektDovrsen, projektAktivan, projektPrimaDokumente, prijelazStatusa } from "./statusProjekta";
 import { RAZLOZI_POMAKA_ROKA, analizaRokova, kasneProjekti, zapisPromjeneRoka, dodajPromjenuRoka } from "./rokoviProjekata";
@@ -16299,7 +16299,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
         />
       )}
 
-      {tab === "laser" && <PodsjetnikPonuda ponude={db.ponudeLasera} kupacNaziv={kupacNaziv} bezProjekta={db.ponudeLasera.filter((p) => p.status === "Prihvaćena" && !(p.projektId && db.projekti.some((x) => x.id === p.projektId)))} />}
+      {tab === "laser" && <PodsjetnikPonuda ponude={db.ponudeLasera} kupacNaziv={kupacNaziv} bezProjekta={db.ponudeLasera.filter((p) => p.status === "Prihvaćena" && !jePocetnaLaserPonuda(p.broj) && !(p.projektId && db.projekti.some((x) => x.id === p.projektId)))} />}
       {tab === "laser" && (
         <EntityPage
           title="" data={db.ponudeLasera}
@@ -16320,7 +16320,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
             {
               key: "akcija", label: "", render: (r) =>
                 r.projektId && db.projekti.some((p) => p.id === r.projektId) ? <span style={{ fontSize: 11, color: "var(--green)" }}>→ {projSifra(r.projektId)}</span>
-                : r.status === "Prihvaćena" ? gumbiPrihvacene(r, "laser")
+                : r.status === "Prihvaćena" && !jePocetnaLaserPonuda(r.broj) ? gumbiPrihvacene(r, "laser")
                 : null
             },
           ]}

@@ -17,6 +17,16 @@ export const sljedeciBroj = (lista, polje, prefiks, sirina = 3) => {
   return `${prefiks}${String(sljedeci).padStart(sirina, "0")}`;
 };
 
+// Ponude lasera s početka ERP-a (do LAS-2026-030, uključivo i revizije): prihvaćene su vođene bez projekta u aplikaciji, pa se uz njih
+// ne nude "Pretvori u projekt" / "Pridruži postojećem" i ne broje se u "Prihvaćene bez projekta" (odluka 8.12.2026).
+const ZADNJA_POCETNA_LASER_PONUDA = { godina: 2026, broj: 30 };
+export const jePocetnaLaserPonuda = (broj) => {
+  const m = /^LAS-(\d{4})-(\d+)/.exec(String(broj || "").trim());
+  if (!m) return false;
+  const god = Number(m[1]);
+  return god < ZADNJA_POCETNA_LASER_PONUDA.godina || (god === ZADNJA_POCETNA_LASER_PONUDA.godina && Number(m[2]) <= ZADNJA_POCETNA_LASER_PONUDA.broj);
+};
+
 // Upit nabave: "GG-NNN" (npr. "26-059"). Numeriranje 2026. nastavlja ranije papirnate/Excel upite od 58 (prvi u aplikaciji je 26-059);
 // svaka sljedeća godina kreće od 001.
 const POCETNI_BROJ_UPITA = { 26: 58 };

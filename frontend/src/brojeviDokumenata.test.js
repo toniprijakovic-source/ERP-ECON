@@ -2,7 +2,12 @@
 // Pokretanje: `npm test` u mapi frontend.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { godinaBroja, prefiksGodine, sljedeciBroj, sljedeciBrojUpita } from "./brojeviDokumenata.js";
+import { godinaBroja, prefiksGodine, sljedeciBroj, sljedeciBrojUpita, jePocetnaLaserPonuda } from "./brojeviDokumenata.js";
+
+test("ponude lasera s početka ERP-a: do LAS-2026-030 uključivo (i revizije), novije i druge vrste ne", () => {
+  for (const b of ["LAS-2026-001", "LAS-2026-029", "LAS-2026-030", "LAS-2026-030_rev1", " LAS-2026-014 ", "LAS-2025-099"]) assert.equal(jePocetnaLaserPonuda(b), true, b);
+  for (const b of ["LAS-2026-031", "LAS-2026-044", "LAS-2027-001", "PON-2026-010", "", null, undefined]) assert.equal(jePocetnaLaserPonuda(b), false, String(b));
+});
 
 test("prefiks uzima godinu iz datuma", () => {
   assert.equal(prefiksGodine("PON", new Date(2027, 0, 1)), "PON-2027-");
