@@ -1240,7 +1240,9 @@ const obracunMjeseca = (zaposlenik, mjesec, db) => {
     prekovremeni: prekovremeniPrikaz, iznosPrekovremeni: iznosPrekovremeniPrikaz,
     prikazPrekovremenihSati: doplatak.prikazPrekovremenihSati ?? "", visakPrekovremenihSati, visakPrekovremenihIznos,
     putni, topliObrok, daniObroka, prebacenoPutni, prebacenoObrok, prebacenoSubota,
-    manjakSati, prebijenoSati, manjakPreostalo, obrokPrilagodbe, redovniPrikaz: zbroj.redovni + manjakZaPrikaz, dodatakSmjene, skinutoSati: skinutoUkupno,
+    // Radni sati NA OBRAČUNSKOM LISTU (Sara, 8.12.2026.): sati skinuti s redovnih (SKIDANJE SATI) ulaze u prikaz fonda kao i manjak — radnik je bio prisutan,
+    // pa je fond pun; isplata ih i dalje ne sadrži (iznosi se računaju iz zbroj.redovni).
+    manjakSati, prebijenoSati, manjakPreostalo, obrokPrilagodbe, redovniPrikaz: zbroj.redovni + manjakZaPrikaz + skinutoRedovni, skinutoRedovni, dodatakSmjene, skinutoSati: skinutoUkupno,
     jeUred, polaRadnoVrijeme: zaposlenik.radnoVrijeme === "pola", polaFiksnaPolovica, iznosRedovni, iznosNerad, fiksnaPlacaPuna, fiksnaPlaca, faktorFiksne, neplaceniDaniUred, manjakUredSati, satnicaIzIznosa,
     ukupno, brojDana: dani.length, dani, dnevnicaTeren, terenskiHR, stimulacija, stimulacijaRucno, kredit, ustegPrehrane, odbici, ostaliOdbici, dodaciUkupno, isplata,
   };
@@ -1281,7 +1283,8 @@ const obracunMjesecaMontazaDE = (zaposlenik, mjesec, db) => {
   const ocinskiSati = satiIzostanka("ocinski");
   const roditeljskiSati = satiIzostanka("roditeljski");
   const dopustSati = satiIzostanka("placeniDopust");
-  return { zaposlenik, uHR, sati, neto, isplata: uHR ? neto : 0, brojDana: dani.length, dani, godisnjiSati, bolovanjeSati, ocinskiSati, roditeljskiSati, dopustSati };
+  const neplaceniDopustSati = satiIzostanka("neplaceniDopust"); // samo za "Ukupno sati" (fond) na ispisu — ne plaća se
+  return { zaposlenik, uHR, sati, neto, isplata: uHR ? neto : 0, brojDana: dani.length, dani, godisnjiSati, bolovanjeSati, ocinskiSati, roditeljskiSati, dopustSati, neplaceniDopustSati };
 };
 // Nulti redak obračuna u obliku koji očekuju tablica i A4 ispis (ObracunPlacaPrintModal): za skupine koje nemaju formulu plaće
 // (vanjski suradnik, Montaža DE) preostaje popuniti samo sate, iznos i isplatu.
@@ -22842,7 +22845,7 @@ function ObracunPlacaTab({ db, update, showToast, mozeMijenjati = true, mojId })
   // Isti oblik retka kao Radiona, da se za ispis (A4 PDF) koristi isti obrazac: sati iz evidencije i neto iznos kao iznos i isplata.
   const montazaDEKaoRadiona = useMemo(() => redoviMontazaDE.map((r) => ({
     ...PRAZAN_REDAK_OBRACUNA, zaposlenik: r.zaposlenik, brojDana: r.brojDana, dani: r.dani, satiEvidencija: r.sati,
-    godisnjiSati: r.godisnjiSati, bolovanjeSati: r.bolovanjeSati, ocinskiSati: r.ocinskiSati, roditeljskiSati: r.roditeljskiSati, dopustSati: r.dopustSati,
+    godisnjiSati: r.godisnjiSati, bolovanjeSati: r.bolovanjeSati, ocinskiSati: r.ocinskiSati, roditeljskiSati: r.roditeljskiSati, dopustSati: r.dopustSati, neplaceniDopustSati: r.neplaceniDopustSati,
     redovni: r.sati, redovniPrikaz: r.sati, iznosRedovni: r.neto, putni: 0, dodaciUkupno: 0, ukupno: r.neto, isplata: r.neto,
   })), [redoviMontazaDE]);
 
@@ -23415,9 +23418,12 @@ function ObracunPlacaPrintModal({ redovi, naslovGrupe, mjesec, db, onClose, nasl
   const [prikaziTerenHRKvacica, setPrikaziTerenHRKvacica] = useState(false);
   const [gmesec, gg] = mjesec.split("-");
 
-  const radniSati = (r) => r.redovniPrikaz ?? r.redovni; // manjak do 1 h bez čega ga namiriti prikazuje se kao puni fond
+  const radniSati = (r) => r.redovniPrikaz ?? r.redovni; // manjak do 1 h bez čega ga namiriti i skinuti sati prikazuju se kao puni fond
   const boSati = (r) => r.bolovanjeSati + r.ocinskiSati + r.roditeljskiSati;
-  const ukupnoSati = (r) => radniSati(r) + r.prekovremeni + r.praznikSati + r.dopustSati + r.godisnjiSati + boSati(r);
+  // Neplaćeni dopust ulazi u "Ukupno sati" da se fond popuni (Sara, 8.12.2026.), ali se ne plaća; stupac "ND sati" vidi se samo kad ga netko ima.
+  const ndSati = (r) => Number(r.neplaceniDopustSati) || 0;
+  const imaNd = redovi.some((r) => ndSati(r) > 0);
+  const ukupnoSati = (r) => radniSati(r) + r.prekovremeni + r.praznikSati + r.dopustSati + r.godisnjiSati + boSati(r) + ndSati(r);
   // Ostali odbici (npr. radna odjeća) umanjuju „Ukupno fond sati €" — na ispisu nema zasebnog stupca (knjigovodstvo); ISPLATA je ista.
   const fondEur = (r) => r.iznosRedovni + r.iznosNerad - r.ostaliOdbici;
   const ukupnoPdf = (r) => r.stimulacija + r.dodatakStaz + fondEur(r) + r.iznosPrekovremeni;
@@ -23441,6 +23447,7 @@ function ObracunPlacaPrintModal({ redovi, naslovGrupe, mjesec, db, onClose, nasl
     { naslov: "Plaćeni dopust", v: (r) => r.dopustSati.toFixed(0) },
     { naslov: "GO sati", v: (r) => r.godisnjiSati.toFixed(0) },
     { naslov: "BO sati", v: (r) => boSati(r).toFixed(0) },
+    { naslov: "ND sati (neplaćeno)", v: (r) => ndSati(r).toFixed(0), uvjet: imaNd },
     { naslov: "Ukupno sati", v: (r) => sat(ukupnoSati(r)), podebljano: true },
     { naslov: "Stimulacija €", v: (r) => eur(r.stimulacija) },
     { naslov: "Dodatak na staž €", v: (r) => eur(r.dodatakStaz) },
