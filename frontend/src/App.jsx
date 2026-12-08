@@ -44,6 +44,7 @@ import { jeAvans, vrijednostNarudzbe, stanjeAvansaProjekta, prijedlogOdbitka, op
 import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, napraviExcelRazduzenja, rokZakljucavanja, MJESECI as MJESECI_RAZDUZENJA } from "./razduzenje";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
+import { odjeljciTransporta, sazetakUpitaTransporta, napraviPdfUpitaTransporta } from "./pdfUpitaTransporta";
 // Tekst poruke za odbijeno spremanje (pročita { error } iz odgovora poslužitelja).
 const porukaNeuspjelogSpremanja = async (res, opca) => porukaZaStatus(res.status, (await res.json().catch(() => ({})))?.error, opca);
 // PDF dokumenta u zajedničku mapu na Z: (backend/dokumenti-z.js → most). Ime i mapu određuje poslužitelj iz zapisa u bazi, pa se šalje tek
@@ -1607,7 +1608,7 @@ const uskladiSatSPosluziteljem = async () => {
 
 const STATUS_TONE = {
   "Nacrt": "muted", "Ponuda": "muted", "Planiran": "muted", "Nismo nudili": "muted", "Revizija": "muted",
-  "Poslano": "info", "Poslana": "info", "Odobren": "info",
+  "Poslano": "info", "Poslana": "info", "Poslan": "info", "Odobren": "info",
   "Djelomično primljeno": "warning", "U izradi": "warning", "Montaža": "warning",
   "U tijeku": "warning", "Pauziran": "warning", "Djelomično plaćeno": "warning",
   "Primljeno": "success", "Prevezeno": "success", "Završen": "success", "Arhiviran": "muted", "Prihvaćena": "success", "Plaćeno": "success",
@@ -18215,7 +18216,7 @@ function TransportPrintModal({ tip, d, db, onClose }) {
   const prijevoznik = (db.dobavljaci || []).find((x) => x.id === d.prijevoznikId);
   const jeNarudzba = tip === "Narudžba";
   const red = (naziv, v) => (v ? <li style={{ marginBottom: 2 }}>{naziv}: <strong>{v}</strong></li> : null);
-  const posebni = [d.rampa ? "Istovarna rampa" : "", d.megaSleper ? "Mega šleper" : ""].filter(Boolean);
+  const o = odjeljciTransporta(d, fmtDate); // isti sadržaj kao PDF upita za privitak e-pošte (pdfUpitaTransporta.js)
   const naslov = jeNarudzba ? "NARUDŽBA ZA TRANSPORT" : "UPIT ZA TRANSPORT";
   return (
     <Modal wide title={`Pregled za ispis — ${tip} za transport ${d.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn><Btn variant="primary" icon={Save} onClick={() => ispisPdf(`${naslov} ${d.broj}`)}>Ispis / Spremi kao PDF</Btn></>}>
@@ -18246,40 +18247,17 @@ function TransportPrintModal({ tip, d, db, onClose }) {
           <div>Poštovani,</div>
           <div style={{ margin: "8px 0 12px" }}>{jeNarudzba ? "Temeljem Vaše ponude naručujemo sljedeći transport:" : "Molim ponudu za sljedeći transport:"}</div>
 
-          <div style={{ fontWeight: 700, marginBottom: 3 }}>Utovar:</div>
-          <ul style={{ margin: "0 0 12px 18px", padding: 0 }}>
-            {red("Tvrtka utovara", d.utovarTvrtka)}
-            {red("Adresa utovara", d.utovarAdresa)}
-            {red("Datum utovara", d.utovarDatum ? fmtDate(d.utovarDatum) : "")}
-            {red("Vrijeme utovara", d.utovarVrijeme)}
-            {red("Teret", d.teret)}
-            {red("Težina", d.tezina ? `${d.tezina} kg` : "")}
-            {red(d.prostorVrsta === "palete" ? "Veličina paleta i količina" : "Potreban utovarni prostor", d.prostor)}
-          </ul>
+          {[["Utovar:", o.utovar, true], ["Istovar:", o.istovar, true], ["Kontakt na gradilištu:", o.kontakt, false]].filter(([, redovi, uvijek]) => uvijek || redovi.length > 0).map(([naslovOdjeljka, redovi]) => (
+            <React.Fragment key={naslovOdjeljka}>
+              <div style={{ fontWeight: 700, marginBottom: 3 }}>{naslovOdjeljka}</div>
+              <ul style={{ margin: "0 0 12px 18px", padding: 0 }}>{redovi.map(([naziv, v]) => <React.Fragment key={naziv}>{red(naziv, v)}</React.Fragment>)}</ul>
+            </React.Fragment>
+          ))}
 
-          <div style={{ fontWeight: 700, marginBottom: 3 }}>Istovar:</div>
-          <ul style={{ margin: "0 0 12px 18px", padding: 0 }}>
-            {red("Tvrtka istovara", d.istovarTvrtka)}
-            {red("Mjesto istovara", d.istovarMjesto)}
-            {red("Datum istovara", d.istovarDatum ? fmtDate(d.istovarDatum) : "")}
-            {red("Vrijeme istovara", d.istovarVrijeme)}
-          </ul>
-
-          {(d.kontaktOsoba || d.kontaktEmail || d.kontaktTelefon) && (
-            <>
-              <div style={{ fontWeight: 700, marginBottom: 3 }}>Kontakt na gradilištu:</div>
-              <ul style={{ margin: "0 0 12px 18px", padding: 0 }}>
-                {red("Osoba", d.kontaktOsoba)}
-                {red("E-mail", d.kontaktEmail)}
-                {red("Kontakt", d.kontaktTelefon)}
-              </ul>
-            </>
-          )}
-
-          {posebni.length > 0 && (
+          {o.posebni.length > 0 && (
             <>
               <div style={{ fontWeight: 700, marginBottom: 3 }}>Posebni zahtjevi:</div>
-              <ul style={{ margin: "0 0 12px 18px", padding: 0 }}>{posebni.map((p) => <li key={p} style={{ marginBottom: 2 }}>{p}</li>)}</ul>
+              <ul style={{ margin: "0 0 12px 18px", padding: 0 }}>{o.posebni.map((p) => <li key={p} style={{ marginBottom: 2 }}>{p}</li>)}</ul>
             </>
           )}
           {d.napomena && <div style={{ marginBottom: 12, whiteSpace: "pre-wrap" }}><strong>Napomena:</strong> {d.napomena}</div>}
@@ -18308,7 +18286,9 @@ function UpitTransportaPonudeModal({ upit, db, update, showToast, mojId, onClose
   const prijevoznici = sviPrijevoznici.length ? sviPrijevoznici : db.dobavljaci;
   const azuriraj = (patch) => update("upitiTransporta", db.upitiTransporta.map((u) => (u.id === upit.id ? { ...u, ...patch } : u)));
   const azurirajPonudu = (id, patch) => azuriraj({ ponude: ponude.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
-  const dodaj = () => azuriraj({ ponude: [...ponude, { id: uid("tp"), dobavljacId: prijevoznici[0]?.id || "", cijena: "", napomena: "" }] });
+  // nova ponuda predlaže prvog prijevoznika kojem je upit poslan, a još nema ponudu
+  const sljedeciPrijevoznik = () => (upit.poslano || []).map((p) => p.dobavljacId).find((id) => !ponude.some((x) => x.dobavljacId === id) && prijevoznici.some((d) => d.id === id)) || prijevoznici[0]?.id || "";
+  const dodaj = () => azuriraj({ ponude: [...ponude, { id: uid("tp"), dobavljacId: sljedeciPrijevoznik(), cijena: "", napomena: "" }] });
   const obrisi = (id) => azuriraj({ ponude: ponude.filter((p) => p.id !== id), odabranaPonudaId: upit.odabranaPonudaId === id ? null : upit.odabranaPonudaId });
   const cijene = ponude.map((p) => Number(p.cijena)).filter((c) => c > 0);
   const najnizi = cijene.length ? Math.min(...cijene) : null;
@@ -18357,6 +18337,90 @@ function UpitTransportaPonudeModal({ upit, db, update, showToast, mojId, onClose
   );
 }
 
+// Slanje upita za transport prijevoznicima (kao SlanjeUpitaModal za materijal): jedna poruka (.eml) s PDF-om upita u privitku, adrese odabranih
+// prijevoznika u skrivenoj kopiji (Bcc); Outlook je otvara kao neposlanu skicu. PDF ide i u Upiti\Upiti za transport na Z:, a upit pamti
+// kome je i kada pripremljen (poslano[]) te iz "Priprema" prelazi u "Poslan".
+function SlanjeUpitaTransportaModal({ upit, db, update, showToast, posiljatelj, onClose }) {
+  const sviPrijevoznici = db.dobavljaci.filter((d) => d.prijevoznik);
+  const [samoPrijevoznici, setSamoPrijevoznici] = useState(sviPrijevoznici.length > 0);
+  const [trazi, setTrazi] = useState("");
+  const [odabrani, setOdabrani] = useState(() => new Set());
+  const t = db.postavkeTvrtke || {};
+  const [naslov, setNaslov] = useState(`Upit za transport ${upit.broj}${t.naziv ? ` — ${t.naziv}` : ""}`);
+  const [tekst, setTekst] = useState(() => {
+    const sazetak = sazetakUpitaTransporta(upit, fmtDate);
+    return `Poštovani,\n\nu privitku Vam šaljemo upit za transport br. ${upit.broj}.\n${sazetak.length ? `${sazetak.join("\n")}\n` : ""}Molimo Vas da nam dostavite ponudu s cijenom.\n\nZa sve dodatne informacije stojimo Vam na raspolaganju.\n\n${potpisEmail(posiljatelj, t)}`;
+  });
+  const [radim, setRadim] = useState(false);
+  const adrese = (d) => String(d.email || "").split(/[;,\s]+/).filter((x) => x.includes("@"));
+  const poslano = new Map((upit.poslano || []).map((p) => [p.dobavljacId, p.datum]));
+  const izradio = (db.zaposlenici || []).find((z) => z.id === upit.izradioId);
+  const izradioIme = izradio ? `${izradio.ime} ${izradio.prezime}` : "";
+  const popis = (samoPrijevoznici ? sviPrijevoznici : db.dobavljaci)
+    .filter((d) => !trazi.trim() || `${d.naziv || ""} ${d.vrsta || ""}`.toLowerCase().includes(trazi.trim().toLowerCase()))
+    .sort((a, b) => (a.naziv || "").localeCompare(b.naziv || "", "hr"));
+  const oznaciSveUPrikazu = (oznaci) => setOdabrani((prev) => { const n = new Set(prev); popis.filter((d) => adrese(d).length).forEach((d) => (oznaci ? n.add(d.id) : n.delete(d.id))); return n; });
+  const prebaci = (id) => setOdabrani((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const ciljevi = db.dobavljaci.filter((d) => odabrani.has(d.id) && adrese(d).length);
+  const pripremi = async () => {
+    if (!ciljevi.length) { showToast("Odaberi barem jednog prijevoznika s e-mail adresom."); return; }
+    setRadim(true);
+    try {
+      const pdf = await napraviPdfUpitaTransporta({ d: upit, tvrtka: t, izradioIme, fmtDatum: fmtDate });
+      const skriveni = [...new Set(ciljevi.flatMap((d) => adrese(d).map((a) => a.toLowerCase())))];
+      const imePdfa = `UPIT ZA TRANSPORT ${upit.broj}.pdf`;
+      preuzmiDatoteku(napraviEml({ skriveni, naslov, tekst, pdf, imePdfa }), `Upit_za_transport_${upit.broj}.eml`.replace(/[^A-Za-z0-9._-]+/g, "_"));
+      // Isti PDF ide u Upiti\Upiti za transport na Z:; ako je već tamo (upit poslan i drugim prijevoznicima), ne prepisuje se.
+      const z = await posaljiPdfNaZ("upitTransport", upit.id, pdf);
+      const datum = todayISO();
+      const noviPoslano = [...(upit.poslano || []).filter((p) => !ciljevi.some((d) => d.id === p.dobavljacId)), ...ciljevi.map((d) => ({ dobavljacId: d.id, datum }))];
+      update("upitiTransporta", (db.upitiTransporta || []).map((u) => (u.id === upit.id ? { ...u, poslano: noviPoslano, status: (u.status || "Priprema") === "Priprema" ? "Poslan" : u.status } : u)));
+      showToast(`Pripremljena je jedna poruka za ${ciljevi.length} prijevoznika (skrivena kopija). Otvori je iz preuzimanja (dvoklik), provjeri i klikni Pošalji u Outlooku.${z.ok ? " PDF upita ide u mapu Upiti za transport na Z:." : ` PDF upita NIJE spremljen na Z: — ${z.greska}.`}`, 9000);
+      onClose();
+    } catch (e) {
+      console.error(e);
+      showToast("Greška pri izradi PDF-a ili poruke.");
+    } finally {
+      setRadim(false);
+    }
+  };
+  return (
+    <Modal wide title={`Pošalji upit ${upit.broj} prijevoznicima`} onClose={onClose}
+      footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Mail} onClick={pripremi} disabled={radim || ciljevi.length === 0}>{radim ? "Pripremam…" : `Pripremi poruku u Outlooku (${ciljevi.length} prijevoznika)`}</Btn></>}>
+      <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>Priprema se jedna poruka s priloženim PDF-om upita; adrese svih odabranih prijevoznika idu u skrivenu kopiju (Bcc), pa ne vide jedni druge. Preuzetu datoteku otvori dvoklikom — Outlook je otvara kao neposlanu skicu, a ti provjeriš i klikneš „Pošalji“.</p>
+      {sviPrijevoznici.length === 0 && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 8 }}>Nijedan dobavljač nije označen kao "Prijevoznik" (Partneri → Dobavljači) — nudi se cijeli popis dobavljača.</div>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+        {sviPrijevoznici.length > 0 && (
+          <select className="select" aria-label="Koji dobavljači" style={{ width: 220 }} value={samoPrijevoznici ? "prijevoznici" : "svi"} onChange={(e) => setSamoPrijevoznici(e.target.value === "prijevoznici")}>
+            <option value="prijevoznici">Prijevoznici ({sviPrijevoznici.length})</option>
+            <option value="svi">Svi dobavljači ({db.dobavljaci.length})</option>
+          </select>
+        )}
+        <input className="input" placeholder="Traži prijevoznika…" value={trazi} onChange={(e) => setTrazi(e.target.value)} style={{ flex: 1, minWidth: 160 }} />
+        <Btn size="sm" variant="ghost" onClick={() => oznaciSveUPrikazu(true)}>Označi sve u prikazu</Btn>
+        <Btn size="sm" variant="ghost" onClick={() => oznaciSveUPrikazu(false)}>Poništi u prikazu</Btn>
+      </div>
+      <div className="card" style={{ maxHeight: 280, overflowY: "auto", padding: 4 }}>
+        {popis.length === 0 ? <EmptyState text="Nema prijevoznika." /> : popis.map((d) => {
+          const a = adrese(d);
+          return (
+            <label key={d.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "5px 8px", fontSize: 13, cursor: a.length ? "pointer" : "not-allowed", opacity: a.length ? 1 : 0.55 }}>
+              <input type="checkbox" disabled={!a.length} checked={odabrani.has(d.id)} onChange={() => prebaci(d.id)} />
+              <span style={{ flex: 1, minWidth: 0 }}>{d.naziv}</span>
+              <span className="f-mono" style={{ fontSize: 11.5, color: a.length ? "var(--ink-soft)" : "var(--rust)" }}>{a.length ? a.join(", ") : "nema e-mail adrese"}</span>
+              {poslano.get(d.id) && <span style={{ fontSize: 11, color: "var(--green)", whiteSpace: "nowrap" }}>pripremljeno {fmtDate(poslano.get(d.id))}</span>}
+            </label>
+          );
+        })}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 8, marginTop: 12 }}>
+        <Field label="Naslov poruke"><input className="input" value={naslov} onChange={(e) => setNaslov(e.target.value)} /></Field>
+        <Field label="Tekst poruke (potpis je prilagođen osobi koja šalje — ime, GSM i e-mail iz Zaposlenika)"><textarea className="textarea" rows={14} value={tekst} onChange={(e) => setTekst(e.target.value)} /></Field>
+      </div>
+    </Modal>
+  );
+}
+
 function TransportiPage({ db, update, showToast, mojaPozicija, mojId, pocetniTab, ocistiTab }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "transporti");
   const [tab, setTab] = useState(() => (pocetniTab && dozvKartice.some((k) => k.key === pocetniTab) ? pocetniTab : (dozvKartice[0]?.key || "upiti")));
@@ -18366,6 +18430,7 @@ function TransportiPage({ db, update, showToast, mojaPozicija, mojId, pocetniTab
   const mozeNarudzbe = dozvolaZaKarticu(mojaPozicija, "transporti", "narudzbe").izmjene;
   const [forma, setForma] = useState(null); // { vrsta: "upit"|"narudzba", f }
   const [ponudeZa, setPonudeZa] = useState(null);
+  const [slanjeZa, setSlanjeZa] = useState(null); // id upita koji se šalje prijevoznicima
   const [print, setPrint] = useState(null); // { tip, d }
   const [cmrForma, setCmrForma] = useState(null);
   const [printCmr, setPrintCmr] = useState(null);
@@ -18398,7 +18463,7 @@ function TransportiPage({ db, update, showToast, mojaPozicija, mojId, pocetniTab
     update("narudzbeTransporta", narudzbe.filter((x) => x.id !== n.id));
     // upit iz kojeg je narudžba nastala ponovno se otvara, da se može izabrati druga ponuda
     const u = upiti.find((x) => x.narudzbaId === n.id);
-    if (u) update("upitiTransporta", upiti.map((x) => (x.id === u.id ? { ...x, narudzbaId: null, status: "Priprema" } : x)));
+    if (u) update("upitiTransporta", upiti.map((x) => (x.id === u.id ? { ...x, narudzbaId: null, status: (x.poslano || []).length ? "Poslan" : "Priprema" } : x)));
   }, `narudžbu ${n.broj}`);
   const promijeniStatus = (n, status) => update("narudzbeTransporta", narudzbe.map((x) => (x.id === n.id ? { ...x, status } : x)));
 
@@ -18452,8 +18517,9 @@ function TransportiPage({ db, update, showToast, mojaPozicija, mojId, pocetniTab
             { key: "relacija", label: "Istovar", render: (r) => <div>{r.istovarTvrtka || "—"}<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{relacija(r)}</div></div> },
             { key: "utovar", label: "Utovar", render: (r) => (r.utovarDatum ? fmtDate(r.utovarDatum) : "—") },
             { key: "ponude", label: "Ponude", render: (r) => <span className="f-mono">{(r.ponude || []).length}</span> },
-            { key: "status", label: "Status", render: (r) => <Badge status={r.status || "Priprema"} /> },
+            { key: "status", label: "Status", render: (r) => <div><Badge status={r.status || "Priprema"} />{(r.poslano || []).length > 0 && <div style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>{r.poslano.length} prijevozn. · {fmtDate(r.poslano.map((p) => p.datum).sort().slice(-1)[0])}</div>}</div> },
             { key: "pdf", label: "", render: (r) => <Btn size="sm" icon={Eye} onClick={() => setPrint({ tip: "Upit", d: r })}>PDF upita</Btn> },
+            ...(mozeUpite ? [{ key: "posalji", label: "", render: (r) => (r.narudzbaId ? null : <Btn size="sm" variant="ghost" icon={Mail} onClick={() => setSlanjeZa(r.id)}>Pošalji prijevoznicima</Btn>) }] : []),
             { key: "ponudeBtn", label: "", render: (r) => <Btn size="sm" variant="ghost" onClick={() => setPonudeZa(r.id)}>{r.narudzbaId ? "Ponude" : "Ponude / narudžba"}</Btn> },
           ]}
         />
@@ -18508,6 +18574,7 @@ function TransportiPage({ db, update, showToast, mojaPozicija, mojId, pocetniTab
         </Modal>
       )}
       {ponudeZa && upiti.find((u) => u.id === ponudeZa) && <UpitTransportaPonudeModal upit={upiti.find((u) => u.id === ponudeZa)} db={db} update={update} showToast={showToast} mojId={mojId} onClose={() => setPonudeZa(null)} />}
+      {slanjeZa && upiti.find((u) => u.id === slanjeZa) && <SlanjeUpitaTransportaModal upit={upiti.find((u) => u.id === slanjeZa)} db={db} update={update} showToast={showToast} posiljatelj={db.zaposlenici.find((z) => z.id === mojId)} onClose={() => setSlanjeZa(null)} />}
       {print && <TransportPrintModal tip={print.tip} d={print.d} db={db} onClose={() => setPrint(null)} />}
       {cmrForma && <CmrFormModal db={db} pocetni={cmrForma.pocetni} onSpremi={spremiCmr} onClose={() => setCmrForma(null)} />}
       {printCmr && <CmrPrintModal cmr={printCmr} db={db} showToast={showToast} onClose={() => setPrintCmr(null)} />}
