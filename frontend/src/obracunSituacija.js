@@ -1,0 +1,200 @@
+// Obračun po situacijama (Aufmaß / Abrechnung) za projekte koji se kupcu naplaćuju po obračunskim listovima (njemački kupci i sl.).
+// Zamjenjuje Excel "<RN>_Aufmaß, Abrechnungsblatt.xls" u mapi projekta: ugovor (pozicije s jediničnim cijenama), Nachträge i obračunski
+// listovi I, II, III … s KUMULATIVNIM količinama i % gotovosti. Iznos računa = ukupno ovog lista − ukupno prethodnog ("Bis jetzt fakturiert").
+// Čiste funkcije (testiraju se bez preglednika); podaci se spremaju na poslužitelju (backend/obracun.js), PDF radi pdfObracuna.js.
+//
+// Oblik dokumenta:
+//   { zaglavlje: [{ oznaka: "BV:", tekst }], auftraggeber, napomena,
+//     grupe: [{ id, naziv, vrsta: "ugovor" | "nachtrag", broj, datum, popustPct, stavke: [{ id, tip: "stavka" | "naslov", pozicija, opis, jm, cijena, kolicina }] }],
+//     listovi: [{ id, rb, datum, konacni, status, datumPotvrde, racunBroj, racunDatum, racunIznos, napomena, redovi: { [stavkaId]: [{ kolicina, posto, dodatak }] }, snimka }] }
+// "kolicina" na stavci grupe = ugovorena količina; na redu lista = obračunata (kumulativno do tog lista). posto = Fertig % (0–100).
+// Fakturirani list nosi "snimku" (izračunate linije i zbrojeve u trenutku fakturiranja) — kasnija promjena cijene u ugovoru ga ne mijenja —
+// i stvarni iznos računa (racunIznos); "Bis jetzt fakturiert" sljedećeg lista računa se iz stvarno fakturiranog, ne iz izračuna.
+
+// Zaokruživanje na cent kao u Excelu (pola od nule): 1,005 → 1,01; -1,005 → -1,01 (izbjegava grešku binarnog zapisa 1,005 × 100 = 100,4999…).
+export const r2 = (n) => { const x = Number(n) || 0; const a = Math.abs(x); if (a >= 1e15) return x; if (a < 1e-6) return 0; return Math.sign(x) * Number(`${Math.round(Number(`${a}e2`))}e-2`); };
+const broj = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+export const noviId = (prefiks = "ob") => `${prefiks}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+export const STATUSI_LISTA = [
+  { key: "nacrt", naziv: "Nacrt", boja: "var(--ink-soft)" },
+  { key: "poslano", naziv: "Poslano kupcu", boja: "var(--steel)" },
+  { key: "potvrdjeno", naziv: "Potvrđeno", boja: "var(--green)" },
+  { key: "fakturirano", naziv: "Fakturirano", boja: "var(--ink)" },
+];
+export const nazivStatusa = (k) => STATUSI_LISTA.find((s) => s.key === k)?.naziv || "Nacrt";
+
+export function rimski(n) {
+  let x = Math.floor(broj(n));
+  if (x <= 0) return "";
+  const t = [[1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"], [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]];
+  let out = "";
+  for (const [v, s] of t) while (x >= v) { out += s; x -= v; }
+  return out;
+}
+
+// Novi, prazan obračun za projekt: zaglavlje kao u dosadašnjim Excelima (BV, broj narudžbe kupca, vrsta radova) i glavni ugovor bez stavki.
+export function prazanObracun({ projekt, kupac } = {}) {
+  return {
+    zaglavlje: [
+      { oznaka: "BV:", tekst: String(projekt?.naziv || "") },
+      { oznaka: "Auftrags-Nr.:", tekst: "" },
+      { oznaka: "Gewerk:", tekst: "" },
+    ],
+    auftraggeber: String(kupac?.naziv || ""),
+    napomena: "",
+    grupe: [{ id: noviId("gr"), naziv: "Hauptauftrag", vrsta: "ugovor", broj: "", datum: "", popustPct: 0, stavke: [] }],
+    listovi: [],
+  };
+}
+
+export const sveStavke = (obracun) => (obracun?.grupe || []).flatMap((g) => (g.stavke || []).filter((s) => s.tip !== "naslov").map((s) => ({ ...s, grupaId: g.id })));
+
+// Ugovoreno po grupi: bruto = Σ zaokruženo(količina × cijena), popust = bruto × popust %, neto = bruto − popust.
+export function ugovorObracuna(obracun) {
+  const grupe = (obracun?.grupe || []).map((g) => {
+    const bruto = r2((g.stavke || []).filter((s) => s.tip !== "naslov").reduce((a, s) => a + r2(broj(s.kolicina) * broj(s.cijena)), 0));
+    const popust = r2(bruto * broj(g.popustPct) / 100);
+    return { id: g.id, naziv: g.naziv, vrsta: g.vrsta, broj: g.broj, datum: g.datum, popustPct: broj(g.popustPct), bruto, popust, neto: r2(bruto - popust) };
+  });
+  const z = (k) => r2(grupe.reduce((a, g) => a + g[k], 0));
+  return { grupe, bruto: z("bruto"), popust: z("popust"), neto: z("neto") };
+}
+
+const poRb = (listovi) => [...(listovi || [])].sort((a, b) => broj(a.rb) - broj(b.rb));
+export const sortiraniListovi = (obracun) => poRb(obracun?.listovi);
+export const prethodniList = (obracun, list) => poRb(obracun?.listovi).filter((l) => broj(l.rb) < broj(list?.rb)).slice(-1)[0] || null;
+
+// Izračun jednog lista: po grupi linije (svaki red stavke = jedna linija: količina × E.P. × Fertig %), zbroj grupe, ukupno (kumulativno),
+// prethodno (ukupno prethodnog lista) i iznos ovog računa. Stavka bez redova daje jednu nultu liniju (kao u Excelu — vidi se cijeli ugovor).
+// Iznos linije se ne zaokružuje (kao u obračunskom listu); zaokružuju se zbrojevi, a iznos računa je razlika zaokruženih zbrojeva.
+export function izracunLista(obracun, list) {
+  if (list?.snimka && list.status === "fakturirano") return list.snimka;
+  const redovi = list?.redovi || {};
+  const grupe = (obracun?.grupe || []).map((g) => {
+    const linije = [];
+    (g.stavke || []).forEach((s) => {
+      if (s.tip === "naslov") { linije.push({ tip: "naslov", pozicija: s.pozicija || "", opis: s.opis || "" }); return; }
+      const r = Array.isArray(redovi[s.id]) && redovi[s.id].length ? redovi[s.id] : [{ kolicina: 0, posto: 0, dodatak: "" }];
+      r.forEach((red, i) => {
+        const kolicina = broj(red.kolicina), posto = broj(red.posto), cijena = broj(s.cijena);
+        linije.push({ tip: "stavka", stavkaId: s.id, prvi: i === 0, pozicija: s.pozicija || "", opis: s.opis || "", dodatak: red.dodatak || "", jm: s.jm || "", cijena, kolicina, posto, iznos: kolicina * cijena * posto / 100, ugovorKol: broj(s.kolicina) });
+      });
+    });
+    const zbroj = r2(linije.reduce((a, l) => a + (l.iznos || 0), 0));
+    return { id: g.id, naziv: g.naziv || "", vrsta: g.vrsta, linije, zbroj };
+  });
+  const ukupno = r2(grupe.reduce((a, g) => a + g.zbroj, 0));
+  const prev = prethodniList(obracun, list);
+  const prethodno = prev ? kumulativnoFakturirano(obracun, prev) : 0;
+  return { grupe, ukupno, prethodno, iznos: r2(ukupno - prethodno) };
+}
+
+// "Bis jetzt fakturiert" nakon lista: kod fakturiranog lista = njegovo "prethodno" + STVARNI iznos računa (racunIznos, upisan pri fakturiranju;
+// može se razlikovati od izračuna, npr. ispravljeni račun), inače ukupno lista (pretpostavka da će se fakturirati kako je izračunato).
+export function kumulativnoFakturirano(obracun, list) {
+  const iz = izracunLista(obracun, list);
+  if (list?.status !== "fakturirano") return iz.ukupno;
+  const racun = Number(list.racunIznos);
+  return r2(iz.prethodno + (list.racunIznos !== undefined && list.racunIznos !== "" && Number.isFinite(racun) ? racun : iz.iznos));
+}
+
+// Snimka za fakturirani list (sve što PDF i zbrojevi trebaju, bez veze na trenutne cijene ugovora).
+export const snimkaLista = (obracun, list) => JSON.parse(JSON.stringify(izracunLista(obracun, { ...list, snimka: null, status: "nacrt" })));
+
+// Obračunata količina stavke na listu: Σ količina × % (npr. 8 kom × 80 % + 42 kom × 95 %) — za usporedbu s ugovorom gleda se samo količina.
+export const kolicinaNaListu = (list, stavkaId) => r2((list?.redovi?.[stavkaId] || []).reduce((a, r) => a + broj(r.kolicina), 0));
+
+// Novi list kopira redove zadnjeg lista (kumulativno: sljedeći obračun kreće od dosadašnjeg stanja), redni broj +1, status nacrt.
+export function noviList(obracun, datum) {
+  const listovi = poRb(obracun?.listovi);
+  const zadnji = listovi.slice(-1)[0];
+  const redovi = zadnji ? JSON.parse(JSON.stringify(zadnji.redovi || {})) : {};
+  return { id: noviId("ls"), rb: (zadnji ? broj(zadnji.rb) : 0) + 1, datum: datum || "", konacni: false, status: "nacrt", datumPotvrde: "", racunBroj: "", racunDatum: "", napomena: "", redovi };
+}
+
+// Prijelaz statusa lista. Fakturirano zamrzava snimku; povratak s fakturiranog briše snimku. Vraća novi list ili { greska }.
+export function promijeniStatus(obracun, list, status, dodatno = {}) {
+  if (!STATUSI_LISTA.some((s) => s.key === status)) return { greska: "Nepoznat status." };
+  const novi = { ...list, ...dodatno, status };
+  if (status === "fakturirano") {
+    if (!String(novi.racunBroj || "").trim()) return { greska: "Upišite broj računa." };
+    const prev = prethodniList(obracun, list);
+    if (prev && prev.status !== "fakturirano") return { greska: `Najprije označite fakturiranim list ${rimski(prev.rb)}.` };
+    novi.snimka = snimkaLista(obracun, list);
+    const upisano = dodatno.racunIznos;
+    novi.racunIznos = upisano === undefined || upisano === "" || !Number.isFinite(Number(upisano)) ? novi.snimka.iznos : r2(upisano);
+  } else {
+    const kasniji = poRb(obracun?.listovi).filter((l) => broj(l.rb) > broj(list.rb) && l.status === "fakturirano");
+    if (list.status === "fakturirano" && kasniji.length) return { greska: `List ${rimski(kasniji[0].rb)} je već fakturiran — vratite najprije njega.` };
+    delete novi.snimka;
+    delete novi.racunIznos;
+  }
+  return { list: novi };
+}
+
+// Pregled obračuna: naručeno (ugovor + Nachträge, nakon popusta), obračunato i fakturirano kumulativno, upozorenja.
+export function sazetakObracuna(obracun) {
+  const ugovor = ugovorObracuna(obracun);
+  const listovi = poRb(obracun?.listovi);
+  const zadnji = listovi.slice(-1)[0] || null;
+  const zadnjiFakt = listovi.filter((l) => l.status === "fakturirano").slice(-1)[0] || null;
+  const obracunato = zadnji ? izracunLista(obracun, zadnji).ukupno : 0;
+  const fakturirano = zadnjiFakt ? kumulativnoFakturirano(obracun, zadnjiFakt) : 0;
+  const upozorenja = [];
+  if (zadnji) {
+    (obracun.grupe || []).filter((g) => g.vrsta === "nachtrag").forEach((g) => {
+      const stavke = (g.stavke || []).filter((s) => s.tip !== "naslov");
+      if (stavke.length && stavke.every((s) => kolicinaNaListu(zadnji, s.id) === 0)) upozorenja.push({ vrsta: "nachtrag", tekst: `${g.naziv || "Nachtrag"}${g.broj ? ` (${g.broj})` : ""} je naručen, a još nije obračunat ni na jednom listu.` });
+    });
+    sveStavke(obracun).forEach((s) => {
+      const k = kolicinaNaListu(zadnji, s.id);
+      if (broj(s.kolicina) > 0 && k > broj(s.kolicina) + 1e-9) upozorenja.push({ vrsta: "vise", tekst: `${s.pozicija ? `${s.pozicija} ` : ""}${String(s.opis || "").slice(0, 60)}: obračunato ${fmtBroj(k)} ${s.jm || ""}, ugovoreno ${fmtBroj(s.kolicina)} ${s.jm || ""}.` });
+    });
+  }
+  return { ugovor, naruceno: ugovor.neto, narucenoBruto: ugovor.bruto, obracunato, fakturirano, zadnji, zadnjiFakt, brojListova: listovi.length, upozorenja };
+}
+
+const fmtBroj = (n) => (Math.round(broj(n) * 1000) / 1000).toLocaleString("hr-HR");
+
+// Broj iz teksta: "1.234,56" / "1234,56" / "1234.56" / "14 475,12 €".
+export function citajBroj(t) {
+  let s = String(t ?? "").replace(/[€\s ]/g, "").replace(/[^0-9,.-]/g, "");
+  if (!s) return 0;
+  if (s.includes(",") && s.includes(".")) s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  else if (s.includes(",")) s = s.replace(",", ".");
+  else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, "");
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+// Stavke zalijepljene iz Excela (redovi odvojeni novim retkom, stupci tabulatorom): Pozicija | Opis | JM | Količina | Jed. cijena.
+// Red bez količine i cijene postaje naslov (npr. "01.04. Treppenhäuser"). Prazni redovi i zaglavlje ("Pos", "Opis") se preskaču.
+export function stavkeIzExcela(tekst) {
+  const out = [];
+  String(tekst || "").split(/\r?\n/).forEach((linija) => {
+    if (!linija.trim()) return;
+    const c = linija.split("\t").map((x) => x.trim());
+    const [pozicija = "", opis = "", jm = "", kol = "", cij = ""] = c;
+    if (/^(pos|pozicija)\b/i.test(pozicija) && /opis|beschreibung|leistung/i.test(opis)) return;
+    if (!opis && !pozicija) return;
+    const kolicina = citajBroj(kol), cijena = citajBroj(cij);
+    if (!kol && !cij) out.push({ id: noviId("st"), tip: "naslov", pozicija, opis, jm: "", cijena: 0, kolicina: 0 });
+    else out.push({ id: noviId("st"), tip: "stavka", pozicija, opis, jm, cijena, kolicina });
+  });
+  return out;
+}
+
+// Osnovna provjera prije spremanja (poslužitelj ponavlja i oblik i granice).
+export function greskeObracuna(obracun) {
+  const g = [];
+  const ids = new Set();
+  (obracun?.grupe || []).forEach((gr) => (gr.stavke || []).forEach((s) => { if (ids.has(s.id)) g.push("Dvije stavke imaju isti id."); ids.add(s.id); }));
+  const rb = (obracun?.listovi || []).map((l) => broj(l.rb));
+  if (new Set(rb).size !== rb.length) g.push("Dva obračunska lista imaju isti redni broj.");
+  (obracun?.listovi || []).forEach((l) => Object.values(l.redovi || {}).flat().forEach((r) => { if (broj(r.posto) < 0 || broj(r.posto) > 100) g.push(`List ${rimski(l.rb)}: Fertig % mora biti između 0 i 100.`); }));
+  return [...new Set(g)];
+}
+
+// Naziv lista za ekran i PDF: "Abrechnung III" / "Schlussrechnung (Abrechnung VI)".
+export const nazivLista = (list) => (list?.konacni ? `Schlussrechnung (${rimski(list.rb)})` : `${rimski(list?.rb)}`);

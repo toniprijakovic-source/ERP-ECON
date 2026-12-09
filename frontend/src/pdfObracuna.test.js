@@ -1,0 +1,57 @@
+// Test PDF-a obračunskog lista (Aufmaßblatt / Abrechnungsblatt): naslovi, stupci, zbrojevi, "Bis jetzt fakturiert", potpisi, naziv datoteke
+// i stvarna izrada PDF-a s njemačkim slovima. Izmišljeni podaci.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { definicijaPdfObracuna, naslovPdfObracuna, nazivDatotekePdfObracuna, datumDe } from "./pdfObracuna.js";
+import { promijeniStatus } from "./obracunSituacija.js";
+
+const tekstovi = (o) => { const out = []; const obidi = (x) => { if (x == null) return; if (typeof x === "string") out.push(x); else if (Array.isArray(x)) x.forEach(obidi); else if (typeof x === "object") Object.values(x).forEach(obidi); }; obidi(o); return out.join(" | "); };
+const obracun = () => ({
+  zaglavlje: [{ oznaka: "BV:", tekst: "Musterstraße 5, 12345 Musterstadt" }, { oznaka: "Auftrags-Nr.:", tekst: "1000-2000" }],
+  auftraggeber: "Kupac Gruppe",
+  grupe: [
+    { id: "g1", naziv: "Hauptauftrag", vrsta: "ugovor", stavke: [{ id: "n", tip: "naslov", pozicija: "01.", opis: "Balkone" }, { id: "b", tip: "stavka", pozicija: "01.01", opis: "Balkon", jm: "Stk", cijena: 7240, kolicina: 50 }] },
+    { id: "g2", naziv: "Nachtrag 01", vrsta: "nachtrag", stavke: [{ id: "x", tip: "stavka", pozicija: "1.", opis: "Zusätzliche Balkone", jm: "psch", cijena: 15000, kolicina: 1 }] },
+  ],
+  listovi: [
+    { id: "l1", rb: 1, datum: "2026-09-04", status: "nacrt", redovi: { b: [{ kolicina: 10, posto: 80, dodatak: "(geliefert)" }] } },
+    { id: "l2", rb: 2, datum: "2026-11-28", status: "nacrt", konacni: true, redovi: { b: [{ kolicina: 8, posto: 80, dodatak: "(geliefert)" }, { kolicina: 42, posto: 95, dodatak: "(montiert)" }], x: [{ kolicina: 1, posto: 95 }] } },
+  ],
+});
+
+test("naslovi, datum i naziv datoteke", () => {
+  assert.equal(naslovPdfObracuna("aufmass", { rb: 3 }), "Aufmaßblatt III");
+  assert.equal(naslovPdfObracuna("abrechnung", { rb: 6, konacni: true }), "Abrechnungsblatt VI – Schlussrechnung");
+  assert.equal(datumDe("2026-12-09"), "09.12.2026");
+  assert.equal(nazivDatotekePdfObracuna("abrechnung", { rb: 2, datum: "2026-11-28" }, { sifra: "RN 170-001" }), "RN 170-001 Abrechnungsblatt II 28.11.2026.pdf");
+});
+
+test("Abrechnungsblatt: cijene, Fertig %, zbrojevi grupa, Gesamt Summe, Bis jetzt fakturiert iz stvarno fakturiranog", () => {
+  const o = obracun();
+  o.listovi[0] = promijeniStatus(o, o.listovi[0], "fakturirano", { racunBroj: "1/1/8", racunIznos: 50000 }).list;
+  const dd = definicijaPdfObracuna({ vrsta: "abrechnung", obracun: o, list: o.listovi[1], tvrtka: { naziv: "ECON d.o.o." }, projekt: { sifra: "RN 170-001" } });
+  const t = tekstovi(dd.content);
+  for (const x of ["Abrechnungsblatt II – Schlussrechnung", "Stand: 28.11.2026", "BV:", "Musterstraße 5, 12345 Musterstadt", "E.P. (€)", "Fertig (%)", "Balkon (montiert)", "95 %", "7.240,00", "Nachtrag 01", "Summe Hauptauftrag:", "Summe Nachtrag 01:", "Gesamt Summe:", "Bis jetzt fakturiert:", "50.000,00 €", "Gesamt:"]) assert.ok(t.includes(x), `nema: ${x}`);
+  const ukupno = 8 * 7240 * 0.8 + 42 * 7240 * 0.95 + 15000 * 0.95;
+  assert.ok(t.includes(`${ukupno.toLocaleString("de-DE", { minimumFractionDigits: 2 })} €`));
+  assert.ok(t.includes(`${(ukupno - 50000).toLocaleString("de-DE", { minimumFractionDigits: 2 })} €`));
+  assert.ok(!t.includes("Unterschrift"), "Abrechnung nema potpise");
+});
+
+test("Aufmaßblatt: bez cijena i zbrojeva, s potpisima; prvi list bez 'Bis jetzt'", () => {
+  const o = obracun();
+  const t = tekstovi(definicijaPdfObracuna({ vrsta: "aufmass", obracun: o, list: o.listovi[0], tvrtka: { naziv: "ECON d.o.o." }, projekt: { sifra: "RN 170-001" } }).content);
+  assert.ok(t.includes("Aufmaßblatt I") && t.includes("Unterschrift Fa. ECON d.o.o.") && t.includes("Unterschrift Kupac Gruppe"));
+  assert.ok(!t.includes("E.P. (€)") && !t.includes("Gesamt Summe") && !t.includes("7.240,00"));
+  const t1 = tekstovi(definicijaPdfObracuna({ vrsta: "abrechnung", obracun: o, list: o.listovi[0], tvrtka: {}, projekt: {} }).content);
+  assert.ok(t1.includes("Gesamt Summe:") && !t1.includes("Bis jetzt fakturiert:"));
+});
+
+test("stvarna izrada PDF-a (pdfmake) s njemačkim i hrvatskim slovima", async () => {
+  const modul = await import("pdfmake/build/pdfmake.js"); const pdfMake = modul.default || modul; const vfs = (await import("pdfmake/build/vfs_fonts.js")).default;
+  if (pdfMake.addVirtualFileSystem) pdfMake.addVirtualFileSystem(vfs); else pdfMake.vfs = vfs;
+  const o = obracun();
+  const buf = Buffer.from(await pdfMake.createPdf(definicijaPdfObracuna({ vrsta: "abrechnung", obracun: o, list: o.listovi[1], tvrtka: { naziv: "ECON d.o.o.", adresa: "Ulica 1, Čakovec" }, projekt: { sifra: "RN 170-001" } })).getBuffer());
+  assert.equal(buf.slice(0, 5).toString(), "%PDF-");
+  assert.ok(buf.length > 5000, `PDF je premalen: ${buf.length}`);
+});

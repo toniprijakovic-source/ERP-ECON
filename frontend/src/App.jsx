@@ -44,6 +44,8 @@ import { jeAvans, vrijednostNarudzbe, stanjeAvansaProjekta, prijedlogOdbitka, op
 import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, napraviExcelRazduzenja, rokZakljucavanja, MJESECI as MJESECI_RAZDUZENJA } from "./razduzenje";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
+import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna } from "./obracunSituacija";
+import { napraviPdfObracuna, nazivDatotekePdfObracuna } from "./pdfObracuna";
 import { odjeljciTransporta, sazetakUpitaTransporta, napraviPdfUpitaTransporta } from "./pdfUpitaTransporta";
 // Tekst poruke za odbijeno spremanje (pročita { error } iz odgovora poslužitelja).
 const porukaNeuspjelogSpremanja = async (res, opca) => porukaZaStatus(res.status, (await res.json().catch(() => ({})))?.error, opca);
@@ -14065,6 +14067,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
     { key: "nalozi", naziv: "Radni nalozi", broj: nalozi.length ? String(nalozi.length) : "" },
     ...(koristiNormativ ? [{ key: "spojni", naziv: "Spojni", broj: spojniRez && spojniRez.redovi.length ? `${spojniRez.redovi.length}${spojniRez.postotak != null ? ` · ${(Math.round(spojniRez.postotak * 10) / 10).toLocaleString("hr-HR")} %${spojniRez.iznadPraga ? " ⚠" : ""}` : ""}` : "" }] : []),
     ...(koristiNormativ ? [{ key: "kupaonice", naziv: "Kupaonice", broj: proizvodniBrojevi.length ? `${proizvodniBrojevi.length} PB` : "" }] : []),
+    ...(projekt.obracunSituacije ? [{ key: "obracun", naziv: "Obračun", broj: "" }] : []),
     ...(vidiZaradu ? [{ key: "zarada", naziv: "Zarada", broj: "" }] : []),
   ];
   // Zadnji otvoreni tab pamti se u pregledniku (sljedeći projekt otvara se na istom tabu).
@@ -14123,6 +14126,15 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
 
         {!koristiNormativ && <p style={{ fontSize: 12, color: "var(--ink-faint)" }}>Uključi ako se projekt obračunava po ugovorenoj cijeni €/kg (npr. tipske kupaonice) — tada se vrijednost i sati računaju iz mase, a ne unose ručno po poziciji. Pod i komplet unose se odvojeno, kao zasebne stavke narudžbenice.</p>}
         {koristiNormativ && <p style={{ fontSize: 12, color: "var(--ink-soft)" }}>Normativ, stavke (pod, stranice), proizvodni brojevi i raspored isporuka su u tabu <button type="button" onClick={() => odaberiTab("kupaonice")} style={{ ...STIL_LINK_GUMBA }}>Kupaonice</button>.</p>}
+        {/* Obračun po situacijama (Aufmaß / Abrechnung) — umjesto Excela "Aufmaß, Abrechnungsblatt"; podaci u tabu Obračun. */}
+        <div style={{ borderTop: "1px solid var(--line)", marginTop: 10, paddingTop: 10 }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: mozeUredjivati ? "pointer" : "default" }}>
+            <input type="checkbox" checked={!!projekt.obracunSituacije} disabled={!mozeUredjivati} onChange={(e) => patchProjekt({ obracunSituacije: e.target.checked })} />
+            <strong className="f-display" style={{ fontSize: 14 }}>Obračun po situacijama (Aufmaß / Abrechnung)</strong>
+          </label>
+          {!projekt.obracunSituacije && <p style={{ fontSize: 12, color: "var(--ink-faint)", marginBottom: 0 }}>Uključi za projekte koji se kupcu naplaćuju po obračunskim listovima (Abschlagsrechnung, Schlussrechnung) — ugovor, Nachträge i listovi I, II, III … vode se u ERP-u umjesto u Excelu, s PDF-om na njemačkom.</p>}
+          {projekt.obracunSituacije && <p style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 0 }}>Ugovor, Nachträge i obračunski listovi su u tabu <button type="button" onClick={() => odaberiTab("obracun")} style={{ ...STIL_LINK_GUMBA }}>Obračun</button>.</p>}
+        </div>
       </div>
 
       {/* ===== Tabovi: na računalu svi u jednom redu, na mobitelu po tri u redu (CSS .proj-tabovi) ===== */}
@@ -14134,6 +14146,8 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
           </button>
         ))}
       </div>
+
+      {tab === "obracun" && projekt.obracunSituacije && <ObracunKartica projekt={projekt} db={db} kupac={kupac} showToast={showToast || (() => {})} mozeMijenjati={mozeUredjivati} patchProjekt={patchProjekt} />}
 
       {tab === "zarada" && vidiZaradu && <ZaradaProjektaTab projekt={projekt} db={db} />}
 
@@ -18943,6 +18957,388 @@ function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
         {prikaziIskljucene && raspored.iskljuceni.length > 0 && <><div className="label" style={{ marginTop: 14 }}>Označeni „nije projekt” ({raspored.iskljuceni.length})</div>{tablicaRacuna(raspored.iskljuceni.map((x) => ({ racun: x.racun, razlog: `${x.razlog}${x.racun.rucno?.tko ? ` (${x.racun.rucno.tko})` : ""}` })))}</>}
       </div>
     </div>
+  );
+}
+
+// ===== Obračun po situacijama (Aufmaß / Abrechnung) — tab "Obračun" u detalju projekta (kvačica "Obračun po situacijama") =====
+// Zamjena za Excel "<RN>_Aufmaß, Abrechnungsblatt.xls": ugovor i Nachträge, obračunski listovi I, II, III … (kumulativno), PDF na njemačkom.
+// Podaci su na poslužitelju (backend/obracun.js, tablica obracun_projekta) s verzijom: tuđa novija izmjena → 409 i učitava se novo stanje.
+const obracunApi = async (metoda, projektId, tijelo) => {
+  const res = await fetch(`${API_URL}/api/obracun/projekt/${encodeURIComponent(projektId)}`, { method: metoda, headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("erp_token")}` }, body: tijelo === undefined ? undefined : JSON.stringify(tijelo) });
+  const podaci = await res.json().catch(() => ({}));
+  return { status: res.status, podaci };
+};
+const fmtKolOb = (v) => (Math.round((Number(v) || 0) * 1000) / 1000).toLocaleString("hr-HR");
+const STIL_CELIJE_OB = { padding: "4px 6px", borderTop: "1px solid var(--line)", verticalAlign: "top" };
+
+function ObracunKartica({ projekt, db, kupac, showToast, mozeMijenjati, patchProjekt }) {
+  const [stanje, setStanje] = useState(null); // { podaci, verzija, izmijenjeno, izmijenio }
+  const [greska, setGreska] = useState("");
+  const [sprema, setSprema] = useState(false);
+  const [ugovorOtvoren, setUgovorOtvoren] = useState(null); // kopija dokumenta za uređivanje ugovora
+  const [listOtvoren, setListOtvoren] = useState(null); // { list, novi }
+  const [statusOtvoren, setStatusOtvoren] = useState(null); // list
+  const ucitaj = async () => {
+    try {
+      const r = await obracunApi("GET", projekt.id);
+      if (r.status !== 200) throw new Error(r.podaci.error || "Obračun se nije mogao učitati.");
+      setStanje(r.podaci); setGreska("");
+    } catch (e) { setGreska(e.message || "Obračun se nije mogao učitati."); }
+  };
+  useEffect(() => { ucitaj(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [projekt.id]);
+  const podaci = stanje?.podaci || null;
+  const sazetak = useMemo(() => (podaci ? sazetakObracuna(podaci) : null), [podaci]);
+  const listovi = useMemo(() => (podaci ? sortiraniListovi(podaci) : []), [podaci]);
+
+  // Spremanje cijelog dokumenta uz verziju; vraća true ako je spremljeno.
+  const spremi = async (novi, poruka) => {
+    const g = greskeObracuna(novi);
+    if (g.length) { showToast(g[0]); return false; }
+    setSprema(true);
+    try {
+      const r = await obracunApi("PUT", projekt.id, { podaci: novi, verzija: stanje?.verzija || 0 });
+      if (r.status === 409) { setStanje({ podaci: r.podaci.podaci, verzija: r.podaci.verzija, izmijenjeno: r.podaci.izmijenjeno, izmijenio: r.podaci.izmijenio }); showToast(r.podaci.error || "Obračun je u međuvremenu promijenjen — učitano je novo stanje."); return false; }
+      if (r.status !== 200) { showToast(r.podaci.error || "Obračun nije spremljen."); return false; }
+      setStanje(r.podaci);
+      if (poruka) showToast(poruka);
+      return true;
+    } catch { showToast("Obračun nije spremljen — provjeri internetsku vezu."); return false; } finally { setSprema(false); }
+  };
+  const pdf = async (vrsta, list) => {
+    try {
+      const bajtovi = await napraviPdfObracuna({ vrsta, obracun: podaci, list, tvrtka: db.postavkeTvrtke || {}, projekt });
+      preuzmiDatoteku(new Blob([bajtovi], { type: "application/pdf" }), nazivDatotekePdfObracuna(vrsta, list, projekt));
+    } catch (e) { showToast(`PDF nije izrađen: ${e.message || e}`); }
+  };
+  const obrisiList = (list) => potvrdiBrisanje(() => spremi({ ...podaci, listovi: podaci.listovi.filter((l) => l.id !== list.id) }, `Obračunski list ${rimski(list.rb)} obrisan.`), `obračunski list ${rimski(list.rb)}`);
+
+  if (greska && !stanje) return <div className="card" style={{ padding: 14 }}><p style={{ color: "var(--rust)", margin: 0 }}>{greska}</p><Btn size="sm" onClick={ucitaj} style={{ marginTop: 8 }}>Pokušaj ponovno</Btn></div>;
+  if (!stanje) return <EmptyState text="Učitavanje obračuna…" />;
+  if (!podaci) {
+    return (
+      <div className="card" style={{ padding: 16 }}>
+        <p style={{ fontSize: 13, marginTop: 0 }}>Projekt još nema obračun. Upišite ugovor (pozicije s jediničnim cijenama, može se zalijepiti iz Excela) i Nachträge, a zatim radite obračunske listove I, II, III … — ERP računa iznose, „Bis jetzt fakturiert” i iznos računa te izrađuje Aufmaßblatt i Abrechnungsblatt na njemačkom.</p>
+        {mozeMijenjati ? <Btn variant="primary" icon={Plus} onClick={() => setUgovorOtvoren(prazanObracun({ projekt, kupac }))}>Započni obračun</Btn> : <p style={{ fontSize: 12, color: "var(--ink-faint)" }}>Obračun može započeti tko smije mijenjati projekte.</p>}
+        {ugovorOtvoren && <UgovorObracunaModal pocetno={ugovorOtvoren} onClose={() => setUgovorOtvoren(null)} sprema={sprema} onSpremi={async (novi) => { if (await spremi(novi, "Obračun je spremljen.")) setUgovorOtvoren(null); }} />}
+      </div>
+    );
+  }
+  const vrijednostProjekta = Number(projekt.vrijednost) || 0;
+  const zadnji = listovi[listovi.length - 1] || null;
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginBottom: 12 }}>
+        <div className="kpi-card"><div className="kpi-num">{fmtCurDec(sazetak.naruceno)}</div><div className="kpi-label">Naručeno (ugovor + Nachträge)</div><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{sazetak.ugovor.popust > 0 ? `prije popusta ${fmtCurDec(sazetak.narucenoBruto)}` : "neto"}</div></div>
+        <div className="kpi-card"><div className="kpi-num">{fmtCurDec(sazetak.obracunato)}</div><div className="kpi-label">Obračunato{zadnji ? ` (list ${rimski(zadnji.rb)})` : ""}</div><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>kumulativno, po cijenama iz ugovora</div></div>
+        <div className="kpi-card"><div className="kpi-num">{fmtCurDec(sazetak.fakturirano)}</div><div className="kpi-label">Fakturirano</div><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{sazetak.zadnjiFakt ? `do lista ${rimski(sazetak.zadnjiFakt.rb)} (račun ${sazetak.zadnjiFakt.racunBroj})` : "još ništa"}</div></div>
+        <div className="kpi-card"><div className="kpi-num">{fmtCurDec(sazetak.obracunato - sazetak.fakturirano)}</div><div className="kpi-label">Obračunato, a nije fakturirano</div></div>
+      </div>
+      {Math.abs(vrijednostProjekta - sazetak.naruceno) > 0.5 && sazetak.naruceno > 0 && (
+        <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 0 }}>
+          Vrijednost projekta u ERP-u je {fmtCurDec(vrijednostProjekta)}, a naručeno po obračunu {fmtCurDec(sazetak.naruceno)}.{" "}
+          {mozeMijenjati && patchProjekt && <button type="button" style={{ ...STIL_LINK_GUMBA }} onClick={() => { patchProjekt({ vrijednost: sazetak.naruceno }); showToast("Vrijednost projekta je promijenjena."); }}>Upiši naručeno kao vrijednost projekta</button>}
+        </p>
+      )}
+      {sazetak.upozorenja.length > 0 && (
+        <div className="card" style={{ padding: "8px 12px", marginBottom: 12, borderColor: "#E8C66A", background: "#FFF9E8" }}>
+          {sazetak.upozorenja.map((u, i) => <div key={i} style={{ fontSize: 12.5, color: "#7A5500" }}><AlertTriangle size={13} style={{ verticalAlign: "-2px" }} /> {u.tekst}</div>)}
+        </div>
+      )}
+
+      <div className="card" style={{ padding: 12, marginBottom: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+          <strong className="f-display" style={{ fontSize: 14 }}>Obračunski listovi</strong>
+          {mozeMijenjati && <Btn size="sm" variant="primary" icon={Plus} disabled={sprema} onClick={() => setListOtvoren({ list: noviList(podaci, todayISO()), novi: true })}>Novi obračunski list{zadnji ? ` (${rimski(zadnji.rb + 1)})` : ""}</Btn>}
+        </div>
+        {listovi.length === 0 ? <EmptyState text="Još nema obračunskih listova. Novi list kreće od stanja prethodnog (kumulativno)." /> : (
+          <div style={{ overflowX: "auto" }}>
+            <table className="erp-table" style={{ minWidth: 820 }}>
+              <thead><tr><th>List</th><th>Stand</th><th>Status</th><th style={{ textAlign: "right" }}>Gesamt Summe</th><th style={{ textAlign: "right" }}>Bis jetzt fakt.</th><th style={{ textAlign: "right" }}>Ovaj račun</th><th>Račun</th><th></th></tr></thead>
+              <tbody>
+                {listovi.map((l) => {
+                  const iz = izracunLista(podaci, l);
+                  const st = STATUSI_LISTA.find((s) => s.key === l.status) || STATUSI_LISTA[0];
+                  const jeZadnji = zadnji && l.id === zadnji.id;
+                  return (
+                    <tr key={l.id}>
+                      <td><strong>{rimski(l.rb)}</strong>{l.konacni && <span style={{ fontSize: 11, color: "var(--ink-soft)" }}> · Schlussrechnung</span>}{l.napomena && <div style={{ fontSize: 11, color: "var(--ink-faint)", maxWidth: 180 }}>{l.napomena}</div>}</td>
+                      <td className="f-mono" style={{ whiteSpace: "nowrap" }}>{fmtDate(l.datum)}</td>
+                      <td><span style={{ color: st.boja, fontWeight: 600, fontSize: 12.5 }}>{st.naziv}</span>{l.status === "potvrdjeno" && l.datumPotvrde && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{fmtDate(l.datumPotvrde)}</div>}</td>
+                      <td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(iz.ukupno)}</td>
+                      <td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(iz.prethodno)}</td>
+                      <td className="f-mono" style={{ textAlign: "right", fontWeight: 600 }}>{fmtCurDec(iz.iznos)}{l.status === "fakturirano" && Math.abs((Number(l.racunIznos) || 0) - iz.iznos) > 0.005 && <div style={{ fontSize: 11, color: "#8A6100", fontWeight: 400 }}>račun: {fmtCurDec(l.racunIznos)}</div>}</td>
+                      <td>{l.racunBroj ? <span className="f-mono">{l.racunBroj}</span> : "—"}{l.racunDatum && <div style={{ fontSize: 11, color: "var(--ink-faint)", whiteSpace: "nowrap" }}>{fmtDate(l.racunDatum)}</div>}</td>
+                      <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
+                        <Btn size="sm" icon={FileText} title="Aufmaßblatt (količine, za potvrdu kupca)" onClick={() => pdf("aufmass", l)}>Aufmaß</Btn>{" "}
+                        <Btn size="sm" icon={FileText} title="Abrechnungsblatt (s cijenama)" onClick={() => pdf("abrechnung", l)}>Abrechnung</Btn>{" "}
+                        {mozeMijenjati && l.status !== "fakturirano" && <Btn size="sm" icon={Pencil} title="Uredi količine" onClick={() => setListOtvoren({ list: JSON.parse(JSON.stringify(l)), novi: false })} />}{" "}
+                        {mozeMijenjati && <Btn size="sm" title="Promijeni status (poslano, potvrđeno, fakturirano)" onClick={() => setStatusOtvoren(l)}>Status</Btn>}{" "}
+                        {mozeMijenjati && jeZadnji && l.status !== "fakturirano" && <Btn size="sm" icon={Trash2} title="Obriši zadnji list" onClick={() => obrisiList(l)} />}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="card" style={{ padding: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+          <strong className="f-display" style={{ fontSize: 14 }}>Ugovor i Nachträge</strong>
+          {mozeMijenjati && <Btn size="sm" icon={Pencil} disabled={sprema} onClick={() => setUgovorOtvoren(JSON.parse(JSON.stringify(podaci)))}>Uredi ugovor, Nachträge i zaglavlje</Btn>}
+        </div>
+        <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 8 }}>
+          {podaci.zaglavlje.filter((z) => z.tekst).map((z, i) => <span key={i} style={{ marginRight: 14 }}><strong>{z.oznaka}</strong> {z.tekst}</span>)}
+          {podaci.auftraggeber && <span>· potpis: {podaci.auftraggeber}</span>}
+        </div>
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", minWidth: 640, borderCollapse: "collapse", fontSize: 12.5 }}>
+            <thead><tr style={{ textAlign: "left", color: "var(--ink-soft)", fontSize: 11.5 }}><th style={STIL_CELIJE_OB}>Pos.</th><th style={STIL_CELIJE_OB}>Opis</th><th style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>Ugovor kol.</th><th style={STIL_CELIJE_OB}>JM</th><th style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>E.P.</th><th style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>Iznos</th>{zadnji && <th style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>Obračunato ({rimski(zadnji.rb)})</th>}</tr></thead>
+            <tbody>
+              {podaci.grupe.map((g) => {
+                const ug = sazetak.ugovor.grupe.find((x) => x.id === g.id);
+                return (
+                  <React.Fragment key={g.id}>
+                    <tr><td colSpan={zadnji ? 7 : 6} style={{ ...STIL_CELIJE_OB, fontWeight: 700, background: "var(--surface-alt)" }}>{g.naziv || "—"}{g.broj ? ` · ${g.broj}` : ""}{g.datum ? ` · naručeno ${fmtDate(g.datum)}` : ""}{ug?.popustPct ? ` · popust ${ug.popustPct.toLocaleString("hr-HR")} %` : ""}</td></tr>
+                    {(g.stavke || []).map((s) => s.tip === "naslov" ? (
+                      <tr key={s.id}><td style={{ ...STIL_CELIJE_OB, fontWeight: 600 }}>{s.pozicija}</td><td colSpan={zadnji ? 6 : 5} style={{ ...STIL_CELIJE_OB, fontWeight: 600 }}>{s.opis}</td></tr>
+                    ) : (
+                      <tr key={s.id}>
+                        <td className="f-mono" style={STIL_CELIJE_OB}>{s.pozicija}</td>
+                        <td style={STIL_CELIJE_OB}>{s.opis}</td>
+                        <td className="f-mono" style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>{fmtKolOb(s.kolicina)}</td>
+                        <td style={STIL_CELIJE_OB}>{s.jm}</td>
+                        <td className="f-mono" style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>{fmtCurDec(s.cijena)}</td>
+                        <td className="f-mono" style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>{fmtCurDec(r2Ob((Number(s.kolicina) || 0) * (Number(s.cijena) || 0)))}</td>
+                        {zadnji && (() => { const k = kolicinaNaListu(zadnji, s.id); return <td className="f-mono" style={{ ...STIL_CELIJE_OB, textAlign: "right", color: k > (Number(s.kolicina) || 0) + 1e-9 && Number(s.kolicina) > 0 ? "var(--rust)" : undefined }}>{fmtKolOb(k)}</td>; })()}
+                      </tr>
+                    ))}
+                    <tr><td colSpan={5} style={{ ...STIL_CELIJE_OB, textAlign: "right", color: "var(--ink-soft)" }}>{ug?.popust ? `Bruto ${fmtCurDec(ug.bruto)} − popust ${fmtCurDec(ug.popust)} =` : "Ukupno"}</td><td className="f-mono" style={{ ...STIL_CELIJE_OB, textAlign: "right", fontWeight: 700 }}>{fmtCurDec(ug?.neto)}</td>{zadnji && <td style={STIL_CELIJE_OB} />}</tr>
+                  </React.Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {stanje.izmijenio && <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 8 }}>Zadnja izmjena: {stanje.izmijenio}{stanje.izmijenjeno ? `, ${new Date(stanje.izmijenjeno).toLocaleString("hr-HR")}` : ""}</div>}
+      </div>
+
+      {ugovorOtvoren && <UgovorObracunaModal pocetno={ugovorOtvoren} onClose={() => setUgovorOtvoren(null)} sprema={sprema} onSpremi={async (novi) => {
+        // Uklonjene stavke nestaju i iz redova nefakturiranih listova (fakturirani imaju snimku).
+        const ids = new Set(sveStavkeObracuna(novi).map((s) => s.id));
+        const listoviOciseni = novi.listovi.map((l) => (l.status === "fakturirano" ? l : { ...l, redovi: Object.fromEntries(Object.entries(l.redovi || {}).filter(([k]) => ids.has(k))) }));
+        if (await spremi({ ...novi, listovi: listoviOciseni }, "Ugovor je spremljen.")) setUgovorOtvoren(null);
+      }} />}
+      {listOtvoren && <ListObracunaModal obracun={podaci} pocetno={listOtvoren.list} novi={listOtvoren.novi} onClose={() => setListOtvoren(null)} sprema={sprema} onSpremi={async (list) => {
+        const ostali = podaci.listovi.filter((l) => l.id !== list.id);
+        if (await spremi({ ...podaci, listovi: [...ostali, list] }, `Obračunski list ${rimski(list.rb)} je spremljen.`)) setListOtvoren(null);
+      }} />}
+      {statusOtvoren && <StatusListaObracunaModal obracun={podaci} list={statusOtvoren} onClose={() => setStatusOtvoren(null)} sprema={sprema} showToast={showToast} onSpremi={async (list) => {
+        if (await spremi({ ...podaci, listovi: podaci.listovi.map((l) => (l.id === list.id ? list : l)) }, `Status lista ${rimski(list.rb)}: ${nazivStatusa(list.status)}.`)) setStatusOtvoren(null);
+      }} />}
+    </div>
+  );
+}
+
+// Uređivanje zaglavlja, ugovora i Nachträge (lokalna kopija; sprema se tek na "Spremi").
+function UgovorObracunaModal({ pocetno, onClose, onSpremi, sprema }) {
+  const [d, setD] = useState(pocetno);
+  const [lijepi, setLijepi] = useState(null); // { grupaId, tekst }
+  const setGrupa = (gid, patch) => setD((x) => ({ ...x, grupe: x.grupe.map((g) => (g.id === gid ? { ...g, ...patch } : g)) }));
+  const setStavka = (gid, sid, patch) => setD((x) => ({ ...x, grupe: x.grupe.map((g) => (g.id !== gid ? g : { ...g, stavke: g.stavke.map((s) => (s.id === sid ? { ...s, ...patch } : s)) })) }));
+  const dodajStavku = (gid, tip) => setGrupa(gid, { stavke: [...(d.grupe.find((g) => g.id === gid)?.stavke || []), { id: uid("st"), tip, pozicija: "", opis: "", jm: tip === "stavka" ? "Stk" : "", cijena: 0, kolicina: tip === "stavka" ? 1 : 0 }] });
+  const makniStavku = (gid, sid) => setGrupa(gid, { stavke: d.grupe.find((g) => g.id === gid).stavke.filter((s) => s.id !== sid) });
+  const pomakni = (gid, i, smjer) => { const st = [...d.grupe.find((g) => g.id === gid).stavke]; const j = i + smjer; if (j < 0 || j >= st.length) return; [st[i], st[j]] = [st[j], st[i]]; setGrupa(gid, { stavke: st }); };
+  const dodajNachtrag = () => { const n = d.grupe.filter((g) => g.vrsta === "nachtrag").length + 1; setD((x) => ({ ...x, grupe: [...x.grupe, { id: uid("gr"), naziv: `Nachtrag ${String(n).padStart(2, "0")}`, vrsta: "nachtrag", broj: `NA${String(n).padStart(2, "0")}`, datum: "", popustPct: 0, stavke: [] }] })); };
+  const koristeneStavke = useMemo(() => new Set((pocetno.listovi || []).flatMap((l) => Object.entries(l.redovi || {}).filter(([, r]) => (r || []).some((x) => Number(x.kolicina))).map(([k]) => k))), [pocetno]);
+  const obrisiGrupu = (g) => { if (g.stavke.some((s) => koristeneStavke.has(s.id)) && !window.confirm(`${g.naziv} ima stavke koje su već obračunate na listovima. Obrisati ipak?`)) return; setD((x) => ({ ...x, grupe: x.grupe.filter((y) => y.id !== g.id) })); };
+  const potvrdiLijepljenje = () => {
+    const st = stavkeIzExcela(lijepi.tekst);
+    if (!st.length) { window.alert("Nije prepoznata nijedna stavka. Stupci: Pozicija, Opis, JM, Količina, Jed. cijena (odvojeni tabulatorom, kako se kopiraju iz Excela)."); return; }
+    setGrupa(lijepi.grupaId, { stavke: [...(d.grupe.find((g) => g.id === lijepi.grupaId)?.stavke || []), ...st] });
+    setLijepi(null);
+  };
+  const normaliziraj = (x) => ({ ...x, grupe: x.grupe.map((g) => ({ ...g, popustPct: Number(g.popustPct) || 0, stavke: g.stavke.map((s) => ({ ...s, cijena: Number(s.cijena) || 0, kolicina: Number(s.kolicina) || 0 })) })) });
+  const u = ugovorObracuna(normaliziraj(d));
+  const inp = { className: "input", style: { padding: "4px 6px", fontSize: 12.5 } };
+  return (
+    <Modal wide maxSirina={1280} title="Ugovor, Nachträge i zaglavlje obračuna" onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={sprema} onClick={() => onSpremi(normaliziraj(d))}>{sprema ? "Spremanje…" : "Spremi"}</Btn></>}>
+      <div className="label">Zaglavlje obračunskog lista (na njemačkom, kao u Excelu)</div>
+      <div style={{ display: "grid", gridTemplateColumns: "140px 1fr auto", gap: 6, marginBottom: 6 }}>
+        {d.zaglavlje.map((z, i) => (
+          <React.Fragment key={i}>
+            <input {...inp} value={z.oznaka} placeholder="npr. BV:" onChange={(e) => setD((x) => ({ ...x, zaglavlje: x.zaglavlje.map((y, j) => (j === i ? { ...y, oznaka: e.target.value } : y)) }))} />
+            <input {...inp} value={z.tekst} placeholder="npr. adresa gradilišta / broj narudžbe kupca" onChange={(e) => setD((x) => ({ ...x, zaglavlje: x.zaglavlje.map((y, j) => (j === i ? { ...y, tekst: e.target.value } : y)) }))} />
+            <Btn size="sm" icon={Trash2} title="Ukloni redak" onClick={() => setD((x) => ({ ...x, zaglavlje: x.zaglavlje.filter((_, j) => j !== i) }))} />
+          </React.Fragment>
+        ))}
+      </div>
+      {d.zaglavlje.length < 8 && <Btn size="sm" icon={Plus} onClick={() => setD((x) => ({ ...x, zaglavlje: [...x.zaglavlje, { oznaka: "", tekst: "" }] }))}>Redak zaglavlja</Btn>}
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(200px, 360px)", gap: 6, margin: "12px 0" }}>
+        <Field label="Potpis kupca na Aufmaßblattu („Unterschrift …”)"><input {...inp} value={d.auftraggeber} placeholder="npr. naziv kupca (Gruppe)" onChange={(e) => setD((x) => ({ ...x, auftraggeber: e.target.value }))} /></Field>
+      </div>
+      {d.grupe.map((g) => {
+        const ug = u.grupe.find((x) => x.id === g.id);
+        return (
+          <div key={g.id} className="card" style={{ padding: 10, marginBottom: 10 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 8 }}>
+              <div style={{ flex: "1 1 200px" }}><div className="label">{g.vrsta === "nachtrag" ? "Nachtrag (naziv na listu)" : "Glavni ugovor (naziv na listu)"}</div><input {...inp} value={g.naziv} onChange={(e) => setGrupa(g.id, { naziv: e.target.value })} /></div>
+              {g.vrsta === "nachtrag" && <div style={{ width: 110 }}><div className="label">Broj</div><input {...inp} value={g.broj} placeholder="NA01" onChange={(e) => setGrupa(g.id, { broj: e.target.value })} /></div>}
+              <div style={{ width: 150 }}><div className="label">Datum narudžbe</div><input {...inp} type="date" value={g.datum || ""} onChange={(e) => setGrupa(g.id, { datum: e.target.value })} /></div>
+              <div style={{ width: 110 }}><div className="label">Popust %</div><input {...inp} type="number" min="0" max="100" step="0.01" value={g.popustPct} onChange={(e) => setGrupa(g.id, { popustPct: e.target.value })} /></div>
+              <div style={{ marginLeft: "auto", fontSize: 12.5 }} className="f-mono">{ug?.popust ? `${fmtCurDec(ug.bruto)} − ${fmtCurDec(ug.popust)} = ` : ""}<strong>{fmtCurDec(ug?.neto)}</strong></div>
+              {g.vrsta === "nachtrag" && <Btn size="sm" icon={Trash2} title="Obriši Nachtrag" onClick={() => obrisiGrupu(g)} />}
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", minWidth: 860, borderCollapse: "collapse" }}>
+                <thead><tr style={{ fontSize: 11, color: "var(--ink-soft)", textAlign: "left" }}><th style={{ width: 96 }}>Pos.</th><th>Opis (njemački, kao na listu)</th><th style={{ width: 70 }}>JM</th><th style={{ width: 100 }}>Ugovor kol.</th><th style={{ width: 120 }}>E.P. €</th><th style={{ width: 110, textAlign: "right" }}>Iznos</th><th style={{ width: 92 }}></th></tr></thead>
+                <tbody>
+                  {g.stavke.map((s, i) => (
+                    <tr key={s.id}>
+                      <td><input {...inp} value={s.pozicija} onChange={(e) => setStavka(g.id, s.id, { pozicija: e.target.value })} /></td>
+                      <td>{s.tip === "naslov"
+                        ? <input {...inp} style={{ ...inp.style, fontWeight: 600 }} value={s.opis} placeholder="Naslov odjeljka (npr. Balkonanlagen)" onChange={(e) => setStavka(g.id, s.id, { opis: e.target.value })} />
+                        : <textarea {...inp} rows={1} value={s.opis} onChange={(e) => setStavka(g.id, s.id, { opis: e.target.value })} style={{ ...inp.style, resize: "vertical", minHeight: 30 }} />}</td>
+                      {s.tip === "naslov" ? <td colSpan={4} style={{ fontSize: 11, color: "var(--ink-faint)", paddingLeft: 6 }}>naslov odjeljka</td> : (
+                        <>
+                          <td><input {...inp} value={s.jm} onChange={(e) => setStavka(g.id, s.id, { jm: e.target.value })} /></td>
+                          <td><input {...inp} type="number" step="any" value={s.kolicina} onChange={(e) => setStavka(g.id, s.id, { kolicina: e.target.value })} /></td>
+                          <td><input {...inp} type="number" step="0.01" value={s.cijena} onChange={(e) => setStavka(g.id, s.id, { cijena: e.target.value })} /></td>
+                          <td className="f-mono" style={{ textAlign: "right", fontSize: 12.5, padding: "0 6px" }}>{fmtCurDec(r2Ob((Number(s.kolicina) || 0) * (Number(s.cijena) || 0)))}</td>
+                        </>
+                      )}
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        <Btn size="sm" icon={ChevronUp} title="Gore" onClick={() => pomakni(g.id, i, -1)} />
+                        <Btn size="sm" icon={ChevronDown} title="Dolje" onClick={() => pomakni(g.id, i, 1)} />
+                        <Btn size="sm" icon={Trash2} title={koristeneStavke.has(s.id) ? "Stavka je već obračunata na nekom listu" : "Ukloni"} onClick={() => { if (koristeneStavke.has(s.id) && !window.confirm("Stavka je već obračunata na nekom listu (nefakturirani listovi je gube). Ukloniti?")) return; makniStavku(g.id, s.id); }} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+              <Btn size="sm" icon={Plus} onClick={() => dodajStavku(g.id, "stavka")}>Stavka</Btn>
+              <Btn size="sm" icon={Plus} onClick={() => dodajStavku(g.id, "naslov")}>Naslov odjeljka</Btn>
+              <Btn size="sm" icon={Copy} onClick={() => setLijepi({ grupaId: g.id, tekst: "" })}>Zalijepi iz Excela</Btn>
+            </div>
+          </div>
+        );
+      })}
+      <Btn icon={Plus} onClick={dodajNachtrag}>Dodaj Nachtrag</Btn>
+      <div style={{ textAlign: "right", fontSize: 13, marginTop: 8 }}>Naručeno ukupno: <strong className="f-mono">{fmtCurDec(u.neto)}</strong></div>
+      {lijepi && (
+        <Modal title="Zalijepi stavke iz Excela" onClose={() => setLijepi(null)} footer={<><Btn onClick={() => setLijepi(null)}>Odustani</Btn><Btn variant="primary" onClick={potvrdiLijepljenje}>Dodaj stavke</Btn></>}>
+          <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>U Excelu označite stupce redom <strong>Pozicija · Opis · JM · Količina · Jed. cijena</strong>, kopirajte (Ctrl+C) i zalijepite ovdje (Ctrl+V). Redak bez količine i cijene postaje naslov odjeljka.</p>
+          <textarea className="input" rows={10} value={lijepi.tekst} onChange={(e) => setLijepi({ ...lijepi, tekst: e.target.value })} style={{ fontFamily: "monospace", fontSize: 12 }} autoFocus />
+          {lijepi.tekst.trim() && <div style={{ fontSize: 12, marginTop: 6 }}>Prepoznato stavki: {stavkeIzExcela(lijepi.tekst).length}</div>}
+        </Modal>
+      )}
+    </Modal>
+  );
+}
+
+// Uređivanje količina obračunskog lista: po stavci jedan ili više redova (Menge × Fertig %, npr. 8 kom isporučeno 80 % + 42 kom montirano 95 %).
+function ListObracunaModal({ obracun, pocetno, novi, onClose, onSpremi, sprema }) {
+  const [l, setL] = useState(pocetno);
+  const obracunSLisom = useMemo(() => ({ ...obracun, listovi: [...(obracun.listovi || []).filter((x) => x.id !== l.id), l] }), [obracun, l]);
+  const iz = izracunLista(obracunSLisom, l);
+  const prev = prethodniList(obracunSLisom, l);
+  const setRedovi = (sid, redovi) => setL((x) => ({ ...x, redovi: { ...x.redovi, [sid]: redovi } }));
+  const redoviStavke = (sid) => (l.redovi?.[sid]?.length ? l.redovi[sid] : [{ kolicina: 0, posto: 0, dodatak: "" }]);
+  const normaliziraj = () => ({ ...l, redovi: Object.fromEntries(Object.entries(l.redovi || {}).map(([k, r]) => [k, (r || []).map((x) => ({ kolicina: Number(x.kolicina) || 0, posto: Math.min(100, Math.max(0, Number(x.posto) || 0)), dodatak: String(x.dodatak || "") }))]).filter(([, r]) => r.some((x) => x.kolicina || x.posto || x.dodatak))) });
+  const inp = { className: "input", style: { padding: "3px 6px", fontSize: 12.5 } };
+  return (
+    <Modal wide maxSirina={1280} title={`${novi ? "Novi obračunski list" : "Obračunski list"} ${rimski(l.rb)}`} onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={sprema} onClick={() => onSpremi(normaliziraj())}>{sprema ? "Spremanje…" : "Spremi"}</Btn></>}>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 10 }}>
+        <div style={{ width: 160 }}><div className="label">Stand (datum lista)</div><input {...inp} type="date" value={l.datum || ""} onChange={(e) => setL({ ...l, datum: e.target.value })} /></div>
+        <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13, cursor: "pointer" }}><input type="checkbox" checked={!!l.konacni} onChange={(e) => setL({ ...l, konacni: e.target.checked })} /> Schlussrechnung (konačni obračun)</label>
+        <div style={{ flex: "1 1 240px" }}><div className="label">Interna napomena (ne ide na PDF)</div><input {...inp} value={l.napomena || ""} onChange={(e) => setL({ ...l, napomena: e.target.value })} /></div>
+      </div>
+      {novi && prev && <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 0 }}>Količine su prenesene s lista {rimski(prev.rb)} — upišite STANJE DO DANAS (kumulativno), ne samo novo.</p>}
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", minWidth: 940, borderCollapse: "collapse", fontSize: 12.5 }}>
+          <thead><tr style={{ fontSize: 11, color: "var(--ink-soft)", textAlign: "left" }}><th style={STIL_CELIJE_OB}>Pos.</th><th style={STIL_CELIJE_OB}>Leistungsbeschreibung</th><th style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>Ugovor</th><th style={{ ...STIL_CELIJE_OB, width: 100 }}>Menge</th><th style={STIL_CELIJE_OB}>JM</th><th style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>E.P.</th><th style={{ ...STIL_CELIJE_OB, width: 80 }}>Fertig %</th><th style={{ ...STIL_CELIJE_OB, width: 190 }}>Dodatak opisu</th><th style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>G.P.</th><th style={STIL_CELIJE_OB}></th></tr></thead>
+          <tbody>
+            {(obracun.grupe || []).map((g) => {
+              const gi = iz.grupe.find((x) => x.id === g.id);
+              return (
+                <React.Fragment key={g.id}>
+                  <tr><td colSpan={10} style={{ ...STIL_CELIJE_OB, fontWeight: 700, background: "var(--surface-alt)" }}>{g.naziv}</td></tr>
+                  {(g.stavke || []).map((s) => {
+                    if (s.tip === "naslov") return <tr key={s.id}><td style={{ ...STIL_CELIJE_OB, fontWeight: 600 }}>{s.pozicija}</td><td colSpan={9} style={{ ...STIL_CELIJE_OB, fontWeight: 600 }}>{s.opis}</td></tr>;
+                    const redovi = redoviStavke(s.id);
+                    const ukKol = redovi.reduce((a, r) => a + (Number(r.kolicina) || 0), 0);
+                    const preko = Number(s.kolicina) > 0 && ukKol > Number(s.kolicina) + 1e-9;
+                    return redovi.map((r, i) => (
+                      <tr key={`${s.id}-${i}`}>
+                        <td className="f-mono" style={STIL_CELIJE_OB}>{i === 0 ? s.pozicija : ""}</td>
+                        <td style={{ ...STIL_CELIJE_OB, maxWidth: 360 }}>{i === 0 ? s.opis : <span style={{ color: "var(--ink-faint)" }}>〃</span>}</td>
+                        <td className="f-mono" style={{ ...STIL_CELIJE_OB, textAlign: "right", color: preko ? "var(--rust)" : "var(--ink-soft)" }}>{i === 0 ? fmtKolOb(s.kolicina) : ""}</td>
+                        <td style={STIL_CELIJE_OB}><input {...inp} type="number" step="any" value={r.kolicina} onChange={(e) => setRedovi(s.id, redovi.map((x, j) => (j === i ? { ...x, kolicina: e.target.value } : x)))} /></td>
+                        <td style={STIL_CELIJE_OB}>{s.jm}</td>
+                        <td className="f-mono" style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>{fmtCurDec(s.cijena)}</td>
+                        <td style={STIL_CELIJE_OB}><input {...inp} type="number" min="0" max="100" step="any" value={r.posto} onChange={(e) => setRedovi(s.id, redovi.map((x, j) => (j === i ? { ...x, posto: e.target.value } : x)))} /></td>
+                        <td style={STIL_CELIJE_OB}><input {...inp} value={r.dodatak || ""} placeholder="npr. (Montiert)" onChange={(e) => setRedovi(s.id, redovi.map((x, j) => (j === i ? { ...x, dodatak: e.target.value } : x)))} /></td>
+                        <td className="f-mono" style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>{fmtCurDec((Number(r.kolicina) || 0) * (Number(s.cijena) || 0) * (Number(r.posto) || 0) / 100)}</td>
+                        <td style={{ ...STIL_CELIJE_OB, whiteSpace: "nowrap" }}>
+                          {i === redovi.length - 1 && <Btn size="sm" icon={Plus} title="Još jedan redak (drugi status ili %)" onClick={() => setRedovi(s.id, [...redovi, { kolicina: 0, posto: 100, dodatak: "" }])} />}
+                          {redovi.length > 1 && <Btn size="sm" icon={X} title="Ukloni redak" onClick={() => setRedovi(s.id, redovi.filter((_, j) => j !== i))} />}
+                        </td>
+                      </tr>
+                    ));
+                  })}
+                  <tr><td colSpan={8} style={{ ...STIL_CELIJE_OB, textAlign: "right", color: "var(--ink-soft)" }}>Summe {g.naziv}:</td><td className="f-mono" style={{ ...STIL_CELIJE_OB, textAlign: "right", fontWeight: 700 }}>{fmtCurDec(gi?.zbroj)}</td><td style={STIL_CELIJE_OB} /></tr>
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "2px 16px", justifyContent: "end", marginTop: 10, fontSize: 13 }}>
+        <span style={{ textAlign: "right" }}>Gesamt Summe:</span><strong className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(iz.ukupno)}</strong>
+        <span style={{ textAlign: "right" }}>Bis jetzt fakturiert{prev ? ` (do lista ${rimski(prev.rb)})` : ""}:</span><span className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(iz.prethodno)}</span>
+        <span style={{ textAlign: "right" }}>Iznos ovog računa:</span><strong className="f-mono" style={{ textAlign: "right", fontSize: 14 }}>{fmtCurDec(iz.iznos)}</strong>
+      </div>
+    </Modal>
+  );
+}
+
+// Promjena statusa lista: poslano kupcu → potvrđeno (datum potvrde Aufmaßa) → fakturirano (broj, datum i stvarni iznos računa iz Konplasta).
+function StatusListaObracunaModal({ obracun, list, onClose, onSpremi, sprema, showToast }) {
+  const iz = izracunLista(obracun, list);
+  const [status, setStatus] = useState(list.status || "nacrt");
+  const [datumPotvrde, setDatumPotvrde] = useState(list.datumPotvrde || todayISO());
+  const [racunBroj, setRacunBroj] = useState(list.racunBroj || "");
+  const [racunDatum, setRacunDatum] = useState(list.racunDatum || todayISO());
+  const [racunIznos, setRacunIznos] = useState(list.status === "fakturirano" ? list.racunIznos : iz.iznos);
+  const potvrdi = () => {
+    if (list.status === "fakturirano" && status !== "fakturirano" && !window.confirm(`List ${rimski(list.rb)} je fakturiran. Vratiti ga u status „${nazivStatusa(status)}”? Zamrznuti izračun se briše, a list se opet računa po trenutnim cijenama ugovora.`)) return;
+    const dodatno = status === "fakturirano" ? { racunBroj: racunBroj.trim(), racunDatum, racunIznos, datumPotvrde: list.datumPotvrde || datumPotvrde } : status === "potvrdjeno" ? { datumPotvrde } : {};
+    const rez = list.status === "fakturirano" && status === "fakturirano" ? { list: { ...list, racunDatum } } : promijeniStatusLista(obracun, list, status, dodatno);
+    if (rez.greska) { showToast(rez.greska); return; }
+    onSpremi(rez.list);
+  };
+  const inp = { className: "input" };
+  return (
+    <Modal title={`Status obračunskog lista ${rimski(list.rb)}`} onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={sprema} onClick={potvrdi}>{sprema ? "Spremanje…" : "Spremi"}</Btn></>}>
+      <Field label="Status">
+        <select className="input" value={status} onChange={(e) => setStatus(e.target.value)}>
+          {STATUSI_LISTA.map((s) => <option key={s.key} value={s.key}>{s.naziv}</option>)}
+        </select>
+      </Field>
+      {status === "potvrdjeno" && <Field label="Datum potvrde Aufmaßa (kupac je potpisao)"><input {...inp} type="date" value={datumPotvrde} onChange={(e) => setDatumPotvrde(e.target.value)} /></Field>}
+      {status === "fakturirano" && (
+        <>
+          <Field label="Broj računa (Konplast)"><input {...inp} value={racunBroj} placeholder="npr. 132/1/8" disabled={list.status === "fakturirano"} onChange={(e) => setRacunBroj(e.target.value)} /></Field>
+          <Field label="Datum računa"><input {...inp} type="date" value={racunDatum} onChange={(e) => setRacunDatum(e.target.value)} /></Field>
+          <Field label={`Stvarni iznos računa € (izračun: ${fmtCurDec(iz.iznos)})`}><input {...inp} type="number" step="0.01" value={racunIznos} disabled={list.status === "fakturirano"} onChange={(e) => setRacunIznos(e.target.value)} /></Field>
+          <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 0 }}>Fakturirani list se zamrzava (količine i cijene se više ne mijenjaju), a „Bis jetzt fakturiert” sljedećeg lista računa se iz stvarnog iznosa računa.</p>
+        </>
+      )}
+    </Modal>
   );
 }
 
