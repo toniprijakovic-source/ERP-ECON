@@ -19,6 +19,7 @@ import { uskladiArhivu } from "./lib/arhiva.js";
 import { obradiDokumenteZ } from "./lib/dokumenti-z.js";
 import { obradiUlazneRacune, obradiOvjereneRacune } from "./lib/ulazni-racuni.js";
 import { obradiIzlazneRacune } from "./lib/izlazni-racuni.js";
+import { obradiKupaonice } from "./lib/kupaonice.js";
 
 const mapaMosta = path.dirname(fileURLToPath(import.meta.url));
 try { process.loadEnvFile(path.join(mapaMosta, ".env")); } catch { /* .env nije obavezan ako su varijable već postavljene */ }
@@ -57,6 +58,8 @@ const pokrenut = new Date().toISOString();
 // Adresa aplikacije za prečac "Otvori u ERP-u.url" u novim mapama projekata (lib/dokumenti.js).
 const erpUrl = (process.env.ERP_APP_URL || okolina.postavke.erpAppUrl || "https://erp-econ.vercel.app").replace(/\/$/, "");
 const datotekaStanjaDokumenata = path.join(mapaMosta, "dokumenti-stanje.json");
+// Plan proizvodnje kupaonica i Typenaufstellung → ERP (lib/kupaonice.js): što je već poslano.
+const datotekaStanjaKupaonica = path.join(mapaMosta, "kupaonice-stanje.json");
 
 // Ispis ide na konzolu i u most-zapisnik.log (UTF-8; pri 1 MB se stari zapisnik premjesti u .old).
 const datotekaZapisnika = path.join(mapaMosta, "most-zapisnik.log");
@@ -78,6 +81,13 @@ async function api(metoda, ruta, tijelo) {
 async function apiPdf(ruta, bajtovi) {
   const res = await fetch(`${API}${ruta}`, { method: "PUT", headers: { "Content-Type": "application/pdf", "X-Most-Token": TOKEN }, body: bajtovi });
   if (!res.ok) throw new Error(`PUT ${ruta} → ${res.status} ${(await res.text()).slice(0, 200)}`);
+  return res.json();
+}
+
+// Slanje datoteke (plan proizvodnje kupaonica, Typenaufstellung) kao bajtovi; ERP vraća rezultat obrade.
+async function apiDatoteka(ruta, bajtovi) {
+  const res = await fetch(`${API}${ruta}`, { method: "PUT", headers: { "Content-Type": "application/octet-stream", "X-Most-Token": TOKEN }, body: bajtovi });
+  if (!res.ok) throw new Error(`PUT ${ruta.split("?")[0]} → ${res.status} ${(await res.text()).slice(0, 200)}`);
   return res.json();
 }
 
@@ -129,8 +139,8 @@ let greskaUtovaraPrijavljena = false;
 let greskaDokumenataZPrijavljena = false;
 // Izvještaj o serveru svake minute, traženje mapa projekata svakih 10 minuta, struktura mapa novih projekata svake minute i pregled
 // mapa aktivnih projekata svakih 5 minuta, uz premještanje mapa arhiviranih projekata u Arhivu (greška se u zapisnik upisuje jednom, do oporavka).
-let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0, zadnjiIzlazni = 0;
-let greskaUlaznih = false, greskaOvjerenih = false, greskaIzlaznih = false;
+let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0, zadnjiIzlazni = 0, zadnjeKupaonice = 0;
+let greskaUlaznih = false, greskaOvjerenih = false, greskaIzlaznih = false, greskaKupaonica = false;
 let greskaStanja = false, greskaMapa = false, greskaStrukture = false, greskaDokumenata = false, greskaArhive = false;
 for (;;) {
   provjeriPogone();
@@ -180,6 +190,17 @@ for (;;) {
     } catch (e) {
       if (!greskaIzlaznih && !greskaPrijavljena) log("Izlazni računi iz Konplasta: nije uspjelo:", e.message);
       greskaIzlaznih = true;
+    }
+  }
+  // Plan proizvodnje kupaonica i Typenaufstellung → ERP, svake 2 minute (samo čitanje Z:); zasebno, da greška ne zaustavi ostalo.
+  if (Date.now() - zadnjeKupaonice >= 2 * 60_000) {
+    zadnjeKupaonice = Date.now();
+    try {
+      await obradiKupaonice(api, apiDatoteka, okolina, log, { datotekaStanja: datotekaStanjaKupaonica });
+      greskaKupaonica = false;
+    } catch (e) {
+      if (!greskaKupaonica && !greskaPrijavljena) log("Plan kupaonica / Typenaufstellung: nije uspjelo:", e.message);
+      greskaKupaonica = true;
     }
   }
   if (Date.now() - zadnjiOvjereni >= 30_000) {

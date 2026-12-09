@@ -109,3 +109,11 @@ Samo isporuke u EU bez PDV-a (kategorija K), valuta EUR, bez popusta na stavkama
 
 ## Testovi
 `npm test` (traži `primjeri\` i `alati\` — lokalne mape koje nisu u gitu).
+
+## Plan proizvodnje kupaonica i Typenaufstellung (Z: → ERP)
+Svake 2 minute most pogleda mapu `RN 180 - termini isporuke` u projektima tekuće i dvije prethodne godine (naziv mape: `postavke.json` →
+`mapaTerminaKupaonica`) i svaki novi ili izmijenjeni PDF `Plan Proizvodnje …` iz njezina korijena pošalje ERP-u (`lib/kupaonice.js`).
+Podmape (npr. `=OUT=`) i obrađene kopije (`_A3`, `tablice`, `svjetlije`, `ZA PRINT`) se ne šalju. ERP plan pročita, provjeri zbroj naloga po
+tjednu i odmah upiše datume isporuka (backend/kupaonice-plan.js). Isto tako se iz korijena mape svakog aktivnog tipskog projekta šalju
+Typenaufstellung datoteke (Excel/PDF; naziv sadrži „Typenaufstellung”, „Badtypen…” ili „Specifikacija … Fertigbäder”). Most na Z: ništa ne
+piše; što je poslano pamti u `kupaonice-stanje.json` (greška se ponavlja nakon 30 min). U probnom načinu ništa se ne šalje.
