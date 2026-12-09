@@ -46,6 +46,8 @@ import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
 import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna } from "./obracunSituacija";
 import { napraviPdfObracuna, nazivDatotekePdfObracuna } from "./pdfObracuna";
+import { tjedniPlana, legendaPlana, prijedlogIzTypena, noviIzPrijedloga } from "./planKupaonica";
+import { napraviPdfPlanaKupaonica, nazivPdfPlanaKupaonica } from "./pdfPlanKupaonica";
 import { odjeljciTransporta, sazetakUpitaTransporta, napraviPdfUpitaTransporta } from "./pdfUpitaTransporta";
 // Tekst poruke za odbijeno spremanje (pročita { error } iz odgovora poslužitelja).
 const porukaNeuspjelogSpremanja = async (res, opca) => porukaZaStatus(res.status, (await res.json().catch(() => ({})))?.error, opca);
@@ -12305,6 +12307,305 @@ function ProizvodniBrojeviPopisModal({ stavkePod, stavkeKomplet, postojeciBrojev
   );
 }
 
+/* ============================== PLAN PROIZVODNJE KUPCA (kupaonice) ============================== */
+// Kupčev tjedni plan (PDF "Plan Proizvodnje …") čita poslužitelj (backend/kupaonice-plan.js): most ga sam šalje iz mape "RN 180 - termini
+// isporuke" na Z:, a može se učitati i ručno. Plan ODMAH mijenja datume isporuke po proizvodnim brojevima (spremni i otpremljeni komadi se ne
+// diraju) i rok projekta. Ovdje: stanje zadnjeg plana, pregled po tjednima s tipom, A3 PDF (preuzimanje i na Z:), povijest s promjenama i
+// poništavanjem. Typenaufstellung (tip uz proizvodni broj) se učitava u detalju projekta (TypenaufstellungModal).
+const kupaoniceApi = async (metoda, ruta, tijelo, datoteka) => {
+  try {
+    const res = await fetch(`${API_URL}${ruta}`, {
+      method: metoda,
+      headers: { ...(datoteka ? { "Content-Type": datoteka.type || "application/octet-stream" } : tijelo !== undefined ? { "Content-Type": "application/json" } : {}), Authorization: `Bearer ${localStorage.getItem("erp_token")}` },
+      body: datoteka || (tijelo === undefined ? undefined : JSON.stringify(tijelo)),
+    });
+    return { status: res.status, podaci: await res.json().catch(() => ({})) };
+  } catch {
+    return { status: 0, podaci: { error: "Nema veze s poslužiteljem." } };
+  }
+};
+const STANJE_DATOTEKE_KUP = {
+  primijenjen: { tekst: "primijenjen", boja: "var(--green)" },
+  ponisten: { tekst: "poništen", boja: "var(--ink-soft)" },
+  stariji: { tekst: "stariji od zadnjeg — nije primijenjen", boja: "var(--ink-soft)" },
+  greska: { tekst: "nije primijenjen — greška", boja: "var(--rust)" },
+  procitano: { tekst: "pročitano", boja: "var(--green)" },
+};
+const fmtVrijemeKup = (iso) => (iso ? new Date(iso).toLocaleString("hr-HR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
+const StanjeDatotekeKup = ({ stanje }) => <span style={{ color: STANJE_DATOTEKE_KUP[stanje]?.boja || "var(--ink-soft)", fontWeight: 600 }}>{STANJE_DATOTEKE_KUP[stanje]?.tekst || stanje}</span>;
+
+function PlanKupcaPanel({ showToast, refetchKljuc }) {
+  const [stanje, setStanje] = useState(null); // { planovi, zadnji, mozeUredjivati } ili { zabranjeno }
+  const [greska, setGreska] = useState("");
+  const [modal, setModal] = useState(null); // "tjedni" | "povijest" | { detalj: id }
+  const [radi, setRadi] = useState(false);
+  const ulaz = useRef(null);
+  const ucitaj = async () => {
+    const r = await kupaoniceApi("GET", "/api/kupaonice/planovi");
+    if (r.status === 403) { setStanje({ zabranjeno: true }); return; }
+    if (r.status !== 200) { setGreska(r.podaci.error || `Plan kupca nije učitan (${r.status}).`); return; }
+    setGreska("");
+    setStanje(r.podaci);
+  };
+  useEffect(() => { ucitaj(); }, []);
+  if (stanje?.zabranjeno) return null;
+  const zadnji = stanje?.zadnji;
+  const posljednja = stanje?.planovi?.[0];
+  const izradiA3 = () => napraviPdfPlanaKupaonica({ datum: zadnji.datum, nalozi: zadnji.nalozi, tjedni: zadnji.tjedni });
+  const preuzmiA3 = async () => {
+    try { preuzmiDatoteku(new Blob([await izradiA3()], { type: "application/pdf" }), nazivPdfPlanaKupaonica(zadnji.datum)); } catch (e) { showToast(`PDF nije izrađen: ${e.message || e}`); }
+  };
+  const a3NaZ = async () => { setRadi(true); await spremiDokumentNaZ({ vrsta: "planKupaonica", id: zadnji.id, broj: nazivPdfPlanaKupaonica(zadnji.datum), izradiPdf: izradiA3, showToast, revizija: true }); setRadi(false); };
+  const posaljiPlan = async (f) => {
+    if (!f) return;
+    setRadi(true);
+    const r = await kupaoniceApi("PUT", `/api/kupaonice/datoteka?vrsta=plan&naziv=${encodeURIComponent(f.name)}`, undefined, f);
+    setRadi(false);
+    if (r.status !== 200) { showToast(`Plan nije učitan: ${r.podaci.error || r.status}`, 9000); return; }
+    showToast(r.podaci.ponovljeno ? `Taj plan je već učitan (${STANJE_DATOTEKE_KUP[r.podaci.stanje]?.tekst || r.podaci.stanje}).` : `${f.name}: ${r.podaci.poruka}`, 9000);
+    await ucitaj();
+    if (refetchKljuc) refetchKljuc("projekti");
+  };
+  const nakonPonistavanja = async () => { await ucitaj(); if (refetchKljuc) refetchKljuc("projekti"); };
+  return (
+    <div className="card" style={{ padding: 12, marginBottom: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 12.5, minWidth: 260, flex: 1 }}>
+          <strong className="f-display" style={{ fontSize: 14 }}>Plan proizvodnje kupca</strong>
+          {greska ? <div style={{ color: "var(--rust)", marginTop: 2 }}>{greska}</div>
+            : !stanje ? <div style={{ color: "var(--ink-soft)", marginTop: 2 }}>Učitavanje…</div>
+            : !posljednja ? <div style={{ color: "var(--ink-soft)", marginTop: 2 }}>Još nije učitan nijedan plan. Most ga sam preuzima iz mape „RN 180 - termini isporuke” na Z: (svake 2 minute), a može se učitati i ručno.</div>
+            : (
+              <div style={{ color: "var(--ink-soft)", marginTop: 2, lineHeight: 1.5 }}>
+                Zadnji: <strong style={{ color: "var(--ink)" }}>{posljednja.naziv}</strong> · {fmtVrijemeKup(posljednja.primljeno)} · {posljednja.izvor === "most" ? "s Z: (most)" : `učitano ručno${posljednja.primio ? ` (${posljednja.primio})` : ""}`} · <StanjeDatotekeKup stanje={posljednja.stanje} />
+                <div>{posljednja.poruka}</div>
+                {posljednja.rezultat?.upozorenja?.length > 0 && <div style={{ color: "var(--rust)" }}>Upozorenja: {posljednja.rezultat.upozorenja.length} — vidi „Povijest”.</div>}
+              </div>
+            )}
+        </div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <Btn size="sm" icon={CalendarRange} disabled={!zadnji} onClick={() => setModal("tjedni")}>Po tjednima</Btn>
+          <Btn size="sm" icon={Download} disabled={!zadnji} onClick={preuzmiA3}>A3 PDF</Btn>
+          {stanje?.mozeUredjivati && <Btn size="sm" icon={FolderInput} disabled={!zadnji || radi} onClick={a3NaZ} title="A3 u mapu RN 180 - termini isporuke\=OUT= na Z:">A3 na Z:</Btn>}
+          {stanje?.mozeUredjivati && <Btn size="sm" icon={Upload} disabled={radi} onClick={() => ulaz.current?.click()}>Učitaj plan</Btn>}
+          <Btn size="sm" icon={HistoryIcon} disabled={!stanje?.planovi?.length} onClick={() => setModal("povijest")}>Povijest</Btn>
+          <input ref={ulaz} type="file" accept="application/pdf,.pdf" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; posaljiPlan(f); }} />
+        </div>
+      </div>
+      {modal === "tjedni" && zadnji && <PlanKupcaTjedniModal plan={zadnji} onClose={() => setModal(null)} onA3={preuzmiA3} />}
+      {modal === "povijest" && <PovijestPlanovaModal planovi={stanje.planovi} onOtvori={(id) => setModal({ detalj: id })} onClose={() => setModal(null)} />}
+      {modal?.detalj && <DetaljPlanaKupcaModal id={modal.detalj} mozeUredjivati={!!stanje?.mozeUredjivati} showToast={showToast} onPonisteno={nakonPonistavanja} onClose={() => setModal("povijest")} />}
+    </div>
+  );
+}
+
+function PlanKupcaTjedniModal({ plan, onClose, onA3 }) {
+  const legenda = legendaPlana(plan.nalozi);
+  const boja = (kod) => legenda.find((x) => x.kod === String(Number(kod)))?.boja || "transparent";
+  const tjedni = tjedniPlana(plan.nalozi, plan.tjedni);
+  const bezBroja = plan.nalozi.filter((n) => !n.pbPostoji);
+  return (
+    <Modal xwide title={`Plan proizvodnje kupca — ${plan.naziv}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn><Btn variant="primary" icon={Download} onClick={onA3}>A3 PDF</Btn></>}>
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12, marginBottom: 10 }}>
+        {legenda.map((x) => <span key={x.kod} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ width: 14, height: 10, background: x.boja, border: "1px solid var(--line)" }} />{x.oznaka}{x.sifra ? ` – ${x.sifra}` : " – nema projekta u ERP-u"}</span>)}
+      </div>
+      {bezBroja.length > 0 && <p style={{ fontSize: 12, color: "var(--rust)", marginTop: 0 }}>Bez proizvodnog broja u ERP-u ({bezBroja.length}): {bezBroja.slice(0, 20).map((n) => n.nalog).join(", ")}{bezBroja.length > 20 ? " …" : ""} — datum im nije upisan; proizvodne brojeve dodajte u detalju projekta (Kupaonice → Iz Typenaufstellunga).</p>}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(520px, 1fr))", gap: 12 }}>
+        {tjedni.map((t) => (
+          <table key={t.od} style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, tableLayout: "fixed" }}>
+            <thead>
+              <tr><th colSpan={t.dani.length} style={{ background: "#c4dfc4", color: "#1a1a1a", padding: 4, border: "1px solid var(--line)" }}>{t.naslov}</th></tr>
+              <tr>{t.dani.map((d) => <th key={d.datum} style={{ background: "#f6b26b", color: "#1a1a1a", padding: 3, border: "1px solid var(--line)" }}>{d.naziv}</th>)}</tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: Math.max(1, ...t.dani.map((d) => d.nalozi.length)) }, (_, r) => (
+                <tr key={r}>{t.dani.map((d) => { const n = d.nalozi[r]; return <td key={d.datum} style={{ border: "1px solid var(--line)", padding: "2px 3px", textAlign: "center", background: n ? boja(n.kod) : "transparent", color: "#1a1a1a", verticalAlign: "top" }}>{n && <><div className="f-mono" style={{ fontWeight: 700 }}>{n.nalog}</div><div style={{ fontSize: 10.5, fontWeight: 600 }}>{n.typ || <span style={{ color: "#a33" }}>{n.pbPostoji ? "—" : "nema PB"}</span>}</div></>}</td>; })}</tr>
+              ))}
+              <tr><td colSpan={t.dani.length} style={{ background: "#c4dfc4", color: "#1a1a1a", textAlign: "center", fontWeight: 600, padding: 3, border: "1px solid var(--line)" }}>Ukupno naloga: {t.ukupno}{t.ukupnoPdf !== null && t.ukupnoPdf !== t.ukupno ? ` (u planu kupca ${t.ukupnoPdf})` : ""}</td></tr>
+            </tbody>
+          </table>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+function PovijestPlanovaModal({ planovi, onOtvori, onClose }) {
+  return (
+    <Modal xwide title="Planovi proizvodnje kupca — povijest" onClose={onClose} footer={<Btn onClick={onClose}>Zatvori</Btn>}>
+      <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 0 }}>Zadnjih 30 učitanih planova. Klik na redak pokazuje sve promjene datuma koje je plan napravio (i poništavanje).</p>
+      <table className="erp-table">
+        <thead><tr><th style={{ width: 130 }}>Primljeno</th><th>Datoteka</th><th style={{ width: 120 }}>Izvor</th><th style={{ width: 170 }}>Stanje</th><th>Rezultat</th></tr></thead>
+        <tbody>
+          {planovi.map((p) => (
+            <tr key={p.id} onClick={() => onOtvori(p.id)} style={{ cursor: "pointer" }}>
+              <td style={{ fontSize: 12 }}>{fmtVrijemeKup(p.primljeno)}</td>
+              <td style={{ fontSize: 12 }}>{p.naziv}</td>
+              <td style={{ fontSize: 12 }}>{p.izvor === "most" ? "Z: (most)" : `ručno${p.primio ? `, ${p.primio}` : ""}`}</td>
+              <td style={{ fontSize: 12 }}><StanjeDatotekeKup stanje={p.stanje} /></td>
+              <td style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{p.poruka}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Modal>
+  );
+}
+
+function DetaljPlanaKupcaModal({ id, mozeUredjivati, showToast, onPonisteno, onClose }) {
+  const [plan, setPlan] = useState(null);
+  const [greska, setGreska] = useState("");
+  const [potvrda, setPotvrda] = useState(false);
+  const [radi, setRadi] = useState(false);
+  const ucitaj = async () => { const r = await kupaoniceApi("GET", `/api/kupaonice/planovi/${encodeURIComponent(id)}`); if (r.status === 200) setPlan(r.podaci); else setGreska(r.podaci.error || `Greška ${r.status}`); };
+  useEffect(() => { ucitaj(); }, [id]);
+  const ponisti = async () => {
+    setRadi(true);
+    const r = await kupaoniceApi("POST", `/api/kupaonice/planovi/${encodeURIComponent(id)}/ponisti`, {});
+    setRadi(false); setPotvrda(false);
+    if (r.status !== 200) { showToast(`Nije poništeno: ${r.podaci.error || r.status}`, 8000); return; }
+    showToast(`Vraćeno datuma: ${r.podaci.vraceno}${r.podaci.preskoceno ? ` (${r.podaci.preskoceno} preskočeno — u međuvremenu promijenjeno ili otpremljeno)` : ""}${r.podaci.rokova ? `, rok vraćen na ${r.podaci.rokova} projekt(a)` : ""}.`, 8000);
+    await ucitaj();
+    onPonisteno();
+  };
+  const rez = plan?.rezultat;
+  const promjene = rez?.promjene || [];
+  return (
+    <Modal xwide title={plan ? plan.naziv : "Plan proizvodnje kupca"} onClose={onClose} footer={<>
+      <Btn onClick={onClose}>Natrag</Btn>
+      {mozeUredjivati && plan?.stanje === "primijenjen" && (potvrda
+        ? <Btn variant="danger" disabled={radi} onClick={ponisti}>Da, vrati stare datume</Btn>
+        : <Btn icon={HistoryIcon} onClick={() => setPotvrda(true)}>Poništi promjene ovog plana</Btn>)}
+    </>}>
+      {greska && <p style={{ color: "var(--rust)" }}>{greska}</p>}
+      {!plan && !greska && <EmptyState text="Učitavanje…" />}
+      {plan && (
+        <div style={{ fontSize: 12.5 }}>
+          <p style={{ marginTop: 0 }}><StanjeDatotekeKup stanje={plan.stanje} /> · primljeno {fmtVrijemeKup(plan.primljeno)} · {plan.izvor === "most" ? `s Z: (${plan.putanja || "most"})` : `učitano ručno${plan.primio ? ` (${plan.primio})` : ""}`}</p>
+          <p>{plan.poruka}</p>
+          {potvrda && <p style={{ color: "var(--rust)" }}>Datumi koje je ovaj plan promijenio vraćaju se na prijašnje (osim onih koji su u međuvremenu ručno promijenjeni ili otpremljeni), a rok projekta na prijašnji.</p>}
+          {rez?.ponisteno && <p style={{ color: "var(--ink-soft)" }}>Poništeno {fmtVrijemeKup(rez.ponisteno.vrijeme)}{rez.ponisteno.tko ? ` (${rez.ponisteno.tko})` : ""}: vraćeno {rez.ponisteno.vraceno}, preskočeno {rez.ponisteno.preskoceno}.</p>}
+          {(rez?.upozorenja || []).length > 0 && (
+            <div style={{ marginBottom: 10 }}><strong>Upozorenja</strong><ul style={{ margin: "4px 0", paddingLeft: 18, color: "var(--rust)" }}>{rez.upozorenja.map((u, i) => <li key={i}>{u}</li>)}</ul></div>
+          )}
+          {(rez?.rokovi || []).length > 0 && <p><strong>Rok projekta:</strong> {rez.rokovi.map((r) => `${r.sifra}: ${r.stari ? fmtDate(r.stari) : "—"} → ${fmtDate(r.novi)}`).join("; ")}</p>}
+          {promjene.length > 0 ? (
+            <div style={{ maxHeight: 380, overflowY: "auto" }}>
+              <table className="erp-table">
+                <thead><tr><th>Projekt</th><th>Nalog kupca</th><th style={{ width: 80 }}>Dio</th><th style={{ width: 110 }}>Prije</th><th style={{ width: 110 }}>Plan</th></tr></thead>
+                <tbody>{promjene.map((c) => <tr key={`${c.isporukaId}`}><td>{c.sifra}</td><td className="f-mono">{c.nalog}</td><td>{c.grupa === "stavkePod" ? "Pod" : "Stranica"}</td><td>{c.stariDatum ? fmtDate(c.stariDatum) : "—"}</td><td>{fmtDate(c.noviDatum)}</td></tr>)}</tbody>
+              </table>
+            </div>
+          ) : plan.stanje === "primijenjen" || plan.stanje === "ponisten" ? <p style={{ color: "var(--ink-soft)" }}>Plan nije promijenio nijedan datum.</p> : null}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// Typenaufstellung (tablica kupca: tip uz svaki proizvodni broj) → proizvodni brojevi projekta. Datoteku šalje most iz mape projekta (ili se
+// učita ovdje); za svaki tip predlaže se pod i stranica (oznaka normativa, inače kako su upisani postojeći brojevi istog tipa), datum iz
+// zadnjeg plana kupca. Dodaju se samo brojevi kojih još nema; razlike postojećih brojeva samo se pokazuju.
+const IZVOR_PRIJEDLOGA = { oznaka: "po oznaci", erp: "kao postojeći", slicno: "provjerite", "": "odaberite" };
+function TypenaufstellungModal({ projekt, stavkePod, stavkeKomplet, mozeMijenjati, onDodaj, onClose, showToast }) {
+  const [datoteke, setDatoteke] = useState(null);
+  const [odabrana, setOdabrana] = useState("");
+  const [planNalozi, setPlanNalozi] = useState([]);
+  const [odabir, setOdabir] = useState({});
+  const [radi, setRadi] = useState(false);
+  const [greska, setGreska] = useState("");
+  const ulaz = useRef(null);
+  const ucitaj = async (zeljena) => {
+    const r = await kupaoniceApi("GET", `/api/kupaonice/typen/${encodeURIComponent(projekt.id)}`);
+    if (r.status !== 200) { setGreska(r.podaci.error || `Greška ${r.status}`); setDatoteke([]); return; }
+    const popis = r.podaci.datoteke || [];
+    setDatoteke(popis);
+    setOdabrana((s) => (zeljena && popis.some((d) => d.id === zeljena) ? zeljena : s && popis.some((d) => d.id === s) ? s : popis.find((d) => d.stanje === "procitano")?.id || ""));
+  };
+  useEffect(() => {
+    ucitaj();
+    kupaoniceApi("GET", "/api/kupaonice/planovi").then((r) => { if (r.status === 200) setPlanNalozi(r.podaci.zadnji?.nalozi || []); });
+  }, [projekt.id]);
+  const dat = (datoteke || []).find((d) => d.id === odabrana);
+  const stavke = useMemo(() => dat?.podaci?.stavke || [], [dat]);
+  const prijedlog = useMemo(() => prijedlogIzTypena(projekt, stavke, planNalozi), [projekt, stavke, planNalozi]);
+  const tipovi = prijedlog.tipovi.map((t) => ({ ...t, ...(odabir[t.typ] || {}) }));
+  const novi = noviIzPrijedloga(prijedlog, odabir, (projekt.proizvodniBrojevi || []).map((b) => b.broj));
+  const noviBezTipa = prijedlog.redovi.filter((r) => !r.postoji).length - novi.length;
+  const razlike = prijedlog.redovi.filter((r) => r.razlika);
+  const oznaka = (popis, sid) => (popis.find((s) => s.id === sid)?.oznaka || "").trim() || "—";
+  const posalji = async (f) => {
+    if (!f) return;
+    setRadi(true);
+    const r = await kupaoniceApi("PUT", `/api/kupaonice/datoteka?vrsta=typen&projektId=${encodeURIComponent(projekt.id)}&naziv=${encodeURIComponent(f.name)}`, undefined, f);
+    setRadi(false);
+    if (r.status !== 200) { showToast(`Typenaufstellung nije učitan: ${r.podaci.error || r.status}`, 9000); return; }
+    showToast(r.podaci.ponovljeno ? "Ta datoteka je već učitana." : `${f.name}: ${r.podaci.poruka}`, 8000);
+    await ucitaj(r.podaci.id);
+  };
+  const postavi = (typ, polje, v) => setOdabir((o) => ({ ...o, [typ]: { ...(o[typ] || {}), [polje]: v } }));
+  return (
+    <Modal xwide title={`Typenaufstellung → proizvodni brojevi (${projekt.sifra})`} onClose={onClose} footer={<>
+      <Btn onClick={onClose}>Zatvori</Btn>
+      {mozeMijenjati && <Btn variant="primary" icon={Plus} disabled={novi.length === 0} onClick={() => onDodaj(novi)}>Dodaj nove proizvodne brojeve {novi.length > 0 ? `(${novi.length})` : ""}</Btn>}
+    </>}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10, fontSize: 12.5 }}>
+        <span style={{ color: "var(--ink-soft)" }}>Datoteka</span>
+        <select className="select" style={{ width: "auto", maxWidth: 520 }} value={odabrana} onChange={(e) => { setOdabrana(e.target.value); setOdabir({}); }}>
+          {!datoteke?.length && <option value="">— nema učitanih —</option>}
+          {(datoteke || []).map((d) => <option key={d.id} value={d.id} disabled={d.stanje !== "procitano"}>{d.naziv} · {d.izvor === "most" ? "Z:" : "ručno"} · {fmtVrijemeKup(d.primljeno)}{d.stanje !== "procitano" ? " · nije pročitano" : ""}</option>)}
+        </select>
+        {mozeMijenjati && <Btn size="sm" icon={Upload} disabled={radi} onClick={() => ulaz.current?.click()}>Učitaj Excel/PDF</Btn>}
+        <input ref={ulaz} type="file" accept=".xlsx,.xls,.pdf" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; posalji(f); }} />
+      </div>
+      {greska && <p style={{ color: "var(--rust)" }}>{greska}</p>}
+      {datoteke === null ? <EmptyState text="Učitavanje…" /> : !dat ? (
+        <div style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
+          <p style={{ marginTop: 0 }}>Nema pročitane Typenaufstellung za ovaj projekt. Most je sam preuzima iz mape projekta na Z: (datoteka čiji naziv sadrži „Typenaufstellung”), a možete je učitati i ovdje (Excel ili PDF s tekstom; PDF koji je samo slika ne može se pročitati).</p>
+          {(datoteke || []).filter((d) => d.stanje !== "procitano").map((d) => <p key={d.id} style={{ color: "var(--rust)", margin: "2px 0" }}>{d.naziv}: {d.poruka}</p>)}
+        </div>
+      ) : (
+        <>
+          <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 0 }}>{dat.poruka}{dat.podaci?.stand ? ` Stand: ${fmtDate(dat.podaci.stand)}` : ""} U ERP-u postoji {prijedlog.redovi.filter((r) => r.postoji).length} od {prijedlog.redovi.length} brojeva; novih {prijedlog.redovi.length - prijedlog.redovi.filter((r) => r.postoji).length}{planNalozi.length ? " (datum iz zadnjeg plana kupca gdje ga ima)" : ""}.</p>
+          <table className="erp-table" style={{ marginBottom: 12 }}>
+            <thead><tr><th>Tip (Typenaufstellung)</th><th style={{ width: 60 }}>Kom.</th><th>Pod</th><th>Stranica</th><th style={{ width: 110 }}>Prijedlog</th></tr></thead>
+            <tbody>
+              {tipovi.map((t) => (
+                <tr key={t.typ}>
+                  <td style={{ fontWeight: 600 }}>{t.typ}</td>
+                  <td className="f-mono">{t.komada}</td>
+                  <td><select className="select" style={{ fontSize: 12 }} value={t.podId || ""} disabled={!mozeMijenjati} onChange={(e) => postavi(t.typ, "podId", e.target.value)}><option value="">— odaberi —</option>{stavkePod.map((s) => <option key={s.id} value={s.id}>{(s.oznaka || "").trim() || "(bez oznake)"}</option>)}</select></td>
+                  <td><select className="select" style={{ fontSize: 12 }} value={t.stranicaId || ""} disabled={!mozeMijenjati} onChange={(e) => postavi(t.typ, "stranicaId", e.target.value)}><option value="">— odaberi —</option>{stavkeKomplet.map((s) => <option key={s.id} value={s.id}>{(s.oznaka || "").trim() || "(bez oznake)"}</option>)}</select></td>
+                  <td style={{ fontSize: 11.5, color: odabir[t.typ] ? "var(--ink)" : t.izvor === "slicno" || !t.izvor ? "var(--rust)" : "var(--ink-soft)" }}>{odabir[t.typ] ? "vaš odabir" : IZVOR_PRIJEDLOGA[t.izvor || ""]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {noviBezTipa > 0 && <p style={{ fontSize: 12, color: "var(--rust)" }}>{noviBezTipa} novih brojeva nema odabran pod ili stranicu — neće se dodati dok ih ne odaberete.</p>}
+          {razlike.length > 0 && <p style={{ fontSize: 12, color: "var(--rust)" }}>Postojeći brojevi s drugim podom/stranicom nego u prijedlogu ({razlike.length}): {razlike.map((r) => `${r.broj} (${r.typ}: u ERP-u ${oznaka(stavkePod, r.pb.podId)} / ${oznaka(stavkeKomplet, r.pb.stranicaId)})`).join("; ")}. Ne mijenjaju se same — provjerite ih u popisu proizvodnih brojeva.</p>}
+          {prijedlog.visak.length > 0 && <p style={{ fontSize: 12, color: "var(--ink-soft)" }}>U ERP-u, a nema ih u Typenaufstellungu: {prijedlog.visak.map((b) => b.broj).join(", ")}.</p>}
+          <div style={{ maxHeight: 300, overflowY: "auto" }}>
+            <table className="erp-table">
+              <thead><tr><th style={{ width: 80 }}>Broj</th><th>Tip</th><th style={{ width: 70 }}>Etaža</th><th style={{ width: 110 }}>Datum iz plana</th><th>U ERP-u</th></tr></thead>
+              <tbody>
+                {prijedlog.redovi.map((r) => (
+                  <tr key={r.broj}>
+                    <td className="f-mono">{r.broj}</td>
+                    <td>{r.typ}</td>
+                    <td>{r.etaza || ""}</td>
+                    <td>{r.datum ? fmtDate(r.datum) : "—"}</td>
+                    <td style={{ fontSize: 11.5 }}>{r.postoji ? (r.razlika ? <span style={{ color: "var(--rust)" }}>postoji, drugi pod/stranica</span> : <span style={{ color: "var(--green)" }}>✓ postoji</span>) : <span style={{ color: "var(--ink)" }}>novi</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}
+
 // Presjek rasporeda isporuka SVIH tipskih projekata (kupaonice po normativu), po datumima —
 // čita/piše isti projekt.isporuke niz kao "Raspored isporuka" u detaljima projekta, pa je
 // kvačica "Spremno za otpremu" uvijek ista na oba mjesta (nema odvojene kopije podataka).
@@ -12313,7 +12614,7 @@ function ProizvodniBrojeviPopisModal({ stavkePod, stavkeKomplet, postojeciBrojev
 // Padajući izbornik "Prikaz" (pamti se u pregledniku): bez otpremljenih (zadano) / sve / samo otpremljene. Otpremljen = na otpremnici ili
 // "zatvoreno bez otpremnice" (npr. otpremljeno izvan ERP-a) — takav komad ima sivu (zaključanu) kvačicu i napomenu.
 const PRIKAZ_ISPORUKA_KLJUC = "erp_isporuke_kupaonica_prikaz";
-function IsporukeKupaonicaView({ db, patchProjekt, mozeMijenjati = true }) {
+function IsporukeKupaonicaView({ db, patchProjekt, mozeMijenjati = true, showToast = () => {}, refetchKljuc }) {
   const [prikaz, setPrikaz] = useState(() => { try { return localStorage.getItem(PRIKAZ_ISPORUKA_KLJUC) || "neotpremljene"; } catch { return "neotpremljene"; } });
   const promijeniPrikaz = (v) => { setPrikaz(v); try { localStorage.setItem(PRIKAZ_ISPORUKA_KLJUC, v); } catch { /* preglednik ne da spremiti — vrijedi do osvježavanja */ } };
   const sviRedovi = [];
@@ -12340,6 +12641,7 @@ function IsporukeKupaonicaView({ db, patchProjekt, mozeMijenjati = true }) {
 
   return (
     <div>
+      <PlanKupcaPanel showToast={showToast} refetchKljuc={refetchKljuc} />
       {sviRedovi.length > 0 && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, fontSize: 12.5 }}>
           <span style={{ color: "var(--ink-soft)" }}>Prikaz</span>
@@ -12470,7 +12772,7 @@ function ProizvodnjaPage({ db, update, patchProjekt, showToast, mojaPozicija, mo
 
       {prikaz === "gantogram" && <PlanProizvodnjeView db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozePlan} otvoriProjekt={otvoriProjekt} />}
       {prikaz === "rezanje" && <PlanRezanjaView db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} refetchKljuc={refetchKljuc} />}
-      {prikaz === "isporuke" && <IsporukeKupaonicaView db={db} patchProjekt={patchProjekt} mozeMijenjati={mozeIsporuke} />}
+      {prikaz === "isporuke" && <IsporukeKupaonicaView db={db} patchProjekt={patchProjekt} mozeMijenjati={mozeIsporuke} showToast={showToast} refetchKljuc={refetchKljuc} />}
 
       {prikaz === "tablica" && (
       <EntityPage
@@ -13968,6 +14270,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
   const [pbDodajOtvoren, setPbDodajOtvoren] = useState(false);
   const [pbPocetno, setPbPocetno] = useState(null); // kombinacija preuzeta iz postojećeg broja kad se kopira
   const [pbPopisOtvoren, setPbPopisOtvoren] = useState(false);
+  const [pbTypenOtvoren, setPbTypenOtvoren] = useState(false);
   const [pbOdabrani, setPbOdabrani] = useState([]);
   const [pbGrupniDatum, setPbGrupniDatum] = useState("");
   const brojeviPB = proizvodniBrojevi.map((pb) => pb.broj);
@@ -13975,7 +14278,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
   const primijeniPB = (patch) => { if (patch) patchProjekt(patch); else showToast && showToast("Taj dio je već uključen u otpremnicu — promjena nije moguća."); };
   const dodajPB = (novi, preskoceno) => {
     patchProjekt(pbDodaj(projekt, novi));
-    setPbDodajOtvoren(false); setPbPopisOtvoren(false);
+    setPbDodajOtvoren(false); setPbPopisOtvoren(false); setPbTypenOtvoren(false);
     showToast && showToast(`Dodano proizvodnih brojeva: ${novi.length}${preskoceno > 0 ? ` (preskočeno ${preskoceno})` : ""}.`);
   };
   const urediBrojPB = (id, broj) => { if (broj.trim() && broj.trim() !== (proizvodniBrojevi.find((pb) => pb.id === id)?.broj || "")) patchProjekt({ proizvodniBrojevi: proizvodniBrojevi.map((pb) => (pb.id === id ? { ...pb, broj: broj.trim() } : pb)) }); };
@@ -14286,6 +14589,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
             <strong className="f-display" style={{ fontSize: 14 }}>Proizvodni brojevi ({proizvodniBrojevi.length})</strong>
             <div style={{ display: "flex", gap: 8 }}>
+              <Btn variant="ghost" size="sm" icon={FolderInput} onClick={() => setPbTypenOtvoren(true)} disabled={stavkePod.length === 0 || stavkeKomplet.length === 0} title="Proizvodni brojevi i tipovi iz kupčeve Typenaufstellung (Excel/PDF), s datumima iz zadnjeg plana kupca">Iz Typenaufstellunga</Btn>
               <Btn variant="ghost" size="sm" icon={FileText} onClick={() => setPbPopisOtvoren(true)} disabled={stavkePod.length === 0 || stavkeKomplet.length === 0}>Zalijepi popis</Btn>
               <Btn variant="ghost" size="sm" icon={Plus} onClick={() => { setPbPocetno(null); setPbDodajOtvoren(true); }} disabled={stavkePod.length === 0 || stavkeKomplet.length === 0}>Dodaj proizvodne brojeve</Btn>
             </div>
@@ -14599,6 +14903,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
     {otpremniceModal && <OtpremniceListModal projekt={projekt} narudzbe={narudzbeProjekta} db={db} update={update} patchProjekt={patchProjektAsync} showToast={showToast} onClose={() => setOtpremniceModal(false)} />}
     {normativOtvoren && <NormativiModal db={db} projekt={projekt} spremiNormativ={spremiNormativ} showToast={showToast} onClose={() => setNormativOtvoren(false)} />}
     {pbDodajOtvoren && <ProizvodniBrojeviDodajModal stavkePod={stavkePod} stavkeKomplet={stavkeKomplet} postojeciBrojevi={brojeviPB} pocetno={pbPocetno} onDodaj={dodajPB} onClose={() => setPbDodajOtvoren(false)} />}
+    {pbTypenOtvoren && <TypenaufstellungModal projekt={projekt} stavkePod={stavkePod} stavkeKomplet={stavkeKomplet} mozeMijenjati={mozeUredjivati} showToast={showToast || (() => {})} onDodaj={(novi) => dodajPB(novi, 0)} onClose={() => setPbTypenOtvoren(false)} />}
     {pbPopisOtvoren && <ProizvodniBrojeviPopisModal stavkePod={stavkePod} stavkeKomplet={stavkeKomplet} postojeciBrojevi={brojeviPB} onDodaj={dodajPB} onClose={() => setPbPopisOtvoren(false)} />}
     {uvozOtvoren && <NarudzbaUvozModal narudzba={uvozOtvoren} stavkePod={stavkePod} stavkeKomplet={stavkeKomplet} onUvezi={uveziIzNarudzbe} onClose={() => setUvozOtvoren(false)} />}
     </>
