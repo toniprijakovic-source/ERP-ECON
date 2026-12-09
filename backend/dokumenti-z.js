@@ -30,14 +30,16 @@ const VRSTE = {
   narudzbenica: { kljuc: "narudzbenice", opis: "Narudžbenica" },
   otpremnica: { kljuc: "otpremnice", opis: "Otpremnica" },
   cmr: { kljuc: "cmr", opis: "CMR" },
+  // A3 "Plan proizvodnje – po datumima isporuke" (kupaonice-plan.js): zapis je plan u tablici kupaonice_datoteke, ne u app_data.
+  planKupaonica: { kljuc: "projekti", opis: "Plan kupaonica", tablica: true },
 };
 // Oznake mapa (most ih prevodi u putanje) — za prikaz u aplikaciji.
 const OPIS_MAPE = {
   ponudeHR: "Ponude HR", ponudeINO: "Ponude INO", ponudeLaser: "Ponude LASER", upiti: "Upiti", upitiTransport: "Upiti\\Upiti za transport", nabava: "Nabava",
-  otpremnice: "Podloge\\Otpremnice", cmr: "Podloge\\CMR-ispunjeno",
+  otpremnice: "Podloge\\Otpremnice", cmr: "Podloge\\CMR-ispunjeno", planKupaonica: "Projekti\\RN 180 - termini isporuke\\=OUT=",
 };
 // Vrste koje nemaju vlastite revizije u ERP-u — za njih ručno spremanje izmjene dobiva sljedeći slobodni _revN na Z:.
-const S_REVIZIJOM_NA_Z = new Set(["narudzbenica", "otpremnica", "cmr"]);
+const S_REVIZIJOM_NA_Z = new Set(["narudzbenica", "otpremnica", "cmr", "planKupaonica"]);
 
 const greska = (status, poruka) => Object.assign(new Error(poruka), { httpStatus: status });
 const tekst = (v, max) => String(v ?? "").replace(/[\u0000-\u001F]/g, "").trim().slice(0, max);
@@ -88,6 +90,12 @@ function odrediDokument(vrsta, zapis, { projekti = [] } = {}) {
       if (!oznaka) throw nijeBroj();
       return { naziv: `${m[1].slice(2)}${m[2]}${m[3]}_CMR_${oznaka}.pdf`.slice(0, 150), mapa: "cmr", godina: Number(m[1]) };
     }
+    case "planKupaonica": {
+      // naziv kao dosadašnji ručni A3 (Plan_Proizvodnje_08_12_2026_A3.pdf); godina = godina mape u kojoj je plan pronađen, inače godina plana
+      if (!(m = String(zapis?.datum || "").match(/^(\d{4})-(\d{2})-(\d{2})$/))) throw greska(400, "Plan nema ispravan datum — PDF se ne može spremiti na Z:.");
+      const g = String(zapis?.putanja || "").match(/ECON_(\d{4})/i);
+      return { naziv: `Plan_Proizvodnje_${m[3]}_${m[2]}_${m[1]}_A3.pdf`, mapa: "planKupaonica", godina: Number(g ? g[1] : m[1]) };
+    }
     default:
       throw greska(400, "Nepoznata vrsta dokumenta.");
   }
@@ -95,6 +103,7 @@ function odrediDokument(vrsta, zapis, { projekti = [] } = {}) {
 
 const SQL = {
   ukloniCekajuce: "DELETE FROM dokumenti_z WHERE vrsta = $1 AND dokument_id = $2 AND spremljeno_z IS NULL",
+  planKupaonica: "SELECT id, naziv AS broj, datum, putanja FROM kupaonice_datoteke WHERE vrsta = 'plan' AND id = $1",
   unos: "INSERT INTO dokumenti_z (id, vrsta, dokument_id, broj, naziv, mapa, godina, nacin, kreirao, kreirao_ime, velicina, pdf) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
   stanje: `SELECT DISTINCT ON (dokument_id) dokument_id, id, naziv, mapa, kreirano, kreirao_ime, spremljeno_z, z_putanja, z_greska, z_status, pokusaja
            FROM dokumenti_z WHERE vrsta = $1 AND kreirano > now() - interval '400 days' ORDER BY dokument_id, kreirano DESC`,
@@ -154,8 +163,10 @@ function registrirajDokumenteZ(app, d) {
     if (!(await dozvole(req)).pisivo.has(v.kljuc)) throw greska(403, `Vaša pozicija nema ovlaštenje za ${v.opis.toLowerCase()}.`);
     const pdf = dekodirajPdf(b.pdf);
     if (!pdf) throw greska(400, "PDF nije ispravan ili je prevelik (najviše 3,5 MB).");
-    const [zapisi, projekti, zaposlenici] = await Promise.all([ucitajKljuc(v.kljuc), b.vrsta === "cmr" ? ucitajKljuc("projekti") : null, ucitajKljuc("zaposlenici")]);
-    const zapis = (Array.isArray(zapisi) ? zapisi : []).find((x) => x?.id === b.dokumentId);
+    const [zapisi, projekti, zaposlenici] = await Promise.all([v.tablica ? null : ucitajKljuc(v.kljuc), b.vrsta === "cmr" ? ucitajKljuc("projekti") : null, ucitajKljuc("zaposlenici")]);
+    const zapis = v.tablica
+      ? (await pool.query(SQL.planKupaonica, [b.dokumentId])).rows[0]
+      : (Array.isArray(zapisi) ? zapisi : []).find((x) => x?.id === b.dokumentId);
     if (!zapis) throw greska(404, `${v.opis} nije pronađen(a) u bazi — spremite dokument pa pokušajte ponovno.`);
     const { naziv, mapa, godina } = odrediDokument(b.vrsta, zapis, { projekti: projekti || [] });
     const nacin = b.revizija === true && S_REVIZIJOM_NA_Z.has(b.vrsta) ? "revizija" : "novi";

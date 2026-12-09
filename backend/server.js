@@ -11,6 +11,7 @@ const { Pool } = require("pg");
 const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
+const { zadrziPlanskeDatume } = require("./kupaonice-plan");
 require("dotenv").config();
 
 const app = express();
@@ -940,7 +941,8 @@ app.put("/api/projekti/:id/patch", autentikacija, async (req, res) => {
       await client.query("ROLLBACK");
       return res.status(404).json({ error: "Projekt nije pronađen." });
     }
-    const rezultat = trenutno.map((p) => (p.id === req.params.id ? { ...p, ...patch } : p));
+    // Datumi isporuke i rok koje je postavio plan proizvodnje kupaonica ne vraćaju se iz prozora učitanog prije plana (kupaonice-plan.js).
+    const rezultat = trenutno.map((p) => (p.id === req.params.id ? zadrziPlanskeDatume(p, { ...p, ...patch }) : p));
 
     await client.query(
       `INSERT INTO app_data (key, value, updated_at) VALUES ('projekti', $1, now())
@@ -1819,7 +1821,7 @@ app.put("/api/projekti/patch", autentikacija, async (req, res) => {
     const postojeciIds = new Set(trenutno.map((p) => p.id));
     const rezultat = trenutno
       .filter((p) => !removeSet.has(p.id))
-      .map((p) => (upsertMap.has(p.id) ? upsertMap.get(p.id) : p));
+      .map((p) => (upsertMap.has(p.id) ? zadrziPlanskeDatume(p, upsertMap.get(p.id)) : p));
     upsert.forEach((p) => { if (!postojeciIds.has(p.id)) rezultat.push(p); });
 
     await client.query(
@@ -2698,6 +2700,8 @@ const izlazniRacuni = require("./izlazni-racuni").registrirajIzlazneRacune(app, 
 const razduzenje = require("./razduzenje").registrirajRazduzenje(app, { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, pozicijeNadzor: POZICIJE_SVI_ZADACI });
 // Obračun po situacijama (Aufmaß / Abrechnung) po projektu — čita tko vidi projekte, sprema tko smije mijenjati projekte; vidi obracun.js.
 const obracunSituacija = require("./obracun").registrirajObracun(app, { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, ucitajKljuc });
+// Plan proizvodnje kupaonica (PDF kupca → datumi isporuka) i Typenaufstellung (most ili ručno), vidi kupaonice-plan.js.
+const planKupaonica = require("./kupaonice-plan").registrirajPlanKupaonica(app, { pool, express, autentikacija, mostAutentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc });
 
 // Zajednički error handler: greške iz ruta (vidi omotač async ruta gore) i neispravan JSON u tijelu zahtjeva vraćaju se kao JSON,
 // a poslužitelj ostaje živ.
