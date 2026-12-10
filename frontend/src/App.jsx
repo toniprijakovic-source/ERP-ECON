@@ -11855,10 +11855,16 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
     projektNr: narudzba.broj || "",
     napomene: AB_NAPOMENE_ZADANO,
     izradioId: mojId || "",
+    // Voditelj projekta (Projektleitung) sprema se u potvrdu — ponovni ispis pokazuje istu osobu i
+    // kad se voditelj na projektu kasnije promijeni. Starije potvrde bez polja preuzimaju voditelja projekta.
+    voditeljId: projekt.voditeljId || "",
     ...(narudzba.potvrda || {}),
   }));
   const postavi = (polje, v) => setForm((f) => ({ ...f, [polje]: v }));
   const izradio = db.zaposlenici.find((z) => z.id === form.izradioId);
+  const voditelj = db.zaposlenici.find((z) => z.id === form.voditeljId);
+  const kontaktiVoditelja = voditelj ? [String(voditelj.telefon || "").trim() && `Mobil: ${String(voditelj.telefon).trim()}`, String(voditelj.email || "").trim() && `E-Mail: ${String(voditelj.email).trim()}`].filter(Boolean) : [];
+  const potpisnikJeVoditelj = !!(izradio && voditelj && izradio.id === voditelj.id);
   const stavke = (narudzba.stavke || []).map((st, i) => {
     const kolicina = Number(String(st.kolicina ?? "").replace(",", ".")) || 0;
     const cijena = Number(st.cijena) || 0;
@@ -11892,7 +11898,15 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
         <Field label="Dodatno „Zu Hd.“ (nije obavezno)"><input className="input" placeholder="npr. Hr. Christian Ludwig" value={form.kontakt2} onChange={(e) => postavi("kontakt2", e.target.value)} /></Field>
         <Field label="BV (gradilište / mjesto isporuke)"><input className="input" value={form.bv} onChange={(e) => postavi("bv", e.target.value)} /></Field>
         <Field label="Projekt Nr. kupca"><input className="input f-mono" value={form.projektNr} onChange={(e) => postavi("projektNr", e.target.value)} /></Field>
-        <div />
+        <Field label="Voditelj projekta (Projektleitung)">
+          <select className="select" value={form.voditeljId || ""} onChange={(e) => postavi("voditeljId", e.target.value)}>
+            <option value="">— ne ispisuj —</option>
+            {voditelj && !zaposleni.some((z) => z.id === voditelj.id) && <option value={voditelj.id}>{voditelj.prezime} {voditelj.ime}</option>}
+            {zaposleni.map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
+          </select>
+          {!form.voditeljId && <div style={{ fontSize: 11.5, color: "var(--rust)", marginTop: 4 }}>{projekt.voditeljId ? "Voditelj se neće ispisati na potvrdi." : "Projekt nema upisanog voditelja — kupac neće vidjeti kontakt voditelja."}</div>}
+          {voditelj && kontaktiVoditelja.length < 2 && <div style={{ fontSize: 11.5, color: "var(--rust)", marginTop: 4 }}>Voditelju nedostaje {!String(voditelj.telefon || "").trim() && !String(voditelj.email || "").trim() ? "telefon i e-mail" : !String(voditelj.telefon || "").trim() ? "telefon" : "e-mail"} u Zaposlenicima.</div>}
+        </Field>
       </div>
       <Field label="Anmerkungen (napomene na potvrdi)"><textarea className="textarea" rows={7} value={form.napomene} onChange={(e) => postavi("napomene", e.target.value)} /></Field>
       <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 12 }}>Stavke, količine i cijene dolaze iz narudžbe {narudzba.broj} — ako ih treba promijeniti, uredi narudžbu.</div>
@@ -11923,6 +11937,7 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
             {form.kontakt2?.trim() && <div style={{ fontWeight: 600 }}>Zu Hd. {form.kontakt2}</div>}
             {form.bv?.trim() && <div>BV: {form.bv}</div>}
             {form.projektNr?.trim() && <div>Projekt Nr.: {form.projektNr}</div>}
+            {voditelj && <div>Projektleitung: <strong>{voditelj.ime} {voditelj.prezime}</strong>{kontaktiVoditelja.map((k) => <span key={k}> · {k}</span>)}</div>}
           </div>
           <div style={{ whiteSpace: "nowrap" }}>Datum: {form.datum ? `${form.datum.slice(8, 10)}.${form.datum.slice(5, 7)}.${form.datum.slice(0, 4)}` : "—"}</div>
         </div>
@@ -11955,14 +11970,17 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
           </div>
         )}
 
+        {voditelj && kontaktiVoditelja.length > 0 && <div style={{ marginBottom: 16 }}>Für Rückfragen zu diesem Auftrag steht Ihnen unsere Projektleitung direkt zur Verfügung.</div>}
+
         <div style={{ marginBottom: 24, lineHeight: 1.5 }}>
           <div>Mit freundlichen Grüßen</div>
           <div style={{ marginTop: 10, fontWeight: 700 }}>{t.naziv}</div>
           {izradio && (
             <>
               <div>{izradio.ime} {izradio.prezime}</div>
-              {izradio.telefon && <div style={{ fontSize: 10 }}>Mobil: {izradio.telefon}</div>}
-              {izradio.email && <div style={{ fontSize: 10 }}>e-Mail: {izradio.email}</div>}
+              {/* Potpisnik je ujedno voditelj: kontakti su već u retku "Projektleitung" — ne ponavljaju se. */}
+              {!potpisnikJeVoditelj && izradio.telefon && <div style={{ fontSize: 10 }}>Mobil: {izradio.telefon}</div>}
+              {!potpisnikJeVoditelj && izradio.email && <div style={{ fontSize: 10 }}>e-Mail: {izradio.email}</div>}
             </>
           )}
         </div>
