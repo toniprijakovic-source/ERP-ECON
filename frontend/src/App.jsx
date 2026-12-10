@@ -24444,13 +24444,22 @@ function SatiPoNalozimaTab({ db, update, showToast, spremiCiljano, mozeMijenjati
   // Presjek za odabrani mjesec: stupci su radni nalozi koji su TAJ mjesec imali evidentirane sate
   // (a ne svi postojeći nalozi), retci su operacije/faze — svaki nalog ima točno jednu fazu, pa se
   // njegov zbroj sati pojavljuje u retku te faze, u stupcu tog naloga.
+  // Ukupni sati se dijele na Kooperante (pozicija "Kooperant") i Radionu (svi ostali koji upisuju sate na naloge — radiona, praktikanti,
+  // ured); sati bez osobe (uvoz iz Excela, rujan 2026.) su zaseban redak, da Kooperanti + Radiona (+ Bez osobe) uvijek daju Ukupno.
   const pregledMjeseca = useMemo(() => {
+    const zaposlenikPoId = new Map(db.zaposlenici.map((z) => [z.id, z]));
+    const grupaSati = (zid) => (!zid ? "bezOsobe" : jeKooperant(zaposlenikPoId.get(zid), db.pozicijeZaposlenika) ? "kooperant" : "radiona");
+    const prazno = () => ({ kooperant: 0, radiona: 0, bezOsobe: 0 });
     const poNalogu = new Map();
     db.satiPoNalogu.filter((s) => s.datum.slice(0, 7) === mjesecPregled).forEach((s) => {
-      poNalogu.set(s.radniNalogId, (poNalogu.get(s.radniNalogId) || 0) + (Number(s.sati) || 0));
+      const r = poNalogu.get(s.radniNalogId) || { sati: 0, grupe: prazno() };
+      const h = Number(s.sati) || 0;
+      r.sati += h;
+      r.grupe[grupaSati(s.zaposlenikId)] += h;
+      poNalogu.set(s.radniNalogId, r);
     });
     const nalozi = [...poNalogu.entries()]
-      .map(([radniNalogId, sati]) => ({ nalog: db.radniNalozi.find((n) => n.id === radniNalogId), sati }))
+      .map(([radniNalogId, r]) => ({ nalog: db.radniNalozi.find((n) => n.id === radniNalogId), sati: r.sati, grupe: r.grupe }))
       .filter((r) => r.nalog)
       .sort((a, b) => usporediPrirodno(a.nalog.broj, b.nalog.broj));
     const faze = FAZE.filter((f) => nalozi.some((r) => r.nalog.faza === f));
@@ -24461,11 +24470,15 @@ function SatiPoNalozimaTab({ db, update, showToast, spremiCiljano, mozeMijenjati
     const stupciMapa = new Map();
     nalozi.forEach((r) => {
       const kljuc = `${r.nalog.projektId || ""}|${r.nalog.dodatakId || ""}`;
-      const s = stupciMapa.get(kljuc) || { kljuc, projekt: mjestoProjekta.get(r.nalog.projektId) || null, dodatakId: r.nalog.dodatakId || "", poFazi: new Map(), sati: 0 };
+      const s = stupciMapa.get(kljuc) || { kljuc, projekt: mjestoProjekta.get(r.nalog.projektId) || null, dodatakId: r.nalog.dodatakId || "", poFazi: new Map(), sati: 0, grupe: prazno() };
       s.poFazi.set(r.nalog.faza, (s.poFazi.get(r.nalog.faza) || 0) + r.sati);
       s.sati += r.sati;
+      Object.keys(s.grupe).forEach((g) => { s.grupe[g] += r.grupe[g]; });
       stupciMapa.set(kljuc, s);
     });
+    const grupePoFazi = new Map(faze.map((f) => [f, prazno()]));
+    const grupeUkupno = prazno();
+    nalozi.forEach((r) => Object.keys(grupeUkupno).forEach((g) => { grupePoFazi.get(r.nalog.faza)[g] += r.grupe[g]; grupeUkupno[g] += r.grupe[g]; }));
     const poProjektu = imaRucniPoredak ? (a, b) => (a.poredak ?? Infinity) - (b.poredak ?? Infinity) || usporediPrirodno(a.sifra, b.sifra) : (a, b) => usporediPrirodno(a.sifra, b.sifra);
     const stupci = [...stupciMapa.values()].sort((a, b) => {
       if (a.projekt && b.projekt && a.projekt.id !== b.projekt.id) return poProjektu(a.projekt, b.projekt);
@@ -24473,8 +24486,8 @@ function SatiPoNalozimaTab({ db, update, showToast, spremiCiljano, mozeMijenjati
       if (!a.dodatakId !== !b.dodatakId) return a.dodatakId ? 1 : -1; // osnovna narudžba prije dodataka
       return String(a.dodatakId).localeCompare(String(b.dodatakId));
     });
-    return { nalozi, faze, stupci };
-  }, [db.satiPoNalogu, db.radniNalozi, db.projekti, mjesecPregled]);
+    return { nalozi, faze, stupci, grupePoFazi, grupeUkupno };
+  }, [db.satiPoNalogu, db.radniNalozi, db.projekti, db.zaposlenici, db.pozicijeZaposlenika, mjesecPregled]);
 
   const zaposlenikIme = (id) => { const z = db.zaposlenici.find((zz) => zz.id === id); return z ? `${z.prezime} ${z.ime}` : "—"; };
 
@@ -24937,13 +24950,17 @@ function SatiPoNalozimaTab({ db, update, showToast, spremiCiljano, mozeMijenjati
       })()}
 
       {prikaz === "mjesecno" && (() => {
-        const { nalozi, faze, stupci } = pregledMjeseca;
+        const { nalozi, faze, stupci, grupePoFazi, grupeUkupno } = pregledMjeseca;
         const ukupnoPoFazi = (faza) => nalozi.filter((r) => r.nalog.faza === faza).reduce((s, r) => s + r.sati, 0);
         const ukupnoSve = nalozi.reduce((s, r) => s + r.sati, 0);
+        // Kooperanti i Radiona uvijek; "Bez osobe (uvoz)" samo kad taj mjesec ima takvih sati
+        const grupe = [["kooperant", "Kooperanti"], ["radiona", "Radiona"], ["bezOsobe", "Bez osobe (uvoz)"]].filter(([g]) => g !== "bezOsobe" || grupeUkupno.bezOsobe > 0.0001);
+        const satiIliCrtica = (h) => (h > 0.0001 ? h.toFixed(1) : "—");
+        const STIL_GRUPE = { textAlign: "center", background: "var(--surface-alt)", color: "var(--ink-soft)" };
         const nazivDodatka = (s) => (s.dodatakId ? s.projekt?.dodaci?.find((d) => d.id === s.dodatakId)?.naziv || "dodatak" : "");
         return (
           <>
-            <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 14 }}>Presjek evidentiranih sati po projektu za odabrani mjesec, po operaciji (fazi): sati svih radnih naloga projekta zbrojeni su u jedan stupac, a dodatna narudžba projekta ima zaseban stupac. Prikazani su samo projekti koji su taj mjesec imali unesene sate. Ispod su stalni poslovi izvan projekata (ako se isti dan upišu i po radniku i ukupno od voditelja, sati se zbrajaju).</p>
+            <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 14 }}>Presjek evidentiranih sati po projektu za odabrani mjesec, po operaciji (fazi): sati svih radnih naloga projekta zbrojeni su u jedan stupac, a dodatna narudžba projekta ima zaseban stupac. Prikazani su samo projekti koji su taj mjesec imali unesene sate. Ukupni sati podijeljeni su na Kooperante i Radionu (svi ostali koji upisuju sate na naloge, uključujući praktikante). Ispod su stalni poslovi izvan projekata (ako se isti dan upišu i po radniku i ukupno od voditelja, sati se zbrajaju).</p>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
               <span className="label">Mjesec</span>
               <MjesecOdabir value={mjesecPregled} onChange={setMjesecPregled} />
@@ -24955,6 +24972,7 @@ function SatiPoNalozimaTab({ db, update, showToast, spremiCiljano, mozeMijenjati
                     <tr>
                       <th style={{ position: "sticky", left: 0, background: "var(--surface-alt)", zIndex: 1 }}>Operacija</th>
                       {stupci.map((s) => <th key={s.kljuc} style={{ minWidth: 90 }} title={`${s.projekt ? `${s.projekt.sifra} — ${s.projekt.naziv}` : "Nalozi bez projekta"}${nazivDodatka(s) ? ` · dodatak: ${nazivDodatka(s)}` : ""}`}>{s.projekt ? s.projekt.sifra : "Bez projekta"}{nazivDodatka(s) && <div style={{ fontSize: 9.5, fontWeight: 600, color: "var(--steel)", textTransform: "none", whiteSpace: "normal" }}>{nazivDodatka(s)}</div>}</th>)}
+                      {grupe.map(([g, naziv]) => <th key={g} style={{ minWidth: 90, background: "var(--surface-alt)" }}>{naziv}</th>)}
                       <th style={{ minWidth: 90, background: "var(--surface-alt)" }}>Ukupno</th>
                     </tr>
                   </thead>
@@ -24967,12 +24985,22 @@ function SatiPoNalozimaTab({ db, update, showToast, spremiCiljano, mozeMijenjati
                             {s.poFazi.has(faza) ? s.poFazi.get(faza).toFixed(1) : "—"}
                           </td>
                         ))}
+                        {grupe.map(([g]) => <td key={g} className="f-mono" style={STIL_GRUPE}>{satiIliCrtica(grupePoFazi.get(faza)[g])}</td>)}
                         <td className="f-mono" style={{ textAlign: "center", fontWeight: 700, background: "var(--surface-alt)" }}>{ukupnoPoFazi(faza).toFixed(1)}</td>
+                      </tr>
+                    ))}
+                    {grupe.map(([g, naziv], i) => (
+                      <tr key={`grupa-${g}`} style={{ fontWeight: 600, background: "var(--surface-alt)", ...(i === 0 ? { borderTop: "2px solid var(--line)" } : {}) }}>
+                        <td style={{ position: "sticky", left: 0, background: "var(--surface-alt)" }}>{naziv}</td>
+                        {stupci.map((s) => <td key={s.kljuc} className="f-mono" style={{ textAlign: "center", color: s.grupe[g] > 0.0001 ? "var(--ink)" : "var(--ink-faint)" }}>{satiIliCrtica(s.grupe[g])}</td>)}
+                        {grupe.map(([g2]) => <td key={g2} className="f-mono" style={STIL_GRUPE}>{g2 === g ? satiIliCrtica(grupeUkupno[g]) : ""}</td>)}
+                        <td className="f-mono" style={{ textAlign: "center" }}>{grupeUkupno[g].toFixed(1)}</td>
                       </tr>
                     ))}
                     <tr style={{ fontWeight: 700, background: "var(--surface-alt)" }}>
                       <td style={{ position: "sticky", left: 0, background: "var(--surface-alt)" }}>UKUPNO</td>
                       {stupci.map((s) => <td key={s.kljuc} className="f-mono" style={{ textAlign: "center" }}>{s.sati.toFixed(1)}</td>)}
+                      {grupe.map(([g]) => <td key={g} className="f-mono" style={{ textAlign: "center" }}>{grupeUkupno[g].toFixed(1)}</td>)}
                       <td className="f-mono" style={{ textAlign: "center" }}>{ukupnoSve.toFixed(1)}</td>
                     </tr>
                   </tbody>
