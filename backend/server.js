@@ -2695,7 +2695,9 @@ const dokumentiZ = require("./dokumenti-z").registrirajDokumenteZ(app, { pool, a
 // ovjereni PDF s pečatom na Z: (ulazni-racuni.js).
 const ulazniRacuni = require("./ulazni-racuni").registrirajUlazneRacune(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, izracunajDozvoljeneKljuceve, ucitajKljuc, mostAutentikacija, pozicijeNadzor: POZICIJE_SVI_ZADACI });
 // Izlazni računi iz Konplasta → fakturirano i zarada po projektu (samo direktor i glavni administrator) — vidi izlazni-racuni.js.
-const izlazniRacuni = require("./izlazni-racuni").registrirajIzlazneRacune(app, { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, mostAutentikacija, pozicijeNadzor: POZICIJE_SVI_ZADACI });
+const izlazniRacuni = require("./izlazni-racuni").registrirajIzlazneRacune(app, { pool, express, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, mostAutentikacija, tekstPdfa: require("./kupaonice-plan").tekstPdfa, pozicijeNadzor: POZICIJE_SVI_ZADACI });
+// Konplastove primke (PDF uz ulazni račun: materijal po RN-u) — za zaradu po projektu i prijedlog raspodjele pri ovjeri; vidi konplast-primke.js.
+const konplastPrimke = require("./konplast-primke").registrirajKonplastPrimke(app, { pool, express, mostAutentikacija, tekstPdfa: require("./kupaonice-plan").tekstPdfa });
 // Razduženje materijala (mjesečni prijedlog A/B/C za knjigovodstvo; samo direktor i glavni administrator) — vidi razduzenje.js.
 const razduzenje = require("./razduzenje").registrirajRazduzenje(app, { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, pozicijeNadzor: POZICIJE_SVI_ZADACI });
 // Obračun po situacijama (Aufmaß / Abrechnung) po projektu — čita tko vidi projekte, sprema tko smije mijenjati projekte; vidi obracun.js.
@@ -2729,6 +2731,7 @@ app.listen(PORT, () => {
   dokumentiZ.pripremi();
   ulazniRacuni.pripremi();
   izlazniRacuni.pripremi();
+  konplastPrimke.pripremi();
   razduzenje.pripremi();
   mostVeza.pripremi().then(() => dokumentiProjekta.pripremi());
   pripremiAktivnost();

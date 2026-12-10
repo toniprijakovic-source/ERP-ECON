@@ -32,6 +32,7 @@ const urTroskovi = new Map();
 const urPostavke = new Map();
 // Tablice izlaznih računa (izlazni-racuni.js).
 const irRacuni = [];
+const kpPrimke = []; // konplast_primke (konplast-primke.js)
 const irPostavke = new Map();
 // Tablica razduzenja (razduzenje.js).
 const razduzenja = new Map();
@@ -213,6 +214,19 @@ async function query(sql, params = []) {
   // Tablica razduzenja (razduzenje.js).
   if (/^\s*INSERT INTO razduzenja/.test(s)) { razduzenja.set(params[0], { kljuc: params[0], podaci: JSON.parse(params[1]), zakljucano: !!params[2], izmijenjeno: new Date().toISOString(), izmijenio: params[3] }); return odgovor([{}]); }
   if (/FROM razduzenja ORDER BY kljuc/.test(s)) return odgovor([...razduzenja.values()].sort((a, b) => a.kljuc.localeCompare(b.kljuc)).map(klon));
+  // Tablica konplast_primke (konplast-primke.js).
+  if (/^\s*INSERT INTO konplast_primke/.test(s)) {
+    const [id, izvor_kljuc, racun_kljuc, sazetak, podaci] = params;
+    if (kpPrimke.some((x) => x.izvor_kljuc === izvor_kljuc)) throw new Error("duplicate key value violates unique constraint idx_konplast_primke_izvor");
+    kpPrimke.push({ id, izvor_kljuc, racun_kljuc, sazetak, podaci: JSON.parse(podaci), izmijenjeno: new Date(Date.now() + kpPrimke.length).toISOString() });
+    return odgovor([{}]);
+  }
+  if (/^\s*UPDATE konplast_primke SET sazetak = \$2/.test(s)) { const x = kpPrimke.find((y) => y.id === params[0]); if (x) Object.assign(x, { sazetak: params[1], podaci: JSON.parse(params[2]), izmijenjeno: new Date().toISOString() }); return odgovor(x ? [{}] : []); }
+  if (/FROM konplast_primke WHERE izvor_kljuc = \$1/.test(s)) return odgovor(kpPrimke.filter((x) => x.izvor_kljuc === params[0]).map((x) => ({ id: x.id, sazetak: x.sazetak })));
+  if (/FROM konplast_primke WHERE racun_kljuc = \$1/.test(s)) return odgovor(kpPrimke.filter((x) => x.racun_kljuc === params[0]).sort((a, b) => a.izvor_kljuc.localeCompare(b.izvor_kljuc)).map(klon));
+  if (/FROM konplast_primke ORDER BY izmijenjeno/.test(s)) return odgovor([...kpPrimke].sort((a, b) => a.izmijenjeno.localeCompare(b.izmijenjeno)).map(klon));
+  if (/^\s*SELECT izvor_kljuc, status FROM ulazni_racuni WHERE izvor_kljuc = ANY\(\$1\)/.test(s)) return odgovor(urRacuni.filter((x) => (params[0] || []).includes(x.izvor_kljuc)).map((x) => ({ izvor_kljuc: x.izvor_kljuc, status: x.status })));
+  if (/^\s*SELECT vrijednost FROM ulazni_racuni_postavke WHERE kljuc = 'uvozOd'/.test(s)) return odgovor(urPostavke.has("uvozOd") ? [{ vrijednost: klon(urPostavke.get("uvozOd")) }] : []);
   // Tablice izlazni_racuni i izlazni_racuni_postavke (izlazni-racuni.js).
   if (/^\s*INSERT INTO izlazni_racuni_postavke/.test(s)) { irPostavke.set(params[0], JSON.parse(params[1])); return odgovor([{}]); }
   if (/FROM izlazni_racuni_postavke/.test(s)) return odgovor([...irPostavke.entries()].map(([kljuc, v]) => ({ kljuc, vrijednost: klon(v) })));
@@ -225,6 +239,7 @@ async function query(sql, params = []) {
   if (/^\s*UPDATE izlazni_racuni SET sazetak = \$2/.test(s)) { const x = irRacuni.find((y) => y.id === params[0]); if (x) Object.assign(x, { sazetak: params[1], vrsta: params[2], datum: params[3], broj: params[4], kupac_oib: params[5], podaci: JSON.parse(params[6]) }); return odgovor(x ? [{}] : []); }
   if (/^\s*UPDATE izlazni_racuni SET rucno = \$2/.test(s)) { const x = irRacuni.find((y) => y.id === params[0]); if (x) x.rucno = params[1] == null ? null : JSON.parse(params[1]); return odgovor(x ? [{}] : []); }
   if (/FROM izlazni_racuni WHERE izvor_kljuc = \$1/.test(s)) return odgovor(irRacuni.filter((x) => x.izvor_kljuc === params[0]).map((x) => ({ id: x.id, sazetak: x.sazetak })));
+  if (/FROM izlazni_racuni WHERE vrsta = 'racun' AND datum < \$1/.test(s)) return odgovor(irRacuni.filter((x) => x.vrsta === "racun" && x.datum < params[0]).map(klon));
   if (/FROM izlazni_racuni WHERE datum >= \$1/.test(s)) return odgovor(irRacuni.filter((x) => x.datum >= params[0]).sort((a, b) => b.datum.localeCompare(a.datum) || b.broj.localeCompare(a.broj)).map(klon));
   // Tablice ulazni_racuni, ulazni_racuni_troskovi, ulazni_racuni_postavke (ulazni-racuni.js).
   if (/^\s*UPDATE ulazni_racuni SET pdf = NULL/.test(s)) return odgovor([]);
@@ -258,7 +273,7 @@ async function query(sql, params = []) {
   if (/^\s*SELECT ovjera_pecat AS datoteka FROM ulazni_racuni/.test(s)) return odgovor(urRacuni.filter((x) => x.id === params[0]).map((x) => ({ datoteka: x.ovjera_pecat })));
   if (/^\s*SELECT ovjera_raspodjela AS datoteka FROM ulazni_racuni/.test(s)) return odgovor(urRacuni.filter((x) => x.id === params[0]).map((x) => ({ datoteka: x.ovjera_raspodjela })));
   if (/^\s*SELECT pdf FROM ulazni_racuni WHERE id = \$1/.test(s)) return odgovor(urRacuni.filter((x) => x.id === params[0]).map((x) => ({ pdf: x.pdf })));
-  if (/^\s*SELECT id, status, ovjeravatelj_id, datum[^]*FROM ulazni_racuni WHERE id = \$1/.test(s)) return odgovor(urRacuni.filter((x) => x.id === params[0]).map(urRed));
+  if (/^\s*SELECT id, (?:izvor_kljuc, )?status, ovjeravatelj_id, datum[^]*FROM ulazni_racuni WHERE id = \$1/.test(s)) return odgovor(urRacuni.filter((x) => x.id === params[0]).map(urRed));
   let m = s.match(/SELECT value FROM app_data WHERE key = '([^']+)'/);
   if (m) return odgovor(store[m[1]] === undefined ? [] : [{ value: klon(store[m[1]]) }]);
   if (/SELECT value FROM app_data WHERE key = \$1/.test(s)) return odgovor(store[params[0]] === undefined ? [] : [{ value: klon(store[params[0]]) }]);

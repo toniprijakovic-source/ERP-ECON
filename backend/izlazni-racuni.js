@@ -8,11 +8,19 @@
 //  • uz račune ruta daje i sate po projektu te sate i trošak kooperanata (satnica iz Obračuna plaća) — zarada = fakturirano − materijal −
 //    vanjski troškovi − rad vlastitih radnika (sati × trošak sata, zadano 30 €/h) − kooperanti. Satnice kooperanata su osjetljive, zato
 //    cijela ruta postoji samo za direktora i glavnog administratora, i vraća samo zbroj po projektu (nikad po osobi).
+//  • ODOBRENJA KUPCU (Konplast "Obavijest o knjiženju", mapa Dokumenti_IFA\OKI — samo PDF): most šalje zadnji ispis iz mape (PUT
+//    /api/most/izlazni-racuni/oki), ovdje se pročita (konplast-primke.js → procitajOki) i spremi kao izlazni račun vrste "odobrenje" s
+//    predznakom iz dokumenta (storno odobrenja je plus). RN se uzima s računa na koji se odobrenje poziva (dopuniOdobrenja), pa umanjuje
+//    fakturirano tog projekta i u zaradi i u razduženju.
+//  • uz račune ruta daje i Konplastove PRIMKE (materijal po RN-u) sa stanjem njihovih računa u ovjeri i granicom ovjere — vidi konplast-primke.js.
 const crypto = require("crypto");
+const { procitajOki, primkeZaZaradu } = require("./konplast-primke");
 
 const ID_OBLIK = /^[A-Za-z0-9_-]{1,80}$/;
 const DATUM = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const IZVOR_KLJUC = /^\d{4}\/(IFB|IFZ)\/[0-9]{1,12}$/;
+const IZVOR_OKI = /^\d{4}\/OKI\/[0-9]{1,12}$/;
+const NAZIV_DATOTEKE = /^[^\\/:*?"<>|\u0000-\u001F]{1,160}$/;
 const SAZETAK = /^[a-f0-9]{64}$/;
 const ZADANO = { trosakSata: 30, od: "2026-01-01" };
 
@@ -34,6 +42,26 @@ function rnIzTeksta(t) {
     m[1].split(/\s*[;,]\s*/).forEach((k) => { if (k && !out.includes(k)) out.push(k); });
   }
   return out.slice(0, 10);
+}
+
+// ---------- Odobrenje (OKI) → RN i kupac s računa na koji se poziva ----------
+// redovi = [{ podaci, ... }] iz izlazni_racuni. Odobrenje nosi podaci.vezaRacun { vrsta: "IFB" | "IFZ" | "", broj: "179/1/15" ili "60" }.
+// Traži se račun iste godine (po izvoru "2026/IFB/…"), inače bilo koje; kratki broj "60" = račun "60/…". Vraća nove retke (ulaz se ne mijenja).
+function dopuniOdobrenja(redovi) {
+  const racuni = (redovi || []).filter((r) => !r.podaci?.vezaRacun && r.podaci?.broj);
+  const godina = (r) => String(r.podaci?.izvor?.kljuc || "").slice(0, 4);
+  const vrstaIzvora = (r) => String(r.podaci?.izvor?.kljuc || "").split("/")[1] || "";
+  return (redovi || []).map((r) => {
+    const v = r.podaci?.vezaRacun;
+    if (!v?.broj) return r;
+    const odgovara = (x) => (!v.vrsta || vrstaIzvora(x) === v.vrsta) && (v.broj.includes("/") ? x.podaci.broj === v.broj : String(x.podaci.broj).startsWith(`${v.broj}/`));
+    const kandidati = racuni.filter(odgovara);
+    const ref = kandidati.find((x) => godina(x) === godina(r)) || kandidati[0];
+    if (!ref) return r;
+    const rn = rnIzTeksta((ref.podaci.napomene || []).join(" | "));
+    const dodatak = `po računu ${ref.podaci.broj}${rn.length ? ` — RN ${rn.join("; ")}` : ""}`;
+    return { ...r, podaci: { ...r.podaci, napomene: [...(r.podaci.napomene || []), dodatak], kupac: r.podaci.kupac?.naziv ? r.podaci.kupac : { ...(r.podaci.kupac || {}), naziv: ref.podaci.kupac?.naziv || "" }, vezaRacunId: ref.id || "" } };
+  });
 }
 
 // ---------- Podaci računa iz mosta → dopušteni oblik ----------
@@ -77,13 +105,14 @@ const SQL = {
   unos: "INSERT INTO izlazni_racuni (id, izvor_kljuc, sazetak, vrsta, datum, broj, kupac_oib, podaci) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
   izmjenaIzvora: "UPDATE izlazni_racuni SET sazetak = $2, vrsta = $3, datum = $4, broj = $5, kupac_oib = $6, podaci = $7, izmijenjeno = now() WHERE id = $1",
   popis: "SELECT id, izvor_kljuc, datum, podaci, rucno, primljeno FROM izlazni_racuni WHERE datum >= $1 ORDER BY datum DESC, broj DESC LIMIT 5000",
+  sviZaVezu: "SELECT id, izvor_kljuc, datum, podaci FROM izlazni_racuni WHERE vrsta = 'racun' AND datum < $1",
   rucno: "UPDATE izlazni_racuni SET rucno = $2, izmijenjeno = now() WHERE id = $1",
   postavke: "SELECT kljuc, vrijednost FROM izlazni_racuni_postavke",
   spremiPostavku: "INSERT INTO izlazni_racuni_postavke (kljuc, vrijednost) VALUES ($1, $2) ON CONFLICT (kljuc) DO UPDATE SET vrijednost = EXCLUDED.vrijednost",
 };
 
 function registrirajIzlazneRacune(app, d) {
-  const { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, mostAutentikacija, pozicijeNadzor = [] } = d;
+  const { pool, express, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, mostAutentikacija, tekstPdfa, pozicijeNadzor = [] } = d;
 
   const pripremi = async () => {
     try {
@@ -126,18 +155,22 @@ function registrirajIzlazneRacune(app, d) {
   app.get("/api/izlazni-racuni", autentikacija, obradi(async (req, res) => {
     await trazNadzor(req);
     const postavke = await citajPostavke();
-    const [redovi, zaposlenici, pozicije, sati, nalozi, projekti] = await Promise.all([
-      pool.query(SQL.popis, [postavke.od]).then((r) => r.rows), ...["zaposlenici", "pozicijeZaposlenika", "satiPoNalogu", "radniNalozi", "projekti"].map(ucitajKljuc),
+    const [redovi, starijiZaVezu, zaposlenici, pozicije, sati, nalozi, projekti, primke] = await Promise.all([
+      pool.query(SQL.popis, [postavke.od]).then((r) => r.rows), pool.query(SQL.sviZaVezu, [postavke.od]).then((r) => r.rows),
+      ...["zaposlenici", "pozicijeZaposlenika", "satiPoNalogu", "radniNalozi", "projekti"].map(ucitajKljuc), primkeZaZaradu(pool),
     ]);
-    const racuni = redovi.map((r) => {
+    // Odobrenje se može pozivati na račun prije datuma "od" — taj se račun koristi samo za vezu, ne prikazuje se.
+    const sIds = new Set(redovi.map((r) => r.id));
+    const dopunjeni = dopuniOdobrenja([...redovi, ...starijiZaVezu.filter((r) => !sIds.has(r.id))]).filter((r) => sIds.has(r.id));
+    const racuni = dopunjeni.map((r) => {
       const p = r.podaci || {};
       return {
-        id: r.id, izvor: r.izvor_kljuc, vrsta: p.vrsta, datum: r.datum, broj: p.broj, dospijece: p.dospijece, kupac: p.kupac || {}, iznosi: p.iznosi || {},
+        id: r.id, izvor: r.izvor_kljuc, vrsta: p.vrsta, dokument: p.dokument || "", datum: r.datum, broj: p.broj, dospijece: p.dospijece, kupac: p.kupac || {}, iznosi: p.iznosi || {},
         napomena: (p.napomene || []).join(" | "), rnovi: rnIzTeksta((p.napomene || []).join(" | ")), stavke: p.stavke || [], rucno: r.rucno || null,
-        primljeno: r.primljeno,
+        vezaRacun: p.vezaRacun || null, primljeno: r.primljeno,
       };
     });
-    res.json({ racuni, postavke, sati: satiPoProjektima({ zaposlenici, pozicije, sati, nalozi, projekti }) });
+    res.json({ racuni, postavke, sati: satiPoProjektima({ zaposlenici, pozicije, sati, nalozi, projekti }), primke: primke.primke, granicaPrimki: primke.granica });
   }));
 
   app.put("/api/izlazni-racuni/postavke", autentikacija, obradi(async (req, res) => {
@@ -191,7 +224,32 @@ function registrirajIzlazneRacune(app, d) {
     res.json({ id, stanje: "novi" });
   }));
 
+  // Odobrenje kupcu (OKI, samo PDF): PUT /api/most/izlazni-racuni/oki?kljuc=2026/OKI/000004&naziv=<zadnji ispis>.pdf — tijelo je PDF.
+  if (express && tekstPdfa) {
+    app.put("/api/most/izlazni-racuni/oki", mostAutentikacija, express.raw({ type: () => true, limit: 10 * 1024 * 1024 }), obradi(async (req, res) => {
+      const izvorKljuc = String(req.query.kljuc || "");
+      const naziv = String(req.query.naziv || "");
+      if (!IZVOR_OKI.test(izvorKljuc)) throw greska(400, "Neispravan izvor obavijesti o knjiženju.");
+      if (!NAZIV_DATOTEKE.test(naziv) || !/\.pdf$/i.test(naziv)) throw greska(400, "Neispravan naziv datoteke.");
+      const bajtovi = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (bajtovi.length < 5 || bajtovi.subarray(0, 5).toString("latin1") !== "%PDF-") throw greska(400, "Obavijest o knjiženju nije PDF.");
+      const sazetak = crypto.createHash("sha256").update(bajtovi).digest("hex");
+      const postojeci = (await pool.query(SQL.poIzvoru, [izvorKljuc])).rows[0];
+      if (postojeci?.sazetak === sazetak) return res.json({ id: postojeci.id, stanje: "isti" });
+      const oki = procitajOki(await tekstPdfa(bajtovi));
+      if (!oki.datum) throw greska(400, "Obavijest o knjiženju nema datum.");
+      const podaci = { ...oki, izvor: { kljuc: izvorKljuc, pdf: naziv } };
+      if (postojeci) {
+        await pool.query(SQL.izmjenaIzvora, [postojeci.id, sazetak, oki.vrsta, oki.datum, oki.broj, oki.kupac.oib, JSON.stringify(podaci)]);
+        return res.json({ id: postojeci.id, stanje: "izmijenjen" });
+      }
+      const id = crypto.randomUUID();
+      await pool.query(SQL.unos, [id, izvorKljuc, sazetak, oki.vrsta, oki.datum, oki.broj, oki.kupac.oib, JSON.stringify(podaci)]);
+      res.json({ id, stanje: "novi" });
+    }));
+  }
+
   return { pripremi };
 }
 
-module.exports = { registrirajIzlazneRacune, rnIzTeksta, ocistiIzlazni, satiPoProjektima, ZADANO };
+module.exports = { registrirajIzlazneRacune, rnIzTeksta, ocistiIzlazni, satiPoProjektima, dopuniOdobrenja, ZADANO };

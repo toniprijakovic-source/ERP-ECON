@@ -2,7 +2,7 @@
 // administrator. Ovdje se čuvaju: početno stanje nedovršene (materijal po RN-u, iz izvještaja i tablica razduženja), ručne ispravke otvorenog
 // mjeseca (udio, dodatak) i zaključani mjeseci (redovi kakve je korisnik zaključao — zaključani mjesec se više ne mijenja, njegovo završno stanje
 // je početno idućeg). Uz to ruta daje fakturirano po šifri RN-a iz izlaznih računa (samo datum i neto, isto pravilo kao zarada po projektu).
-const { rnIzTeksta } = require("./izlazni-racuni");
+const { rnIzTeksta, dopuniOdobrenja } = require("./izlazni-racuni");
 
 const MJESEC = /^\d{4}-(0[1-9]|1[0-2])$/;
 const KLJUC_RN = /^(\d{1,3}-\d{1,3}(-\d{1,3})?|razlika)$/;
@@ -108,7 +108,8 @@ function registrirajRazduzenje(app, d) {
     res.json({
       pocetno: pocetno ? { ...pocetno.podaci, izmijenjeno: pocetno.izmijenjeno, izmijenio: pocetno.izmijenio } : null,
       mjeseci: zapisi.filter((z) => MJESEC.test(z.kljuc)).map((z) => ({ ...z.podaci, mjesec: z.kljuc, zakljucano: z.zakljucano, izmijenjeno: z.izmijenjeno, izmijenio: z.izmijenio })),
-      fakturirano: fakturiranoPoKodu(izlazni, projekti),
+      // Odobrenja kupcu (OKI) nemaju RN — uzimaju ga s računa na koji se pozivaju (dopuniOdobrenja), pa umanjuju fakturirano tog RN-a.
+      fakturirano: fakturiranoPoKodu(dopuniOdobrenja(izlazni), projekti),
     });
   }));
 

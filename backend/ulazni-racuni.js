@@ -12,6 +12,7 @@
 //    status i raspodjelu po RN-u te označi "Proknjiženo".
 // Zapisi su u SQL tablici (ne u app_data): PDF-ovi su veliki, a više ljudi istodobno mijenja različite račune.
 const crypto = require("crypto");
+const { primkeZaRacun } = require("./konplast-primke");
 
 const STATUSI = ["Čeka ovjeru", "Primjedba", "Ovjeren", "Odbačen"];
 const OTVORENI = ["Čeka ovjeru", "Primjedba"];
@@ -262,7 +263,7 @@ const SQL = {
           FROM ulazni_racuni WHERE datum >= $1 OR status IN ('Čeka ovjeru', 'Primjedba') ORDER BY datum DESC, primljeno DESC LIMIT 2000`,
   mojiPopis: `SELECT id, status, ovjeravatelj_id, datum, verzija, primljeno, podaci, ovjera_verzija, z_verzija, z_putanja, z_greska, z_pokusaja, (pdf IS NOT NULL) AS ima_pdf
               FROM ulazni_racuni WHERE ovjeravatelj_id = $1 AND status IN ('Čeka ovjeru', 'Primjedba') ORDER BY datum DESC, primljeno DESC LIMIT 500`,
-  jedan: "SELECT id, status, ovjeravatelj_id, datum, verzija, primljeno, podaci, ovjera_verzija, z_verzija, z_putanja, z_greska, z_pokusaja, (pdf IS NOT NULL) AS ima_pdf FROM ulazni_racuni WHERE id = $1",
+  jedan: "SELECT id, izvor_kljuc, status, ovjeravatelj_id, datum, verzija, primljeno, podaci, ovjera_verzija, z_verzija, z_putanja, z_greska, z_pokusaja, (pdf IS NOT NULL) AS ima_pdf FROM ulazni_racuni WHERE id = $1",
   citajPdf: "SELECT pdf FROM ulazni_racuni WHERE id = $1",
   ovjeraPdf: "UPDATE ulazni_racuni SET ovjera_pecat = $2, ovjera_raspodjela = $3, ovjera_verzija = ovjera_verzija + 1, z_greska = '', z_pokusaj = NULL, z_pokusaja = 0 WHERE id = $1 AND status = 'Ovjeren'",
   zaPodsjetnike: "SELECT id, status, ovjeravatelj_id, podaci FROM ulazni_racuni WHERE status IN ('Čeka ovjeru', 'Primjedba')",
@@ -460,7 +461,7 @@ function registrirajUlazneRacune(app, d) {
     const o = await ovlasti(req);
     const r = await ucitaj(req.params.id);
     if (!smijeVidjeti(o, r, req.zaposlenikId)) throw greska(403, "Ovaj račun nije dodijeljen vama na ovjeru.");
-    const [projekti, narudzbenice, transporti, zap, postavke] = await Promise.all([ucitajKljuc("projekti"), ucitajKljuc("narudzbenice"), ucitajKljuc("narudzbeTransporta"), zaposlenici(), citajPostavke()]);
+    const [projekti, narudzbenice, transporti, zap, postavke, primke] = await Promise.all([ucitajKljuc("projekti"), ucitajKljuc("narudzbenice"), ucitajKljuc("narudzbeTransporta"), zaposlenici(), citajPostavke(), primkeZaRacun(pool, r.izvor_kljuc)]);
     const p = r.podaci || {};
     const dobId = p.dobavljac?.id || "";
     // Kontekst za ovjeravatelja koji nema module Projekti/Nabava: projekti za izbor, narudžbenice i transporti istog dobavljača, osobe za prosljeđivanje.
@@ -484,6 +485,8 @@ function registrirajUlazneRacune(app, d) {
         projekti: otvoreniProjekti, narudzbenice: narDob, transporti: trDob, opciRn: postavke.opciRn,
         osobe: zap.filter(smijeUAplikaciju).map((z) => ({ id: z.id, ime: imeZaposlenika(z) })).sort((a, b) => a.ime.localeCompare(b.ime, "hr")),
         pravilo: p.dobavljac?.oib ? postavke.pravila[p.dobavljac.oib] || null : null,
+        // Konplastove primke iz iste mape računa (RN iz knjigovodstva + stavke) — prijedlog raspodjele i provjera (konplast-primke.js).
+        primke,
       },
     });
   }));
