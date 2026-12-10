@@ -40,6 +40,7 @@ import { narudzbePoStavkama, narudzbeOtpremnice, narudzbePodloge, brojeviNarudzb
 import { TRZISTA, zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, blobUBase64 } from "./dokumentiZ";
 import { kodOdredista, odredisteIzKoda, izracunajDijelove, preostaloStavke as preostaloStavkeRacuna, greskeRaspodjele, raspodjelaCijeloNa, predloziRaspodjelu, zbrojPoOdredistu, troskoviRacunaProjekta, opciRnIzExcela } from "./ulazniRacuni";
 import { rasporediIzlazne, zaradaProjekta, izlazniRacuniTekst } from "./izlazniRacuni";
+import { materijalZaZaradu, procjenaZaZaradu, predloziIzPrimki, razlikeOdPrimki, primkeSProjektom } from "./konplastPrimke";
 import { jeAvans, vrijednostNarudzbe, stanjeAvansaProjekta, prijedlogOdbitka, opisAvansa, avansJeOdbijan } from "./avansi";
 import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, napraviExcelRazduzenja, rokZakljucavanja, MJESECI as MJESECI_RAZDUZENJA } from "./razduzenje";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
@@ -8620,14 +8621,20 @@ function OvjeraRacunaModal({ racunId, db, mojId, showToast, onClose, onPromjena 
   const [cijeloNa, setCijeloNa] = useState("");
   const [radi, setRadi] = useState(false);
   const [povijestOtvorena, setPovijestOtvorena] = useState(false);
+  const [izPrimke, setIzPrimke] = useState(0); // broj stavki koje je raspodjela dobila iz Konplast primke pri otvaranju
 
   const ucitaj = async () => {
     try {
       const r = await potrosniApi("GET", `/api/ulazni-racuni/${encodeURIComponent(racunId)}`);
       setStanje(r);
-      setRaspodjela((r.racun.stavke || []).map((s) => (r.racun.raspodjela || []).find((x) => x.rb === s.rb) || { rb: s.rb, veza: null, dijelovi: [] }));
+      const pocetna = (r.racun.stavke || []).map((s) => (r.racun.raspodjela || []).find((x) => x.rb === s.rb) || { rb: s.rb, veza: null, dijelovi: [] });
+      // Otvoren račun bez raspodjele: stavke dobivaju RN s Konplast primke iz iste mape (ovjeravatelj provjeri i spremi).
+      const prijedlog = r.ovlasti?.uredjivanje && (r.kontekst?.primke || []).length && !pocetna.some((x) => (x.dijelovi || []).length)
+        ? predloziIzPrimki(r.racun, r.kontekst.primke, r.kontekst.projekti || [], pocetna) : null;
+      setRaspodjela(prijedlog?.predlozeno ? prijedlog.raspodjela : pocetna);
+      setIzPrimke(prijedlog?.predlozeno || 0);
       setNarIds(r.racun.narudzbenicaIds || []);
-      setPromijenjeno(false);
+      setPromijenjeno(!!prijedlog?.predlozeno);
       setGreska("");
     } catch (e) { setGreska(e.message); }
   };
@@ -8678,6 +8685,15 @@ function OvjeraRacunaModal({ racunId, db, mojId, showToast, onClose, onPromjena 
   const predlozi = () => {
     setRaspodjela(predloziRaspodjelu(racun, { stavkeNarudzbenica: stavkeNar, transporti: transporti.length === 1 ? transporti : [], postojeca: raspodjela }));
     setPromijenjeno(true);
+  };
+  const primke = primkeSProjektom(kontekst.primke || [], ctx.projekti);
+  const razlikePrimki = racun.status === "Odbačen" ? [] : razlikeOdPrimki(raspodjela, kontekst.primke || [], ctx.projekti);
+  const predloziPrimka = () => {
+    const r = predloziIzPrimki(racun, kontekst.primke || [], ctx.projekti, raspodjela);
+    if (!r.predlozeno) { showToast("Primka ne pokriva nijednu stavku bez raspodjele."); return; }
+    setRaspodjela(r.raspodjela);
+    setPromijenjeno(true);
+    showToast(`Iz primke raspoređeno stavki: ${r.predlozeno}.`);
   };
   const posalji = async (akcija, dodatno = {}) => {
     setRadi(true);
@@ -8755,10 +8771,14 @@ function OvjeraRacunaModal({ racunId, db, mojId, showToast, onClose, onPromjena 
             {info("Ovjerava", `${imeOsobe(racun.ovjeravateljId)}${racun.razlogOvjeravatelja && OTVORENI_RACUNI.includes(status) ? ` (${racun.razlogOvjeravatelja})` : ""}`)}
             {racun.ovjera && info("Ovjerio", `${racun.ovjera.ime}, ${vrijemeRacuna(racun.ovjera.vrijeme)} · ${racun.ovjera.kod}`)}
             {(racun.narudzbaRef || racun.napomena) && info("Referenca / napomena", [racun.narudzbaRef, racun.napomena].filter(Boolean).join(" · ").slice(0, 200))}
-            {(racun.primke || []).length > 0 && info("Primka u Konplastu", racun.primke.join(", "))}
+            {primke.length > 0
+              ? info("Primka u Konplastu", primke.map((p) => `${p.broj} → RN ${p.rn || "—"}${p.rn && !p.projekt ? " (nije među projektima za raspodjelu)" : ""} · ${fmtCurDec(p.iznos)}`).join("; "))
+              : (racun.primke || []).length > 0 && info("Primka u Konplastu", racun.primke.join(", "))}
             {status === "Ovjeren" && info("Na Z:", racun.z?.putanja ? racun.z.putanja.split(/[\\/]/).slice(-3).join("\\") : racun.z?.greska ? `greška: ${racun.z.greska}` : racun.z?.verzija ? "čeka most" : "PDF s pečatom nije izrađen")}
           </div>
 
+          {izPrimke > 0 && OTVORENI_RACUNI.includes(status) && <div className="badge badge-info" style={{ display: "block", marginBottom: 6, whiteSpace: "normal" }}>Raspodjela je predložena iz Konplast primke ({izPrimke} {izPrimke % 10 === 1 && izPrimke % 100 !== 11 ? "stavka" : [2, 3, 4].includes(izPrimke % 10) && ![12, 13, 14].includes(izPrimke % 100) ? "stavke" : "stavki"}) — provjerite i spremite ili ovjerite.</div>}
+          {razlikePrimki.map((poruka) => <div key={poruka} className="badge badge-warning" style={{ display: "block", marginBottom: 6, whiteSpace: "normal" }}>{poruka}</div>)}
           <div className="label">Narudžbenice dobavljača</div>
           {(kontekst.narudzbenice || []).length === 0 && transporti.length === 0
             ? <p style={{ fontSize: 12.5, color: "var(--ink-faint)", marginTop: 0 }}>Za ovog dobavljača nema narudžbenica ni narudžbi za transport u ERP-u — stavke rasporedite izravno.</p>
@@ -8775,6 +8795,7 @@ function OvjeraRacunaModal({ racunId, db, mojId, showToast, onClose, onPromjena 
           {uredi && (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", margin: "6px 0 10px" }}>
               {(stavkeNar.length > 0 || transporti.length === 1) && <Btn size="sm" icon={ArrowRight} onClick={predlozi}>Predloži iz narudžbenice</Btn>}
+              {primke.some((p) => p.projekt) && <Btn size="sm" icon={ArrowRight} onClick={predloziPrimka}>Predloži iz primke</Btn>}
               <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>Cijeli račun na:</span>
               <div style={{ flex: "1 1 220px", minWidth: 0 }}>{odabirOdredista(cijeloNa, setCijeloNa, "Cijeli račun na")}</div>
               <Btn size="sm" disabled={!cijeloNa} onClick={() => { setRaspodjela(raspodjelaCijeloNa(racun, odredisteIzKoda(cijeloNa), raspodjela)); setPromijenjeno(true); }}>Primijeni</Btn>
@@ -18475,10 +18496,10 @@ const statusNarudzbeTransporta = (n, cmrLista) => {
 // Dogovorena cijena transporta ulazi u vanjske troškove projekta (i nedovršenu proizvodnju) od datuma utovara.
 // Uz transport: ručne stavke narudžbenica za projekt (vijci, usluge, drvo… — ne idu na skladište) od dana zaprimanja.
 // Uz to: ovjereni ulazni računi raspoređeni na projekt (ulazniRacuni.js) — za stavke vezane uz narudžbenicu ili transport samo razlika prema procjeni.
-const dodatniTroskoviProjekta = (db, projektId) => [
+const dodatniTroskoviProjekta = (db, projektId, procjena = null) => [
   ...troskoviTransportaProjekta(db, projektId),
   ...troskoviRucnihStavki(db.narudzbenice, projektId, (n) => naruceneCijeneNarudzbenice(n, db)),
-  ...((db.troskoviRacuna || []).some((t) => t.projektId === projektId) ? troskoviRacunaProjekta(db.troskoviRacuna, projektId, procjenaVezeRacuna(db)) : []),
+  ...((db.troskoviRacuna || []).some((t) => t.projektId === projektId) ? troskoviRacunaProjekta(db.troskoviRacuna, projektId, procjena || procjenaVezeRacuna(db)) : []),
 ];
 // Procjena koju projekt već ima za stavku narudžbenice (izdatnica pri zaprimanju ili ručna stavka, isti izračun kao troskoviRucnihStavki) ili za
 // narudžbu za transport — od iznosa s ovjerenog računa oduzima se upravo ona, pa se trošak ne broji dvaput.
@@ -19026,33 +19047,48 @@ function materijalIzdatnicaPoProjektu(db, doDatuma) {
   });
   return out;
 }
+// Izdatnice na projekte s iznosom (isti izračun kao materijalIzdatnicaPoProjektu) — za pravilo primki u zaradi (konplastPrimke.js).
+function izdatniceSIznosom(db) {
+  const cijenaMaterijala = new Map((db.materijali || []).map((m) => [m.id, Number(m.cijena) || 0]));
+  return (db.izdatnice || []).filter((izd) => izd.projektId).map((izd) => ({
+    projektId: izd.projektId, datum: izd.datum || "", izvor: izd.izvor || "", narudzbenicaId: izd.narudzbenicaId || "",
+    iznos: (izd.stavke || []).reduce((a, st) => a + ((Number(st.kolicinaIzdano) || 0) - (Number(st.kolicinaVraceno) || 0)) * (st.cijena != null ? Number(st.cijena) || 0 : cijenaMaterijala.get(st.materijalId) || 0), 0),
+  }));
+}
 // Vanjski troškovi projekta do datuma: ručno upisani + transport + ručne stavke narudžbenica + ovjereni ulazni računi (dodatniTroskoviProjekta).
-const vanjskiTroskoviProjekta = (db, p, doDatuma) => [...(p.vanjskiTroskovi || []), ...dodatniTroskoviProjekta(db, p.id)]
+const vanjskiTroskoviProjekta = (db, p, doDatuma, procjena = null) => [...(p.vanjskiTroskovi || []), ...dodatniTroskoviProjekta(db, p.id, procjena)]
   .filter((v) => (v.datum || "") <= doDatuma).reduce((a, v) => a + (Number(v.iznos) || 0), 0);
 
 // Zarada svih projekata koji imaju račun ili trošak. Sati i trošak kooperanata dolaze s poslužitelja (zbroj po projektu, bez satnica).
+// Materijal = Konplast primke (računi koji nisu ovjereni u ERP-u, prije početka ovjere) + ERP izdatnice; izdatnice prije početka ovjere ne broje
+// se za projekt s primkama (isti materijal) — konplastPrimke.js. Ovjereni računi idu u vanjske troškove (razlika prema procjeni).
 function zaradaPoProjektima(db, izlazni) {
   const raspored = rasporediIzlazne(izlazni?.racuni || [], db.projekti || []);
-  const materijal = materijalIzdatnicaPoProjektu(db, DO_KRAJA);
+  const izdatnice = izdatniceSIznosom(db);
+  const granica = izlazni?.granicaPrimki || "";
+  const materijalSve = materijalZaZaradu({ projekti: db.projekti || [], primke: izlazni?.primke || [], granica, izdatnice });
+  const procjena = procjenaZaZaradu(procjenaVezeRacuna(db), { materijal: materijalSve, izdatnice, granica });
   const trosakSata = Number(izlazni?.postavke?.trosakSata) || 0;
   const danas = todayISO();
   const kupci = new Map((db.kupci || []).map((k) => [k.id, k.naziv]));
   const redovi = (db.projekti || []).map((p) => {
     const f = raspored.poProjektu.get(p.id);
     const s = izlazni?.sati?.[p.id] || {};
-    const mat = materijal.get(p.id) || 0;
-    const vanjski = vanjskiTroskoviProjekta(db, p, DO_KRAJA);
+    const m = materijalSve.poProjektu.get(p.id);
+    const mat = m?.ukupno || 0;
+    const vanjski = vanjskiTroskoviProjekta(db, p, DO_KRAJA, procjena);
     const fakturirano = f?.neto || 0;
     if (!fakturirano && !mat && !vanjski && !(Number(s.sati) > 0)) return null;
     const vrijednost = isporucenoProjekta(p, db, danas).vrijednostNarudzbe || Number(p.vrijednost) || 0;
     return {
       projekt: p, kupac: kupci.get(p.kupacId) || "", racuni: f?.racuni || [], fakturirano, materijal: mat, vanjski,
+      materijalPrimke: m?.primke || 0, materijalIzdatnice: m?.izdatnice || 0, izdatniceZanemarene: m?.izdatniceZanemarene || 0, popisPrimki: m?.popisPrimki || [],
       sati: Number(s.sati) || 0, satiKooperanata: Number(s.satiKooperanata) || 0, vrijednost,
       postoFakturirano: vrijednost > 0 ? (fakturirano / vrijednost) * 100 : null,
       ...zaradaProjekta({ fakturirano, materijal: mat, vanjski, sati: s.sati, satiKooperanata: s.satiKooperanata, trosakKooperanata: s.trosakKooperanata, trosakSata }),
     };
   }).filter(Boolean).sort((a, b) => b.fakturirano - a.fakturirano || usporediPrirodno(a.projekt.sifra, b.projekt.sifra));
-  return { redovi, raspored, trosakSata };
+  return { redovi, raspored, trosakSata, primkeBezProjekta: materijalSve.bezProjekta, granica };
 }
 
 // Izlazni računi + postavke + sati po projektu s poslužitelja; jedna predmemorija (60 s) za Direktorski pregled i detalj projekta.
@@ -19074,6 +19110,8 @@ function useIzlazniRacuni(ukljuceno) {
   return { podaci, greska, ucitaj };
 }
 
+// "1 primka", "3 primke", "25 primki"
+const primkiTekst = (n) => (n % 10 === 1 && n % 100 !== 11 ? `${n} primka` : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? `${n} primke` : `${n} primki`);
 const bojaZarade = (n) => (n < 0 ? "var(--rust)" : n > 0 ? "var(--green, #1F6B3A)" : undefined);
 const fmtPostoZarade = (n) => (n == null ? "—" : `${(Math.round(n * 10) / 10).toLocaleString("hr-HR")} %`);
 const AKTIVNI_ZA_ZARADU = (p) => !["Završen", "Arhiviran"].includes(p.status);
@@ -19089,7 +19127,7 @@ function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
   const izracun = useMemo(() => (podaci ? zaradaPoProjektima(db, podaci) : null), [db, podaci]);
   if (greska && !podaci) return <p style={{ color: "var(--rust)" }}>{greska}</p>;
   if (!izracun) return <EmptyState text="Učitavanje izlaznih računa…" />;
-  const { redovi, raspored, trosakSata } = izracun;
+  const { redovi, raspored, trosakSata, primkeBezProjekta, granica } = izracun;
   const t = trazi.trim().toLowerCase();
   const prikazani = redovi
     .filter((r) => (filtar === "svi" ? true : filtar === "aktivni" ? AKTIVNI_ZA_ZARADU(r.projekt) : r.fakturirano !== 0))
@@ -19174,7 +19212,7 @@ function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, marginBottom: 18 }}>
         {kpi(`Fakturirano ${godine.length ? godine.join("./") + "." : ""}`, fmtCur(raspored.ukupno), `${izlazniRacuniTekst((podaci.racuni || []).length)} (bez PDV-a)`)}
         {kpi("Na projektima u ERP-u", fmtCur(raspored.naProjektima), raspored.ukupno ? `${Math.round((raspored.naProjektima / raspored.ukupno) * 100)} % fakturiranog` : "")}
-        {kpi("Zarada prikazanih projekata", fmtCur(ukupnaZarada), [ukupnoFakturirano ? `marža ${fmtPostoZarade((ukupnaZarada / ukupnoFakturirano) * 100)}` : "", brojNepotpunih ? `${brojNepotpunih} proj. bez izdatnica ili sati — previsoko` : ""].filter(Boolean).join(" · "), bojaZarade(ukupnaZarada))}
+        {kpi("Zarada prikazanih projekata", fmtCur(ukupnaZarada), [ukupnoFakturirano ? `marža ${fmtPostoZarade((ukupnaZarada / ukupnoFakturirano) * 100)}` : "", brojNepotpunih ? `${brojNepotpunih} proj. bez materijala ili sati — previsoko` : ""].filter(Boolean).join(" · "), bojaZarade(ukupnaZarada))}
         {kpi("Bez projekta u ERP-u", fmtCur(netoBez), `${raspored.bezProjekta.length} računa · bez RN-a ${bezRn.length}`, bezRn.length ? "#8A6100" : undefined)}
       </div>
 
@@ -19213,11 +19251,13 @@ function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
                     </td>
                     <td style={tdD} className="f-mono">{r.vrijednost > 0 ? fmtCur(r.vrijednost) : "—"}</td>
                     <td style={tdD} className="f-mono">{fmtCur(r.fakturirano)}<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{r.racuni.length} rač.{r.postoFakturirano != null ? ` · ${Math.round(r.postoFakturirano)} %` : ""}</div></td>
-                    <td style={tdD} className="f-mono">{fmtCur(r.materijal)}{r.fakturirano > 0 && !r.materijal && <div style={{ fontSize: 11, color: "#8A6100" }}>nema izdatnica</div>}</td>
+                    <td style={tdD} className="f-mono">{fmtCur(r.materijal)}{r.fakturirano > 0 && !r.materijal
+                      ? <div style={{ fontSize: 11, color: "#8A6100" }}>nema primki ni izdatnica</div>
+                      : r.materijalPrimke > 0 && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>primke {fmtCur(r.materijalPrimke)}{r.materijalIzdatnice ? ` · izd. ${fmtCur(r.materijalIzdatnice)}` : ""}</div>}</td>
                     <td style={tdD} className="f-mono">{fmtCur(r.vanjski)}</td>
                     <td style={tdD} className="f-mono">{fmtCur(r.rad)}<div style={{ fontSize: 11, color: r.fakturirano > 0 && !r.sati ? "#8A6100" : "var(--ink-faint)" }}>{r.fakturirano > 0 && !r.sati ? "nema sati" : `${fmtSati(r.satiVlastiti)} h`}</div></td>
                     <td style={tdD} className="f-mono">{fmtCur(r.kooperanti)}{r.satiKooperanata > 0 && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{fmtSati(r.satiKooperanata)} h</div>}</td>
-                    <td style={{ ...tdD, fontWeight: 600, color: bojaZarade(r.zarada) }} className="f-mono" title={nepotpun(r) ? "Troškovi u ERP-u nisu potpuni (nema izdatnica ili sati) — zarada je previsoka" : undefined}>{nepotpun(r) ? "~ " : ""}{fmtCur(r.zarada)}</td>
+                    <td style={{ ...tdD, fontWeight: 600, color: bojaZarade(r.zarada) }} className="f-mono" title={nepotpun(r) ? "Troškovi u ERP-u nisu potpuni (nema materijala ili sati) — zarada je previsoka" : undefined}>{nepotpun(r) ? "~ " : ""}{fmtCur(r.zarada)}</td>
                     <td style={{ ...tdD, color: bojaZarade(r.zarada) }} className="f-mono">{fmtPostoZarade(r.marza)}</td>
                   </tr>
                 ))}
@@ -19237,10 +19277,12 @@ function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
           </div>
         )}
         <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 8, lineHeight: 1.5 }}>
-          Zarada = fakturirano (izlazni računi bez PDV-a, s odobrenjima) − materijal (izdatnice) − vanjski troškovi (transport, usluge, ovjereni ulazni računi)
+          Zarada = fakturirano (izlazni računi bez PDV-a, s odobrenjima i obavijestima o knjiženju iz Konplasta) − materijal − vanjski troškovi (transport, usluge, ovjereni ulazni računi)
           − rad vlastitih radnika (sati na nalozima bez kooperanata × {fmtCurDec(trosakSata)}/h) − kooperanti (njihovi sati × satnica iz obračuna plaće).
-          Dok projekt nije sav fakturiran, zarada je samo stanje do danas. „~” = projekt nema izdatnica ili sati u ERP-u (npr. rađen prije listopada 2026.), pa je zarada previsoka.
-          Račun ide na projekt po RN-u iz zaglavlja računa (RN naručitelja u stavkama se ne gleda).
+          Materijal = Konplast primke po RN-u (računi prije {granica ? fmtDate(granica) : "početka ovjere"} koji nisu ovjereni u ERP-u) + ERP izdatnice; izdatnice prije {granica ? fmtDate(granica) : "početka ovjere"} ne broje se za projekt koji ima primke (isti materijal).
+          {primkeBezProjekta?.broj ? ` Primke na RN-ove kojih nema u ERP-u: ${primkeBezProjekta.broj} (${fmtCur(primkeBezProjekta.iznos)}).` : ""}
+          Dok projekt nije sav fakturiran, zarada je samo stanje do danas. „~” = projekt nema materijala ili sati u ERP-u, pa je zarada previsoka.
+          Račun ide na projekt po RN-u iz zaglavlja računa (RN naručitelja u stavkama se ne gleda); odobrenje po RN-u računa na koji se poziva.
         </div>
       </div>
 
@@ -19688,14 +19730,15 @@ function ZaradaProjektaTab({ projekt, db }) {
       </div>
       {red.fakturirano > 0 && (!red.materijal || !red.sati) && (
         <p style={{ fontSize: 12, color: "#8A6100", marginTop: 0 }}>
-          <AlertTriangle size={13} style={{ verticalAlign: "-2px" }} /> U ERP-u {!red.materijal && !red.sati ? "nema izdatnica ni sati" : !red.materijal ? "nema izdatnica materijala" : "nema sati"} za ovaj projekt (npr. rađen prije listopada 2026.) — troškovi nisu potpuni, pa je zarada previsoka.
+          <AlertTriangle size={13} style={{ verticalAlign: "-2px" }} /> U ERP-u {!red.materijal && !red.sati ? "nema materijala (primki ni izdatnica) ni sati" : !red.materijal ? "nema materijala (primki ni izdatnica)" : "nema sati"} za ovaj projekt — troškovi nisu potpuni, pa je zarada previsoka.
         </p>
       )}
       <div className="card" style={{ padding: 12, marginBottom: 14 }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
           <tbody>
             {redak("Fakturirano", red.fakturirano, `${izlazniRacuniTekst(red.racuni.length)} bez PDV-a`)}
-            {redak("− Materijal", red.materijal, "izdatnice na projekt")}
+            {red.materijalPrimke > 0 && redak("− Materijal (Konplast primke)", red.materijalPrimke, `${primkiTekst(red.popisPrimki.filter((p) => p.ulazi).length)} na ${red.projekt.sifra} — računi koji nisu ovjereni u ERP-u`)}
+            {redak(red.materijalPrimke > 0 ? "− Materijal (ERP izdatnice)" : "− Materijal", red.materijalIzdatnice, red.izdatniceZanemarene > 0 ? `izdatnice na projekt; ${fmtCurDec(red.izdatniceZanemarene)} izdano prije početka ovjere ne broji se (isti materijal kao na primkama)` : "izdatnice na projekt")}
             {redak("− Vanjski troškovi i računi dobavljača", red.vanjski, "transport, usluge, ovjereni ulazni računi")}
             {redak("− Rad vlastitih radnika", red.rad, `${fmtSati(red.satiVlastiti)} h × ${fmtCurDec(trosakSata)}/h`)}
             {redak("− Kooperanti", red.kooperanti, `${fmtSati(red.satiKooperanata)} h po satnici iz obračuna plaće`)}
@@ -19703,6 +19746,27 @@ function ZaradaProjektaTab({ projekt, db }) {
           </tbody>
         </table>
       </div>
+      {red.popisPrimki.length > 0 && (
+        <>
+          <div className="label">Konplast primke na {red.projekt.sifra} ({red.popisPrimki.length})</div>
+          <div style={{ overflowX: "auto", marginBottom: 14 }}>
+            <table className="erp-table" style={{ minWidth: 560 }}>
+              <thead><tr><th>Datum</th><th>Primka</th><th>Dobavljač</th><th style={{ textAlign: "right" }}>Iznos</th><th>U zaradi</th></tr></thead>
+              <tbody>
+                {red.popisPrimki.map((p) => (
+                  <tr key={p.broj}>
+                    <td className="f-mono">{fmtDate(p.datumDokumenta || p.datum)}</td>
+                    <td className="f-mono">{p.broj}<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{p.brojStavki} stav.{p.orgDokument ? ` · dok. ${p.orgDokument}` : ""}</div></td>
+                    <td>{p.partner || "—"}</td>
+                    <td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(p.iznos)}</td>
+                    <td style={{ fontSize: 12 }}>{p.ulazi ? "da" : <span style={{ color: "var(--ink-faint)" }}>ne — {p.razlog}</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
       <div className="label">Izlazni računi ({red.racuni.length})</div>
       {red.racuni.length === 0 ? <EmptyState text="Još nema izlaznih računa za ovaj projekt." /> : (
         <div style={{ overflowX: "auto" }}>
