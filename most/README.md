@@ -117,3 +117,8 @@ Podmape (npr. `=OUT=`) i obrađene kopije (`_A3`, `tablice`, `svjetlije`, `ZA PR
 tjednu i odmah upiše datume isporuka (backend/kupaonice-plan.js). Isto tako se iz korijena mape svakog aktivnog tipskog projekta šalju
 Typenaufstellung datoteke (Excel/PDF; naziv sadrži „Typenaufstellung”, „Badtypen…” ili „Specifikacija … Fertigbäder”). Most na Z: ništa ne
 piše; što je poslano pamti u `kupaonice-stanje.json` (greška se ponavlja nakon 30 min). U probnom načinu ništa se ne šalje.
+
+**Aktualni plan u korijenu, stariji u `=OUT=` (od 10.12.2026.):** A3 iz ERP-a („A3 na Z:”) sprema se u korijen mape `RN 180 - termini isporuke`.
+Nakon svakog kruga most u korijenu ostavlja samo planske datoteke („Plan Proizvodnje …” / „Plan_Proizvodnje_…”) s najnovijim datumom u nazivu,
+a starije premješta u `=OUT=`. Ništa se ne prepisuje: ako u `=OUT=` već postoji ista datoteka (isti sadržaj), kopija iz korijena se uklanja;
+ako je sadržaj drukčiji, sprema se kao `_v2`, `_v3` … Ostale datoteke (Excel, poruke, Thumbs.db) i podmape se ne diraju. U probnom načinu ništa se ne premješta.

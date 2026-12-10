@@ -1,10 +1,11 @@
 // Plan kupaonica i Typenaufstellung (lib/kupaonice.js): koje datoteke most šalje ERP-u (samo plan u korijenu mape termina, bez kolegnih A3 i
 // podmapa; Typenaufstellung u korijenu mape projekta), ista datoteka se šalje jednom, promijenjena ponovno, greška se ponavlja tek nakon 30 min,
-// probni način ništa ne šalje, na Z: se ništa ne piše. Svi podaci su izmišljeni.
+// probni način ništa ne šalje. Na Z: se jedino stariji planovi iz korijena mape termina premještaju u =OUT= (aktualni ostaje, ništa se ne
+// prepisuje: isti sadržaj u =OUT= → kopija iz korijena se uklanja, drukčiji → _v2), ostale datoteke se ne diraju. Svi podaci su izmišljeni.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { obradiKupaonice, jePlan, jeTypen } from "../lib/kupaonice.js";
+import { obradiKupaonice, jePlan, jeTypen, premjestiStarijePlanove, datumPlana } from "../lib/kupaonice.js";
 
 let neuspjeh = 0;
 const provjeri = (uvjet, opis) => { console.log(`${uvjet ? "OK " : "NE!"} ${opis}`); if (!uvjet) neuspjeh++; };
@@ -66,7 +67,38 @@ try {
   await obradiKupaonice(api, posalji, { ...okolina, probno: true }, log, { datotekaStanja });
   provjeri(poslano.length === 0 && zapis.some((z) => /\[PROBNO\]/.test(z)), "probni način ništa ne šalje ERP-u");
 
-  provjeri(popisSvega().split("|").filter((x) => !/15\.12\.2026|08\.12\.2026|01\.12\.2026/.test(x)).join("|") === prije.split("|").filter((x) => !/01\.12\.2026\.pdf/.test(x) || /A3/.test(x)).join("|"), "na Z: se ništa ne piše (osim datoteka koje je test sam dodao)");
+  await obradiKupaonice(api, posalji, okolina, log, { datotekaStanja, sada: sada + 62 * 60_000 }); // pravi krug nakon probnog
+  const termini = path.join(korijen, "RN 180 - termini isporuke");
+  const uKorijenu = fs.readdirSync(termini).filter((x) => x !== "=OUT=").sort();
+  const uOut = fs.readdirSync(path.join(termini, "=OUT=")).sort();
+  provjeri(JSON.stringify(uKorijenu) === JSON.stringify(["Plan Proizvodnje - 15.12.2026.pdf"]), "u korijenu ostaje samo aktualni (najnoviji) plan: " + uKorijenu.join(", "));
+  provjeri(uOut.includes("Plan Proizvodnje - 01.12.2026.pdf") && uOut.includes("Plan_Proizvodnje_01_12_2026_A3.pdf") && uOut.includes("Plan Proizvodnje - 08.12.2026.pdf") && uOut.includes("Plan Proizvodnje - 01.11.2026.pdf"), "stariji planovi i njihov A3 premješteni u =OUT= (ono što je bilo ostaje)");
+  provjeri(fs.existsSync(path.join(korijen, "RN 180-900_Kupac_Test (500-99)", "Typenaufstellung Test.xlsx")), "mape projekata se ne diraju");
+
+  // ---------- premještanje: pojedinosti ----------
+  provjeri(datumPlana("Plan Proizvodnje - 08.12.2026.pdf") === "2026-12-08" && datumPlana("Plan_Proizvodnje_20_11_2026_A3.pdf") === "2026-11-20" && datumPlana("PlanProizvodnje-31.3.2026.pdf") === "2026-03-31" && datumPlana("Plan proizvodnje.msg") === "", "datum plana iz naziva");
+  const m2 = path.join(baza, "m2");
+  const pisiM = (ime, sadrzaj) => { fs.mkdirSync(path.dirname(path.join(m2, ime)), { recursive: true }); fs.writeFileSync(path.join(m2, ime), sadrzaj); };
+  pisiM("Plan Proizvodnje - 20.11.2026.pdf", "%PDF stari");
+  pisiM("Plan_Proizvodnje_20_11_2026_A3.pdf", "%PDF A3 isti");
+  pisiM("=OUT=/Plan_Proizvodnje_20_11_2026_A3.pdf", "%PDF A3 isti");
+  pisiM("=OUT=/Plan Proizvodnje - 20.11.2026.pdf", "%PDF neki drugi");
+  pisiM("Plan Proizvodnje - 08.12.2026.pdf", "%PDF novi");
+  pisiM("Plan_Proizvodnje_08_12_2026_A3.pdf", "%PDF novi A3");
+  pisiM("Produktionsplan 2026.xlsx", "PK");
+  pisiM("Plan proizvodnje.msg", "poruka");
+  pisiM("Thumbs.db", "x");
+  const zapis2 = [];
+  const probno = premjestiStarijePlanove(m2, { probno: true, log: (x) => zapis2.push(x) });
+  provjeri(probno.premjesteno === 0 && fs.existsSync(path.join(m2, "Plan Proizvodnje - 20.11.2026.pdf")) && zapis2.some((x) => /\[PROBNO\]/.test(x)), "probni način ništa ne premješta");
+  const r2 = premjestiStarijePlanove(m2, { log: (x) => zapis2.push(x) });
+  const k2 = fs.readdirSync(m2).filter((x) => x !== "=OUT=").sort();
+  provjeri(r2.premjesteno === 1 && r2.uklonjeno === 1, "jedan premješten, jedan uklonjen kao isti: " + JSON.stringify(r2));
+  provjeri(JSON.stringify(k2) === JSON.stringify(["Plan Proizvodnje - 08.12.2026.pdf", "Plan proizvodnje.msg", "Plan_Proizvodnje_08_12_2026_A3.pdf", "Produktionsplan 2026.xlsx", "Thumbs.db"]), "aktualni plan, A3 i ostale datoteke ostaju: " + k2.join(", "));
+  provjeri(fs.readFileSync(path.join(m2, "=OUT=", "Plan Proizvodnje - 20.11.2026.pdf"), "utf8") === "%PDF neki drugi" && fs.readFileSync(path.join(m2, "=OUT=", "Plan Proizvodnje - 20.11.2026_v2.pdf"), "utf8") === "%PDF stari", "drukčiji sadržaj istog imena: postojeći se ne prepisuje, novi ide kao _v2");
+  provjeri(fs.readFileSync(path.join(m2, "=OUT=", "Plan_Proizvodnje_20_11_2026_A3.pdf"), "utf8") === "%PDF A3 isti", "isti sadržaj u =OUT= ostaje netaknut");
+  const r3 = premjestiStarijePlanove(m2, { log: () => {} });
+  provjeri(r3.premjesteno === 0 && r3.uklonjeno === 0, "drugi krug: nema više ništa za premjestiti");
 } catch (e) {
   console.error(e);
   neuspjeh++;

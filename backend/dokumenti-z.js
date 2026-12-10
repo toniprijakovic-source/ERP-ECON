@@ -36,7 +36,7 @@ const VRSTE = {
 // Oznake mapa (most ih prevodi u putanje) — za prikaz u aplikaciji.
 const OPIS_MAPE = {
   ponudeHR: "Ponude HR", ponudeINO: "Ponude INO", ponudeLaser: "Ponude LASER", upiti: "Upiti", upitiTransport: "Upiti\\Upiti za transport", nabava: "Nabava",
-  otpremnice: "Podloge\\Otpremnice", cmr: "Podloge\\CMR-ispunjeno", planKupaonica: "Projekti\\RN 180 - termini isporuke\\=OUT=",
+  otpremnice: "Podloge\\Otpremnice", cmr: "Podloge\\CMR-ispunjeno", planKupaonica: "Projekti\\RN 180 - termini isporuke",
 };
 // Vrste koje nemaju vlastite revizije u ERP-u — za njih ručno spremanje izmjene dobiva sljedeći slobodni _revN na Z:.
 const S_REVIZIJOM_NA_Z = new Set(["narudzbenica", "otpremnica", "cmr", "planKupaonica"]);

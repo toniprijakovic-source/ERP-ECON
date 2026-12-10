@@ -12386,7 +12386,7 @@ function PlanKupcaPanel({ showToast, refetchKljuc }) {
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           <Btn size="sm" icon={CalendarRange} disabled={!zadnji} onClick={() => setModal("tjedni")}>Po tjednima</Btn>
           <Btn size="sm" icon={Download} disabled={!zadnji} onClick={preuzmiA3}>A3 PDF</Btn>
-          {stanje?.mozeUredjivati && <Btn size="sm" icon={FolderInput} disabled={!zadnji || radi} onClick={a3NaZ} title="A3 u mapu RN 180 - termini isporuke\=OUT= na Z:">A3 na Z:</Btn>}
+          {stanje?.mozeUredjivati && <Btn size="sm" icon={FolderInput} disabled={!zadnji || radi} onClick={a3NaZ} title="A3 u mapu RN 180 - termini isporuke na Z: (aktualni plan; stariji planovi idu u =OUT=)">A3 na Z:</Btn>}
           {stanje?.mozeUredjivati && <Btn size="sm" icon={Upload} disabled={radi} onClick={() => ulaz.current?.click()}>Učitaj plan</Btn>}
           <Btn size="sm" icon={HistoryIcon} disabled={!stanje?.planovi?.length} onClick={() => setModal("povijest")}>Povijest</Btn>
           <input ref={ulaz} type="file" accept="application/pdf,.pdf" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; posaljiPlan(f); }} />

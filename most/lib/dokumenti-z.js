@@ -24,8 +24,9 @@ export const MAPE_DOKUMENATA = {
   cmr: "Econ_{godina}_Podloge/CMR-ispunjeno",
   // Ovjereni ulazni računi (original + pečat + stranica raspodjele, lib/ulazni-racuni.js), po mjesecu datuma računa.
   ovjereniRacuni: "Econ_{godina}_Fakture/Ovjereni računi/{godina}-{mjesec}",
-  // A3 plan proizvodnje kupaonica (ERP: Proizvodnja → Isporuke kupaonica), uz kolegine dosadašnje A3 datoteke.
-  planKupaonica: "Econ_{godina}_Projekti/RN 180 - termini isporuke/=OUT=",
+  // A3 plan proizvodnje kupaonica (ERP: Proizvodnja → Isporuke kupaonica): aktualni plan stoji u korijenu mape termina, a stariji
+  // planovi (original kupca i A3) most premješta u =OUT= (lib/kupaonice.js → premjestiStarijePlanove).
+  planKupaonica: "Econ_{godina}_Projekti/RN 180 - termini isporuke",
 };
 const NAZIV = /^[^\\/:*?"<>|\u0000-\u001F]{1,140}\.pdf$/i;
 const REZERVIRANA = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;

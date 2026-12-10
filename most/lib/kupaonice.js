@@ -1,10 +1,13 @@
-// Plan proizvodnje kupaonica i Typenaufstellung → ERP (backend/kupaonice-plan.js). Most samo ČITA Z: i šalje datoteke ERP-u; ERP ih čita,
-// provjerava i (plan) odmah mijenja datume isporuka. Na Z: se ništa ne piše.
+// Plan proizvodnje kupaonica i Typenaufstellung → ERP (backend/kupaonice-plan.js). Most čita Z: i šalje datoteke ERP-u; ERP ih čita,
+// provjerava i (plan) odmah mijenja datume isporuka.
 //   • plan: PDF-ovi "Plan Proizvodnje …" u korijenu mape "RN 180 - termini isporuke" (u projektima tekuće i dvije prethodne godine);
-//     kolegini A3 izlazi i obrađene kopije ("_A3", "tablice", "svjetlije", "ZA PRINT") i podmape (npr. "=OUT=") se ne gledaju
+//     A3 izlazi i obrađene kopije ("_A3", "tablice", "svjetlije", "ZA PRINT") i podmape (npr. "=OUT=") se ne šalju
 //   • Typenaufstellung: Excel/PDF u korijenu mape svakog aktivnog tipskog projekta (naziv sadrži "Typenaufstellung"/"Badtypen…" ili
 //     "Specifikacija … Fertigbäder")
 //   • ista datoteka (veličina + vrijeme izmjene) šalje se jednom; ERP usto prepoznaje isti sadržaj. Greška se ponavlja nakon 30 min.
+//   • JEDINO PISANJE NA Z: (dogovor 10.12.2026.): u korijenu mape termina ostaje samo aktualni plan (najnoviji datum u nazivu — original
+//     kupca, A3 iz ERP-a i ostale izvedenice istog datuma); planske datoteke starijeg datuma premještaju se u "=OUT=". Ništa se ne prepisuje:
+//     ako u =OUT= već postoji datoteka istog imena i istog sadržaja, kopija iz korijena se uklanja; ako je sadržaj drukčiji, sprema se kao _v2…
 import fs from "node:fs";
 import path from "node:path";
 import { nadjiMapuProjekta } from "./mapa.js";
@@ -35,6 +38,60 @@ export function datotekePlana(korijeni, mapaTermina = ZADANA_MAPA_TERMINA) {
   return (korijeni || []).flatMap((k) => popis(path.join(k, mapaTermina), jePlan));
 }
 export const datotekeTypena = (mapaProjekta) => popis(mapaProjekta, jeTypen);
+
+// ---------------- stariji planovi → =OUT=
+export const MAPA_STARIH = "=OUT=";
+// Datum plana iz naziva: "Plan Proizvodnje - 08.12.2026.pdf", "PlanProizvodnje-31.3.2026.pdf", "Plan_Proizvodnje_20_11_2026_A3.pdf" → ISO.
+export function datumPlana(ime) {
+  const m = String(ime || "").match(/(\d{1,2})[._-](\d{1,2})[._-](\d{4})/);
+  if (!m) return "";
+  const d = new Date(Date.UTC(+m[3], +m[2] - 1, +m[1]));
+  return d.getUTCDate() === +m[1] && d.getUTCMonth() === +m[2] - 1 ? d.toISOString().slice(0, 10) : "";
+}
+export const jePlanskaDatoteka = (ime) => /\.pdf$/i.test(ime) && /^plan[\s_-]*proizvodnje/i.test(ime) && !!datumPlana(ime);
+const javljeno = new Set();
+const javiJednom = (log, kljuc, poruka) => { if (!javljeno.has(kljuc)) { javljeno.add(kljuc); log(poruka); } };
+
+// U korijenu mape termina ostavi samo planske datoteke najnovijeg datuma; starije premjesti u =OUT=. Vraća { premjesteno, uklonjeno }.
+export function premjestiStarijePlanove(mapa, { probno = false, log = () => {} } = {}) {
+  let imena;
+  try { imena = fs.readdirSync(mapa); } catch { return { premjesteno: 0, uklonjeno: 0 }; }
+  const planovi = imena.filter(jePlanskaDatoteka).filter((ime) => { try { return fs.statSync(path.join(mapa, ime)).isFile(); } catch { return false; } });
+  if (planovi.length < 2) return { premjesteno: 0, uklonjeno: 0 };
+  const najnoviji = planovi.map(datumPlana).sort().pop();
+  const stari = planovi.filter((ime) => datumPlana(ime) < najnoviji);
+  let premjesteno = 0, uklonjeno = 0;
+  if (!stari.length) return { premjesteno, uklonjeno };
+  const cilj = path.join(mapa, MAPA_STARIH);
+  if (probno) { stari.forEach((ime) => javiJednom(log, `probno|${mapa}|${ime}`, `[PROBNO] Stariji plan ${ime} bi se premjestio u ${MAPA_STARIH}.`)); return { premjesteno, uklonjeno }; }
+  fs.mkdirSync(cilj, { recursive: true });
+  for (const ime of stari) {
+    const izvor = path.join(mapa, ime);
+    try {
+      const sadrzaj = fs.readFileSync(izvor);
+      const osnova = ime.slice(0, -4), nastavak = ime.slice(-4);
+      let odrediste = null, isti = false;
+      for (let k = 1; k <= 20; k++) {
+        const kandidat = path.join(cilj, k === 1 ? ime : `${osnova}_v${k}${nastavak}`);
+        if (!fs.existsSync(kandidat)) { odrediste = kandidat; break; }
+        if (fs.readFileSync(kandidat).equals(sadrzaj)) { isti = true; break; }
+      }
+      if (isti) {
+        fs.unlinkSync(izvor); // ista datoteka (bajt po bajt) već je u =OUT= — u korijenu ostaje samo aktualni plan
+        uklonjeno++;
+        log(`Stariji plan ${ime} već je u ${MAPA_STARIH} (isti sadržaj) — uklonjen iz korijena mape termina.`);
+        continue;
+      }
+      if (!odrediste) { javiJednom(log, `puno|${izvor}`, `Stariji plan ${ime}: u ${MAPA_STARIH} već postoji 20 inačica — nije premješten.`); continue; }
+      fs.renameSync(izvor, odrediste);
+      premjesteno++;
+      log(`Stariji plan ${ime} premješten u ${MAPA_STARIH}${path.basename(odrediste) !== ime ? ` kao ${path.basename(odrediste)}` : ""}.`);
+    } catch (e) {
+      javiJednom(log, `greska|${izvor}|${e.code || e.message}`, `Stariji plan ${ime} nije premješten u ${MAPA_STARIH} (${e.code || e.message}) — pokušat će se ponovno.`);
+    }
+  }
+  return { premjesteno, uklonjeno };
+}
 
 const citajStanje = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
 const novaIliPromijenjena = (stanje, d, sada) => {
@@ -68,7 +125,10 @@ export async function obradiKupaonice(api, posalji, okolina, log = () => {}, { d
     promjena = true;
   };
 
-  for (const d of datotekePlana(okolina.korijen, okolina.postavke?.mapaTerminaKupaonica || ZADANA_MAPA_TERMINA)) await salji(d, { vrsta: "plan" }, "Plan kupaonica");
+  const mapaTermina = okolina.postavke?.mapaTerminaKupaonica || ZADANA_MAPA_TERMINA;
+  for (const d of datotekePlana(okolina.korijen, mapaTermina)) await salji(d, { vrsta: "plan" }, "Plan kupaonica");
+  // tek nakon slanja: stariji planovi iz korijena u =OUT= (aktualni ostaje)
+  for (const k of okolina.korijen || []) premjestiStarijePlanove(path.join(k, mapaTermina), { probno: okolina.probno, log });
 
   const { projekti } = await api("GET", "/api/most/kupaonice/projekti");
   for (const p of projekti || []) {
