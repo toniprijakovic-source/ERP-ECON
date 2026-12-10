@@ -122,3 +122,15 @@ piše; što je poslano pamti u `kupaonice-stanje.json` (greška se ponavlja nako
 Nakon svakog kruga most u korijenu ostavlja samo planske datoteke („Plan Proizvodnje …” / „Plan_Proizvodnje_…”) s najnovijim datumom u nazivu,
 a starije premješta u `=OUT=`. Ništa se ne prepisuje: ako u `=OUT=` već postoji ista datoteka (isti sadržaj), kopija iz korijena se uklanja;
 ako je sadržaj drukčiji, sprema se kao `_v2`, `_v3` … Ostale datoteke (Excel, poruke, Thumbs.db) i podmape se ne diraju. U probnom načinu ništa se ne premješta.
+
+## Primke i odobrenja kupcima iz Konplasta (Konplast → ERP, od 10.12.2026.)
+Svake 2 minute most (`lib/konplast-primke.js`) SAMO ČITA Konplastovu mapu `Kipos_dokumenti\1\<god>` (isti korijen kao ulazni računi,
+`KORIJEN_KONPLASTA`) i šalje ERP-u:
+- **primke** — PDF-ove `PRIMKA ….pdf` iz mapa ulaznih računa (`Dokumenti_UFA\UFA` i `\UFF\<n>`). ERP iz njih pročita RN („Projekat/Mj.troš.”),
+  dobavljača, datum i stavke (backend/konplast-primke.js). Primka je materijal projekta u „Zaradi po projektima” za račune koji nisu ovjereni u
+  ERP-u i koji su prije početka ovjere u ERP-u; pri ovjeri predlaže raspodjelu i upozori ako se RN razlikuje.
+- **obavijesti o knjiženju (OKI)** — iz `Dokumenti_IFA\OKI\<n>` samo zadnji ispis (Konplast pri svakom ispisu doda novi PDF). ERP ga spremi kao
+  odobrenje (minus) uz račun na koji se poziva, pa umanjuje fakturirano tog RN-a (zarada i razduženje).
+
+Svaka datoteka se šalje jednom, ponovno samo kad se promijeni; što je poslano pamti `konplast-primke-stanje.json`. Prvi krug nakon pokretanja
+šalje sve primke 2026. (oko 300 datoteka, 40 po krugu — oko 15 minuta).

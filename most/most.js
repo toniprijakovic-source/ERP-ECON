@@ -20,6 +20,7 @@ import { obradiDokumenteZ } from "./lib/dokumenti-z.js";
 import { obradiUlazneRacune, obradiOvjereneRacune } from "./lib/ulazni-racuni.js";
 import { obradiIzlazneRacune } from "./lib/izlazni-racuni.js";
 import { obradiKupaonice } from "./lib/kupaonice.js";
+import { obradiKonplastDokumente } from "./lib/konplast-primke.js";
 
 const mapaMosta = path.dirname(fileURLToPath(import.meta.url));
 try { process.loadEnvFile(path.join(mapaMosta, ".env")); } catch { /* .env nije obavezan ako su varijable već postavljene */ }
@@ -52,6 +53,8 @@ okolina.korijenDokumenata = process.env.KORIJEN_DOKUMENATA || okolina.postavke.k
 okolina.korijenKonplasta = process.env.KORIJEN_KONPLASTA || okolina.postavke.korijenKonplasta || "";
 okolina.datotekaStanjaUlaznih = path.join(mapaMosta, "ulazni-racuni-stanje.json");
 okolina.datotekaStanjaIzlaznih = path.join(mapaMosta, "izlazni-racuni-stanje.json");
+// Konplastove primke (materijal po RN-u) i obavijesti o knjiženju (odobrenja kupcu) → ERP: što je već poslano (lib/konplast-primke.js).
+okolina.datotekaStanjaPrimki = path.join(mapaMosta, "konplast-primke-stanje.json");
 // Mapa sigurnosnih kopija (ista kao BACKUP_MAPA programa za kopije) — most iz nje samo čita stanje kopija za ERP (Stanje servera).
 const mapaKopija = process.env.MAPA_KOPIJA || okolina.postavke.mapaKopija || "";
 const pokrenut = new Date().toISOString();
@@ -139,8 +142,8 @@ let greskaUtovaraPrijavljena = false;
 let greskaDokumenataZPrijavljena = false;
 // Izvještaj o serveru svake minute, traženje mapa projekata svakih 10 minuta, struktura mapa novih projekata svake minute i pregled
 // mapa aktivnih projekata svakih 5 minuta, uz premještanje mapa arhiviranih projekata u Arhivu (greška se u zapisnik upisuje jednom, do oporavka).
-let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0, zadnjiIzlazni = 0, zadnjeKupaonice = 0;
-let greskaUlaznih = false, greskaOvjerenih = false, greskaIzlaznih = false, greskaKupaonica = false;
+let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0, zadnjiIzlazni = 0, zadnjeKupaonice = 0, zadnjePrimke = 0;
+let greskaUlaznih = false, greskaOvjerenih = false, greskaIzlaznih = false, greskaKupaonica = false, greskaPrimki = false;
 let greskaStanja = false, greskaMapa = false, greskaStrukture = false, greskaDokumenata = false, greskaArhive = false;
 for (;;) {
   provjeriPogone();
@@ -190,6 +193,17 @@ for (;;) {
     } catch (e) {
       if (!greskaIzlaznih && !greskaPrijavljena) log("Izlazni računi iz Konplasta: nije uspjelo:", e.message);
       greskaIzlaznih = true;
+    }
+  }
+  // Konplastove primke (PDF uz ulazni račun) i obavijesti o knjiženju (OKI) → ERP, svake 2 minute; zasebno, da greška ne zaustavi ostalo.
+  if (Date.now() - zadnjePrimke >= 2 * 60_000) {
+    zadnjePrimke = Date.now();
+    try {
+      await obradiKonplastDokumente(api, apiDatoteka, okolina, log);
+      greskaPrimki = false;
+    } catch (e) {
+      if (!greskaPrimki && !greskaPrijavljena) log("Primke / odobrenja iz Konplasta: nije uspjelo:", e.message);
+      greskaPrimki = true;
     }
   }
   // Plan proizvodnje kupaonica i Typenaufstellung → ERP, svake 2 minute (samo čitanje Z:); zasebno, da greška ne zaustavi ostalo.
