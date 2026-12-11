@@ -45,7 +45,7 @@ import { jeAvans, vrijednostNarudzbe, stanjeAvansaProjekta, prijedlogOdbitka, op
 import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, napraviExcelRazduzenja, rokZakljucavanja, MJESECI as MJESECI_RAZDUZENJA } from "./razduzenje";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
-import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna } from "./obracunSituacija";
+import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna, dostupniStatusi } from "./obracunSituacija";
 import { napraviPdfObracuna, nazivDatotekePdfObracuna } from "./pdfObracuna";
 import { tjedniPlana, legendaPlana, prijedlogIzTypena, noviIzPrijedloga } from "./planKupaonica";
 import { napraviPdfPlanaKupaonica, nazivPdfPlanaKupaonica } from "./pdfPlanKupaonica";
@@ -12757,7 +12757,8 @@ function ObavijestiRadnogVremenaView({ db, spremiCiljano, mozeMijenjati, showToa
     try {
       const { napraviPdfObavijestiRadnogVremena } = await import("./pdfObavijestiRadnogVremena.js");
       const bajtovi = await napraviPdfObavijestiRadnogVremena({
-        ...naslovObavijesti(o), radnoVrijeme: o.radnoVrijeme, napomena: o.napomena, obavezniSvi: !!o.obavezniSvi, imena: imenaObveznih(o, db.zaposlenici),
+        // Ručno upisano radno vrijeme ("06:00  -  12:00") ispisuje se u istom obliku kao izabrano iz izbornika ("06:00 – 12:00").
+        ...naslovObavijesti(o), radnoVrijeme: rastaviRadnoVrijeme(o.radnoVrijeme).od ? spojiRadnoVrijeme(rastaviRadnoVrijeme(o.radnoVrijeme).od, rastaviRadnoVrijeme(o.radnoVrijeme).do) : o.radnoVrijeme, napomena: o.napomena, obavezniSvi: !!o.obavezniSvi, imena: imenaObveznih(o, db.zaposlenici),
         logo: await ucitajLogoZaPdf(), tvrtka: db.postavkeTvrtke || {}, izdao: imeZaposlenika(o.izradioId), izdano: o.izradeno ? fmtDate(o.izradeno) : "",
       });
       preuzmiDatoteku(new Blob([bajtovi], { type: "application/pdf" }), nazivPdfObavijesti(o));
@@ -19630,11 +19631,11 @@ function ObracunKartica({ projekt, db, kupac, showToast, mozeMijenjati, patchPro
     setSprema(true);
     try {
       const r = await obracunApi("PUT", projekt.id, { podaci: novi, verzija: stanje?.verzija || 0 });
-      if (r.status === 409) { setStanje({ podaci: r.podaci.podaci, verzija: r.podaci.verzija, izmijenjeno: r.podaci.izmijenjeno, izmijenio: r.podaci.izmijenio }); showToast(r.podaci.error || "Obračun je u međuvremenu promijenjen — učitano je novo stanje."); return false; }
-      if (r.status !== 200) { showToast(r.podaci.error || "Obračun nije spremljen."); return false; }
+      if (r.status === 409) { setStanje((st) => ({ ...st, podaci: r.podaci.podaci, verzija: r.podaci.verzija, izmijenjeno: r.podaci.izmijenjeno, izmijenio: r.podaci.izmijenio })); showToast(r.podaci.error || "Obračun je u međuvremenu promijenjen — učitano je novo stanje."); ucitaj(); return false; }
+      if (r.status !== 200) { showToast(r.podaci.error || "Obračun nije spremljen.", 9000); return false; }
       setStanje(r.podaci);
       if (poruka) showToast(poruka);
-      return true;
+      return r.podaci;
     } catch { showToast("Obračun nije spremljen — provjeri internetsku vezu."); return false; } finally { setSprema(false); }
   };
   const pdf = async (vrsta, list) => {
@@ -19644,6 +19645,40 @@ function ObracunKartica({ projekt, db, kupac, showToast, mozeMijenjati, patchPro
     } catch (e) { showToast(`PDF nije izrađen: ${e.message || e}`); }
   };
   const obrisiList = (list) => potvrdiBrisanje(() => spremi({ ...podaci, listovi: podaci.listovi.filter((l) => l.id !== list.id) }, `Obračunski list ${rimski(list.rb)} obrisan.`), `obračunski list ${rimski(list.rb)}`);
+  // Prilozi lista (backend/obracun.js): potpisana potvrda Bauleitunga i Aufmaß-/Abrechnungsblatt zamrznut pri fakturiranju — most ih dodaje u XRechnung.
+  const prilozi = stanje?.prilozi || [];
+  const odbijeni = stanje?.odbijeni || {};
+  const adresaPriloga = (dio = "") => `${API_URL}/api/obracun/projekt/${encodeURIComponent(projekt.id)}/prilog${dio}`;
+  const posaljiPrilog = async (listId, vrsta, naziv, sadrzaj) => {
+    const res = await fetch(adresaPriloga(`?list=${encodeURIComponent(listId)}&vrsta=${vrsta}&naziv=${encodeURIComponent(naziv)}`), { method: "PUT", headers: { "Content-Type": "application/octet-stream", Authorization: `Bearer ${localStorage.getItem("erp_token")}` }, body: sadrzaj });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.error || "Prilog nije spremljen.");
+    setStanje((st) => (st ? { ...st, prilozi: j.prilozi || st.prilozi } : st));
+  };
+  const otvoriPrilog = async (p) => {
+    try {
+      const res = await fetch(adresaPriloga(`/${encodeURIComponent(p.id)}`), { headers: { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } });
+      if (!res.ok) throw new Error();
+      window.open(URL.createObjectURL(await res.blob()), "_blank");
+    } catch { showToast("Prilog se nije mogao otvoriti."); }
+  };
+  const obrisiPrilog = (p) => potvrdiBrisanje(async () => {
+    const res = await fetch(adresaPriloga(`/${encodeURIComponent(p.id)}`), { method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) { showToast(j.error || "Prilog nije uklonjen."); return; }
+    setStanje((st) => (st ? { ...st, prilozi: j.prilozi || st.prilozi } : st));
+    showToast("Potvrda je uklonjena.");
+  }, `prilog „${p.naziv}”`);
+  // Pri fakturiranju se Aufmaß- i Abrechnungsblatt spremaju uz obračun: zapis onoga što je fakturirano i prilog za XRechnung tog računa.
+  const spremiZamrznute = async (dok, list) => {
+    try {
+      for (const vrsta of ["aufmass", "abrechnung"]) {
+        const bajtovi = await napraviPdfObracuna({ vrsta, obracun: dok, list, tvrtka: db.postavkeTvrtke || {}, projekt });
+        await posaljiPrilog(list.id, vrsta, nazivDatotekePdfObracuna(vrsta, list, projekt), bajtovi);
+      }
+    } catch (e) { showToast(`Aufmaß/Abrechnungsblatt nije spremljen uz račun: ${e.message || e}`, 9000); }
+  };
+  const NAZIV_PRILOGA = { potpisano: "Potvrda Bauleitunga", aufmass: "Aufmaß uz račun", abrechnung: "Abrechnung uz račun" };
 
   if (greska && !stanje) return <div className="card" style={{ padding: 14 }}><p style={{ color: "var(--rust)", margin: 0 }}>{greska}</p><Btn size="sm" onClick={ucitaj} style={{ marginTop: 8 }}>Pokušaj ponovno</Btn></div>;
   if (!stanje) return <EmptyState text="Učitavanje obračuna…" />;
@@ -19658,6 +19693,10 @@ function ObracunKartica({ projekt, db, kupac, showToast, mozeMijenjati, patchPro
   }
   const vrijednostProjekta = Number(projekt.vrijednost) || 0;
   const zadnji = listovi[listovi.length - 1] || null;
+  // Odbijeni račun koji u Konplastu još nije storniran i dalje je prihod u zaradi projekta (izlazni računi iz Konplasta).
+  const upozorenjaStorna = listovi.flatMap((l) => (l.odbijeniRacuni || []).filter((o) => odbijeni[o.broj]?.uErpu && !odbijeni[o.broj]?.storniran)
+    .map((o) => `Račun ${o.broj} je odbijen, a u Konplastu još nije ${odbijeni[o.broj].djelomicno ? "potpuno " : ""}storniran — zarada projekta ga i dalje broji kao prihod. Stornirajte ga u Konplastu.`));
+  const svaUpozorenja = [...sazetak.upozorenja.map((u) => u.tekst), ...upozorenjaStorna];
   return (
     <div style={{ marginBottom: 16 }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginBottom: 12 }}>
@@ -19672,15 +19711,18 @@ function ObracunKartica({ projekt, db, kupac, showToast, mozeMijenjati, patchPro
           {mozeMijenjati && patchProjekt && <button type="button" style={{ ...STIL_LINK_GUMBA }} onClick={() => { patchProjekt({ vrijednost: sazetak.naruceno }); showToast("Vrijednost projekta je promijenjena."); }}>Upiši naručeno kao vrijednost projekta</button>}
         </p>
       )}
-      {sazetak.upozorenja.length > 0 && (
+      {svaUpozorenja.length > 0 && (
         <div className="card" style={{ padding: "8px 12px", marginBottom: 12, borderColor: "#E8C66A", background: "#FFF9E8" }}>
-          {sazetak.upozorenja.map((u, i) => <div key={i} style={{ fontSize: 12.5, color: "#7A5500" }}><AlertTriangle size={13} style={{ verticalAlign: "-2px" }} /> {u.tekst}</div>)}
+          {svaUpozorenja.map((tekst, i) => <div key={i} style={{ fontSize: 12.5, color: "#7A5500" }}><AlertTriangle size={13} style={{ verticalAlign: "-2px" }} /> {tekst}</div>)}
         </div>
       )}
 
       <div className="card" style={{ padding: 12, marginBottom: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
-          <strong className="f-display" style={{ fontSize: 14 }}>Obračunski listovi</strong>
+          <div>
+            <strong className="f-display" style={{ fontSize: 14 }}>Obračunski listovi</strong>
+            <div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Račun tek nakon potvrde Bauleitunga („Potvrđeno”); odbijeni račun se ispravlja i izdaje pod novim brojem.</div>
+          </div>
           {mozeMijenjati && <Btn size="sm" variant="primary" icon={Plus} disabled={sprema} onClick={() => setListOtvoren({ list: noviList(podaci, todayISO()), novi: true })}>Novi obračunski list{zadnji ? ` (${rimski(zadnji.rb + 1)})` : ""}</Btn>}
         </div>
         {listovi.length === 0 ? <EmptyState text="Još nema obračunskih listova. Novi list kreće od stanja prethodnog (kumulativno)." /> : (
@@ -19696,7 +19738,25 @@ function ObracunKartica({ projekt, db, kupac, showToast, mozeMijenjati, patchPro
                     <tr key={l.id}>
                       <td><strong>{rimski(l.rb)}</strong>{l.konacni && <span style={{ fontSize: 11, color: "var(--ink-soft)" }}> · Schlussrechnung</span>}{l.napomena && <div style={{ fontSize: 11, color: "var(--ink-faint)", maxWidth: 180 }}>{l.napomena}</div>}</td>
                       <td className="f-mono" style={{ whiteSpace: "nowrap" }}>{fmtDate(l.datum)}</td>
-                      <td><span style={{ color: st.boja, fontWeight: 600, fontSize: 12.5 }}>{st.naziv}</span>{l.status === "potvrdjeno" && l.datumPotvrde && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{fmtDate(l.datumPotvrde)}</div>}</td>
+                      <td style={{ maxWidth: 280 }}>
+                        <span style={{ color: st.boja, fontWeight: 600, fontSize: 12.5 }}>{st.naziv}</span>
+                        {["potvrdjeno", "fakturirano"].includes(l.status) && (l.potvrdio || l.datumPotvrde) && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{l.potvrdio ? `Bauleitung: ${l.potvrdio}` : "potvrđeno"}{l.datumPotvrde ? `, ${fmtDate(l.datumPotvrde)}` : ""}</div>}
+                        {(l.odbijeniRacuni || []).map((o, i) => {
+                          const so = odbijeni[o.broj];
+                          return (
+                            <div key={i} style={{ fontSize: 11, color: "var(--rust)" }}>
+                              Odbijen račun <span className="f-mono">{o.broj}</span>{o.odbijeno ? ` (${fmtDate(o.odbijeno)})` : ""}{o.razlog ? ` — ${o.razlog}` : ""}
+                              {so && <span style={{ color: so.storniran ? "var(--green)" : "#8A6100" }}> · {so.storniran ? "storniran u Konplastu" : so.djelomicno ? "storniran samo dio" : so.uErpu ? "nije storniran" : "nije u ERP-u"}</span>}
+                            </div>
+                          );
+                        })}
+                        {prilozi.filter((p) => p.listId === l.id).map((p) => (
+                          <div key={p.id} style={{ fontSize: 11, display: "flex", alignItems: "center", gap: 4 }}>
+                            <button type="button" style={{ ...STIL_LINK_GUMBA, fontSize: 11 }} title={p.naziv} onClick={() => otvoriPrilog(p)}>{NAZIV_PRILOGA[p.vrsta] || p.naziv}</button>
+                            {p.vrsta === "potpisano" && mozeMijenjati && <button type="button" className="btn btn-icon btn-ghost" style={{ padding: 0 }} title="Ukloni potvrdu" onClick={() => obrisiPrilog(p)}><X size={11} /></button>}
+                          </div>
+                        ))}
+                      </td>
                       <td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(iz.ukupno)}</td>
                       <td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(iz.prethodno)}</td>
                       <td className="f-mono" style={{ textAlign: "right", fontWeight: 600 }}>{fmtCurDec(iz.iznos)}{l.status === "fakturirano" && Math.abs((Number(l.racunIznos) || 0) - iz.iznos) > 0.005 && <div style={{ fontSize: 11, color: "#8A6100", fontWeight: 400 }}>račun: {fmtCurDec(l.racunIznos)}</div>}</td>
@@ -19705,8 +19765,8 @@ function ObracunKartica({ projekt, db, kupac, showToast, mozeMijenjati, patchPro
                         <Btn size="sm" icon={FileText} title="Aufmaßblatt (količine, za potvrdu kupca)" onClick={() => pdf("aufmass", l)}>Aufmaß</Btn>{" "}
                         <Btn size="sm" icon={FileText} title="Abrechnungsblatt (s cijenama)" onClick={() => pdf("abrechnung", l)}>Abrechnung</Btn>{" "}
                         {mozeMijenjati && l.status !== "fakturirano" && <Btn size="sm" icon={Pencil} title="Uredi količine" onClick={() => setListOtvoren({ list: JSON.parse(JSON.stringify(l)), novi: false })} />}{" "}
-                        {mozeMijenjati && <Btn size="sm" title="Promijeni status (poslano, potvrđeno, fakturirano)" onClick={() => setStatusOtvoren(l)}>Status</Btn>}{" "}
-                        {mozeMijenjati && jeZadnji && l.status !== "fakturirano" && <Btn size="sm" icon={Trash2} title="Obriši zadnji list" onClick={() => obrisiList(l)} />}
+                        {mozeMijenjati && <Btn size="sm" title="Promijeni status (poslano, potvrđeno, fakturirano, račun odbijen)" onClick={() => setStatusOtvoren(l)}>Status</Btn>}{" "}
+                        {mozeMijenjati && jeZadnji && l.status !== "fakturirano" && !(l.odbijeniRacuni || []).length && <Btn size="sm" icon={Trash2} title="Obriši zadnji list" onClick={() => obrisiList(l)} />}
                       </td>
                     </tr>
                   );
@@ -19768,8 +19828,16 @@ function ObracunKartica({ projekt, db, kupac, showToast, mozeMijenjati, patchPro
         const ostali = podaci.listovi.filter((l) => l.id !== list.id);
         if (await spremi({ ...podaci, listovi: [...ostali, list] }, `Obračunski list ${rimski(list.rb)} je spremljen.`)) setListOtvoren(null);
       }} />}
-      {statusOtvoren && <StatusListaObracunaModal obracun={podaci} list={statusOtvoren} onClose={() => setStatusOtvoren(null)} sprema={sprema} showToast={showToast} onSpremi={async (list) => {
-        if (await spremi({ ...podaci, listovi: podaci.listovi.map((l) => (l.id === list.id ? list : l)) }, `Status lista ${rimski(list.rb)}: ${nazivStatusa(list.status)}.`)) setStatusOtvoren(null);
+      {statusOtvoren && <StatusListaObracunaModal obracun={podaci} list={statusOtvoren} prilozi={prilozi.filter((p) => p.listId === statusOtvoren.id)} onClose={() => setStatusOtvoren(null)} sprema={sprema} showToast={showToast} onSpremi={async (list, { datoteka } = {}) => {
+        const bio = podaci.listovi.find((l) => l.id === list.id);
+        const rez = await spremi({ ...podaci, listovi: podaci.listovi.map((l) => (l.id === list.id ? list : l)) }, `Status lista ${rimski(list.rb)}: ${nazivStatusa(list.status)}.`);
+        if (!rez) return;
+        setStatusOtvoren(null);
+        const spremljen = (rez.podaci?.listovi || []).find((l) => l.id === list.id);
+        if (datoteka) {
+          try { await posaljiPrilog(list.id, "potpisano", datoteka.name || `Potvrda ${rimski(list.rb)}`, datoteka); showToast("Potpisana potvrda Bauleitunga je spremljena."); } catch (e) { showToast(e.message, 9000); }
+        }
+        if (spremljen?.status === "fakturirano" && bio?.status !== "fakturirano") await spremiZamrznute(rez.podaci, spremljen);
       }} />}
     </div>
   );
@@ -19939,36 +20007,74 @@ function ListObracunaModal({ obracun, pocetno, novi, onClose, onSpremi, sprema }
   );
 }
 
-// Promjena statusa lista: poslano kupcu → potvrđeno (datum potvrde Aufmaßa) → fakturirano (broj, datum i stvarni iznos računa iz Konplasta).
-function StatusListaObracunaModal({ obracun, list, onClose, onSpremi, sprema, showToast }) {
+// Promjena statusa lista (pravila njemačkih kupaca od 2027.): poslano kupcu → potvrđeno (tko je iz Bauleitunga potvrdio, datum, po želji potpisana
+// potvrda) → fakturirano (broj, datum i stvarni iznos računa iz Konplasta; samo iz "Potvrđeno") → po potrebi "Račun odbijen" (razlog; račun ide u
+// povijest, list se ispravlja i ponovno potvrđuje, novi račun mora imati novi broj).
+function StatusListaObracunaModal({ obracun, list, prilozi = [], onClose, onSpremi, sprema, showToast }) {
   const iz = izracunLista(obracun, list);
   const [status, setStatus] = useState(list.status || "nacrt");
-  const [datumPotvrde, setDatumPotvrde] = useState(list.datumPotvrde || todayISO());
+  // Nakon odbijenog računa ide nova potvrda — zadano je današnji datum, ne datum stare potvrde.
+  const [datumPotvrde, setDatumPotvrde] = useState(list.status === "odbijeno" ? todayISO() : list.datumPotvrde || todayISO());
+  const [potvrdio, setPotvrdio] = useState(list.potvrdio || "");
+  const [datoteka, setDatoteka] = useState(null);
   const [racunBroj, setRacunBroj] = useState(list.racunBroj || "");
   const [racunDatum, setRacunDatum] = useState(list.racunDatum || todayISO());
   const [racunIznos, setRacunIznos] = useState(list.status === "fakturirano" ? list.racunIznos : iz.iznos);
+  const [datumOdbijanja, setDatumOdbijanja] = useState(todayISO());
+  const [razlog, setRazlog] = useState("");
+  const opcije = dostupniStatusi(list);
+  const odbijeniBrojevi = (list.odbijeniRacuni || []).map((o) => o.broj).filter(Boolean);
+  const imaPotvrdu = prilozi.some((p) => p.vrsta === "potpisano");
   const potvrdi = () => {
-    if (list.status === "fakturirano" && status !== "fakturirano" && !window.confirm(`List ${rimski(list.rb)} je fakturiran. Vratiti ga u status „${nazivStatusa(status)}”? Zamrznuti izračun se briše, a list se opet računa po trenutnim cijenama ugovora.`)) return;
-    const dodatno = status === "fakturirano" ? { racunBroj: racunBroj.trim(), racunDatum, racunIznos, datumPotvrde: list.datumPotvrde || datumPotvrde } : status === "potvrdjeno" ? { datumPotvrde } : {};
-    const rez = list.status === "fakturirano" && status === "fakturirano" ? { list: { ...list, racunDatum } } : promijeniStatusLista(obracun, list, status, dodatno);
+    if (list.status === "fakturirano" && !["fakturirano", "odbijeno"].includes(status) && !window.confirm(`List ${rimski(list.rb)} je fakturiran. Vratiti ga u status „${nazivStatusa(status)}”? Zamrznuti izračun se briše, a list se opet računa po trenutnim cijenama ugovora. (Ako je kupac račun odbio, odaberite „Račun odbijen”.)`)) return;
+    if (status === "odbijeno" && list.status === "fakturirano" && !window.confirm(`Račun ${list.racunBroj} ide u povijest odbijenih računa, a list se otključava za ispravak. Nastaviti?`)) return;
+    if (datoteka && datoteka.size > 15 * 1024 * 1024) { showToast("Potvrda je veća od 15 MB."); return; }
+    const dodatno = status === "fakturirano" ? { racunBroj: racunBroj.trim(), racunDatum, racunIznos }
+      : status === "potvrdjeno" ? { datumPotvrde, potvrdio: potvrdio.trim() }
+      : status === "odbijeno" ? { odbijeno: datumOdbijanja, razlog: razlog.trim() } : {};
+    let rez;
+    if (list.status === "fakturirano" && status === "fakturirano") rez = { list: { ...list, racunDatum } };
+    else rez = promijeniStatusLista(obracun, list, status, dodatno);
     if (rez.greska) { showToast(rez.greska); return; }
-    onSpremi(rez.list);
+    // Poslužitelj sam upisuje odbijeni račun iz baze; preglednik šalje samo razlog i datum (zadnji zapis povijesti).
+    onSpremi(rez.list, { datoteka: status === "potvrdjeno" ? datoteka : null });
   };
   const inp = { className: "input" };
+  const odabrana = opcije.find((o) => o.key === status);
   return (
-    <Modal title={`Status obračunskog lista ${rimski(list.rb)}`} onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={sprema} onClick={potvrdi}>{sprema ? "Spremanje…" : "Spremi"}</Btn></>}>
+    <Modal title={`Status obračunskog lista ${rimski(list.rb)}`} onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={sprema || !odabrana?.moze} onClick={potvrdi}>{sprema ? "Spremanje…" : "Spremi"}</Btn></>}>
       <Field label="Status">
         <select className="input" value={status} onChange={(e) => setStatus(e.target.value)}>
-          {STATUSI_LISTA.map((s) => <option key={s.key} value={s.key}>{s.naziv}</option>)}
+          {opcije.map((s) => <option key={s.key} value={s.key} disabled={!s.moze}>{s.naziv}{s.moze ? "" : ` — ${s.razlog}`}</option>)}
         </select>
       </Field>
-      {status === "potvrdjeno" && <Field label="Datum potvrde Aufmaßa (kupac je potpisao)"><input {...inp} type="date" value={datumPotvrde} onChange={(e) => setDatumPotvrde(e.target.value)} /></Field>}
+      {status === "potvrdjeno" && (
+        <>
+          <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 0 }}>Obračun (Aufmaß i iznos) usuglašen je s Bauleitungom kupca — tek nakon toga se izdaje račun.</p>
+          <Field label="Tko je iz Bauleitunga potvrdio *"><input {...inp} value={potvrdio} maxLength={120} placeholder="npr. Hr. Muster (Bauleitung)" onChange={(e) => setPotvrdio(e.target.value)} /></Field>
+          <Field label="Datum potvrde *"><input {...inp} type="date" value={datumPotvrde} onChange={(e) => setDatumPotvrde(e.target.value)} /></Field>
+          <Field label={`Potpisana potvrda ili e-mail kupca (PDF, JPG, PNG — neobavezno)${imaPotvrdu ? "; već je spremljena, nova je zamjenjuje" : ""}`}>
+            <input type="file" accept="application/pdf,image/jpeg,image/png" onChange={(e) => setDatoteka(e.target.files?.[0] || null)} />
+          </Field>
+        </>
+      )}
       {status === "fakturirano" && (
         <>
           <Field label="Broj računa (Konplast)"><input {...inp} value={racunBroj} placeholder="npr. 132/1/8" disabled={list.status === "fakturirano"} onChange={(e) => setRacunBroj(e.target.value)} /></Field>
+          {odbijeniBrojevi.length > 0 && list.status !== "fakturirano" && <p style={{ fontSize: 12, color: "var(--rust)", marginTop: -8 }}>Odbijeni: {odbijeniBrojevi.join(", ")} — ispravljeni račun mora imati novi broj.</p>}
           <Field label="Datum računa"><input {...inp} type="date" value={racunDatum} onChange={(e) => setRacunDatum(e.target.value)} /></Field>
           <Field label={`Stvarni iznos računa € (izračun: ${fmtCurDec(iz.iznos)})`}><input {...inp} type="number" step="0.01" value={racunIznos} disabled={list.status === "fakturirano"} onChange={(e) => setRacunIznos(e.target.value)} /></Field>
-          <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 0 }}>Fakturirani list se zamrzava (količine i cijene se više ne mijenjaju), a „Bis jetzt fakturiert” sljedećeg lista računa se iz stvarnog iznosa računa.</p>
+          <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 0 }}>Fakturirani list se zamrzava (količine i cijene se više ne mijenjaju), a „Bis jetzt fakturiert” sljedećeg lista računa se iz stvarnog iznosa računa. Aufmaß i Abrechnungsblatt spremaju se uz račun (idu i u XRechnung).</p>
+        </>
+      )}
+      {status === "odbijeno" && list.status === "fakturirano" && (
+        <>
+          <p style={{ fontSize: 12.5, marginTop: 0 }}>Kupac je vratio račun <strong className="f-mono">{list.racunBroj}</strong> ({fmtCurDec(list.racunIznos)}). Račun ide u povijest odbijenih, a list se otključava za ispravak.</p>
+          <Field label="Datum odbijanja"><input {...inp} type="date" value={datumOdbijanja} onChange={(e) => setDatumOdbijanja(e.target.value)} /></Field>
+          <Field label="Razlog (što je kupac naveo) *"><textarea className="textarea" rows={3} maxLength={600} value={razlog} onChange={(e) => setRazlog(e.target.value)} /></Field>
+          <div style={{ fontSize: 12, color: "#7A5500", background: "#FFF9E8", border: "1px solid #E8C66A", borderRadius: 6, padding: "8px 10px" }}>
+            Dalje: 1) u Konplastu stornirajte račun {list.racunBroj}; 2) ispravite količine na listu; 3) ponovno potvrdite obračun s Bauleitungom; 4) izdajte novi račun s novim brojem.
+          </div>
         </>
       )}
     </Modal>

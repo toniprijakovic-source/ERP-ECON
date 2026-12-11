@@ -74,6 +74,8 @@ export function definicijaPdfObracuna({ vrsta, obracun, list, tvrtka, projekt })
         layout: { hLineWidth: (i, node) => (i === 0 || i === 1 || i === node.table.body.length ? 0.8 : 0.3), vLineWidth: () => 0, hLineColor: () => "#9AA3AD", paddingTop: () => 2.5, paddingBottom: () => 2.5 },
       },
       ...(zbrojevi.length ? [{ table: { widths: ["*", 100], body: zbrojevi }, layout: "noBorders", margin: [0, 8, 0, 0] }] : []),
+      // Kupci od 2027. traže da je obračun prije računa usuglašen s Bauleitungom — na listu se vidi tko je i kada potvrdio.
+      ...(list?.potvrdio && list?.datumPotvrde ? [{ text: [{ text: "Mit der Bauleitung abgestimmt: ", color: siva }, { text: `${list.potvrdio}, ${datumDe(list.datumPotvrde)}`, bold: true }], fontSize: 8.5, margin: [0, 10, 0, 0] }] : []),
       ...(vrsta === "aufmass" ? [potpisi] : []),
     ],
   };

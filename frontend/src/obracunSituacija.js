@@ -6,10 +6,15 @@
 // Oblik dokumenta:
 //   { zaglavlje: [{ oznaka: "BV:", tekst }], auftraggeber, napomena,
 //     grupe: [{ id, naziv, vrsta: "ugovor" | "nachtrag", broj, datum, popustPct, stavke: [{ id, tip: "stavka" | "naslov", pozicija, opis, jm, cijena, kolicina }] }],
-//     listovi: [{ id, rb, datum, konacni, status, datumPotvrde, racunBroj, racunDatum, racunIznos, napomena, redovi: { [stavkaId]: [{ kolicina, posto, dodatak }] }, snimka }] }
+//     listovi: [{ id, rb, datum, konacni, status, datumPotvrde, potvrdio, racunBroj, racunDatum, racunIznos, napomena, odbijeniRacuni, redovi: { [stavkaId]: [{ kolicina, posto, dodatak }] }, snimka }] }
 // "kolicina" na stavci grupe = ugovorena količina; na redu lista = obračunata (kumulativno do tog lista). posto = Fertig % (0–100).
 // Fakturirani list nosi "snimku" (izračunate linije i zbrojeve u trenutku fakturiranja) — kasnija promjena cijene u ugovoru ga ne mijenja —
 // i stvarni iznos računa (racunIznos); "Bis jetzt fakturiert" sljedećeg lista računa se iz stvarno fakturiranog, ne iz izračuna.
+//
+// Pravila njemačkih kupaca od 2027. (račun tek nakon usuglašavanja s Bauleitungom; neispravan račun kupac ne skraćuje nego ga vraća, a ispravak
+// ide pod NOVIM brojem): "Potvrđeno" traži tko je iz Bauleitunga potvrdio i kada, "Fakturirano" se može samo iz "Potvrđeno", a "Račun odbijen"
+// samo s fakturiranog lista — račun ide u povijest odbijenih (odbijeniRacuni: [{ broj, datum, iznos, odbijeno, razlog, zabiljezio }]), list se
+// otključava za ispravak i ponovno ide na potvrdu. Odbijeni račun više ne ulazi u "Bis jetzt fakturiert". Poslužitelj (backend/obracun.js) provjerava isto.
 
 // Zaokruživanje na cent kao u Excelu (pola od nule): 1,005 → 1,01; -1,005 → -1,01 (izbjegava grešku binarnog zapisa 1,005 × 100 = 100,4999…).
 export const r2 = (n) => { const x = Number(n) || 0; const a = Math.abs(x); if (a >= 1e15) return x; if (a < 1e-6) return 0; return Math.sign(x) * Number(`${Math.round(Number(`${a}e2`))}e-2`); };
@@ -21,7 +26,20 @@ export const STATUSI_LISTA = [
   { key: "poslano", naziv: "Poslano kupcu", boja: "var(--steel)" },
   { key: "potvrdjeno", naziv: "Potvrđeno", boja: "var(--green)" },
   { key: "fakturirano", naziv: "Fakturirano", boja: "var(--ink)" },
+  { key: "odbijeno", naziv: "Račun odbijen – ispravak", boja: "var(--rust)" },
 ];
+const brojRacunaKljuc = (v) => String(v || "").replace(/\s+/g, "").toLowerCase();
+
+// Statusi u koje list smije prijeći (za izbornik): { key, naziv, moze, razlog }.
+export function dostupniStatusi(list) {
+  const trenutni = list?.status || "nacrt";
+  return STATUSI_LISTA.map((s) => {
+    let razlog = "";
+    if (s.key === "fakturirano" && !["potvrdjeno", "fakturirano"].includes(trenutni)) razlog = "najprije potvrda Bauleitunga (Potvrđeno)";
+    if (s.key === "odbijeno" && !["fakturirano", "odbijeno"].includes(trenutni)) razlog = "samo za fakturirani list";
+    return { key: s.key, naziv: s.naziv, moze: !razlog, razlog };
+  });
+}
 export const nazivStatusa = (k) => STATUSI_LISTA.find((s) => s.key === k)?.naziv || "Nacrt";
 
 export function rimski(n) {
@@ -114,11 +132,25 @@ export function noviList(obracun, datum) {
 }
 
 // Prijelaz statusa lista. Fakturirano zamrzava snimku; povratak s fakturiranog briše snimku. Vraća novi list ili { greska }.
+// dodatno: potvrdio, datumPotvrde (Potvrđeno); racunBroj, racunDatum, racunIznos (Fakturirano); odbijeno, razlog, zabiljezio (Račun odbijen).
 export function promijeniStatus(obracun, list, status, dodatno = {}) {
   if (!STATUSI_LISTA.some((s) => s.key === status)) return { greska: "Nepoznat status." };
-  const novi = { ...list, ...dodatno, status };
+  const prije = list?.status || "nacrt";
+  const { odbijeno, razlog, zabiljezio, ...ostalo } = dodatno;
+  const novi = { ...list, ...ostalo, status };
+  const povijest = Array.isArray(list?.odbijeniRacuni) ? list.odbijeniRacuni : [];
+  if (status === "potvrdjeno" && !["potvrdjeno", "fakturirano"].includes(prije) && (!String(novi.potvrdio || "").trim() || !novi.datumPotvrde)) {
+    return { greska: "Upišite tko je iz Bauleitunga potvrdio obračun i datum potvrde." };
+  }
+  if (status === "odbijeno") {
+    if (prije === "odbijeno") return { list: novi };
+    if (prije !== "fakturirano") return { greska: "„Račun odbijen” može se označiti samo na fakturiranom listu." };
+    if (!String(razlog || "").trim()) return { greska: "Upišite razlog odbijanja računa (što je kupac naveo)." };
+  }
   if (status === "fakturirano") {
+    if (prije !== "fakturirano" && prije !== "potvrdjeno") return { greska: "Račun se izdaje tek nakon potvrde Bauleitunga — najprije spremite list kao „Potvrđeno”." };
     if (!String(novi.racunBroj || "").trim()) return { greska: "Upišite broj računa." };
+    if (povijest.some((o) => brojRacunaKljuc(o.broj) === brojRacunaKljuc(novi.racunBroj))) return { greska: `Račun ${novi.racunBroj} je odbijen — ispravljeni račun mora imati novi broj.` };
     const prev = prethodniList(obracun, list);
     if (prev && prev.status !== "fakturirano") return { greska: `Najprije označite fakturiranim list ${rimski(prev.rb)}.` };
     novi.snimka = snimkaLista(obracun, list);
@@ -127,6 +159,11 @@ export function promijeniStatus(obracun, list, status, dodatno = {}) {
   } else {
     const kasniji = poRb(obracun?.listovi).filter((l) => broj(l.rb) > broj(list.rb) && l.status === "fakturirano");
     if (list.status === "fakturirano" && kasniji.length) return { greska: `List ${rimski(kasniji[0].rb)} je već fakturiran — vratite najprije njega.` };
+    if (status === "odbijeno") {
+      novi.odbijeniRacuni = [...povijest, { broj: list.racunBroj, datum: list.racunDatum || "", iznos: broj(list.racunIznos), odbijeno: odbijeno || "", razlog: String(razlog).trim(), zabiljezio: zabiljezio || "" }];
+      novi.racunBroj = "";
+      novi.racunDatum = "";
+    }
     delete novi.snimka;
     delete novi.racunIznos;
   }
@@ -142,6 +179,10 @@ export function sazetakObracuna(obracun) {
   const obracunato = zadnji ? izracunLista(obracun, zadnji).ukupno : 0;
   const fakturirano = zadnjiFakt ? kumulativnoFakturirano(obracun, zadnjiFakt) : 0;
   const upozorenja = [];
+  listovi.filter((l) => l.status === "odbijeno").forEach((l) => {
+    const o = (l.odbijeniRacuni || []).slice(-1)[0];
+    upozorenja.push({ vrsta: "odbijeno", listId: l.id, tekst: `List ${rimski(l.rb)}: račun ${o?.broj || ""} je odbijen${o?.razlog ? ` („${o.razlog}”)` : ""} — ispravite obračun, potvrdite ga s Bauleitungom i izdajte novi račun s novim brojem.` });
+  });
   if (zadnji) {
     (obracun.grupe || []).filter((g) => g.vrsta === "nachtrag").forEach((g) => {
       const stavke = (g.stavke || []).filter((s) => s.tip !== "naslov");

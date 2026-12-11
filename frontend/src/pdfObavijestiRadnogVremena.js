@@ -28,8 +28,10 @@ export function definicijaPdfObavijesti(podaci) {
     ],
   };
 
+  // Redak s datumom, radno vrijeme i "OBAVEZNO ZA SVE ZAPOSLENIKE" pišu se istim slovima: podebljano i iste veličine (želja korisnika 11.12.2026).
+  const RETKA = zbijeno ? 19 : 24;
   const popis = podaci.obavezniSvi
-    ? { text: "OBAVEZNO ZA SVE ZAPOSLENIKE", bold: true, fontSize: 24, alignment: "center", margin: [0, 34, 0, 0] }
+    ? { text: "OBAVEZNO ZA SVE ZAPOSLENIKE", bold: true, fontSize: RETKA, alignment: "center", margin: [0, 30, 0, 0] }
     : {
       margin: [0, zbijeno ? 14 : 26, 0, 0],
       columns: [
@@ -56,8 +58,8 @@ export function definicijaPdfObavijesti(podaci) {
     content: [
       { columns: [zaglavlje, { width: "*", text: "" }] },
       { text: "OBAVIJEST O RADNOM VREMENU", bold: true, fontSize: zbijeno ? 28 : 34, alignment: "center", margin: [0, zbijeno ? 10 : 26, 0, 0] },
-      { text: [{ text: "- " }, { text: podaci.datumi, bold: true }, { text: ` – ${podaci.opis}` }], fontSize: zbijeno ? 22 : 27, alignment: "center", margin: [0, zbijeno ? 12 : 30, 0, 0] },
-      ...(podaci.radnoVrijeme ? [{ text: [{ text: "Radno vrijeme: " }, { text: podaci.radnoVrijeme, bold: true }], fontSize: zbijeno ? 14 : 17, alignment: "center", margin: [0, zbijeno ? 5 : 10, 0, 0] }] : []),
+      { text: `- ${podaci.datumi} – ${podaci.opis}`, bold: true, fontSize: RETKA, alignment: "center", margin: [0, zbijeno ? 12 : 30, 0, 0] },
+      ...(podaci.radnoVrijeme ? [{ text: `Radno vrijeme: ${podaci.radnoVrijeme}`, bold: true, fontSize: RETKA, alignment: "center", margin: [0, zbijeno ? 4 : 8, 0, 0] }] : []),
       popis,
       ...(podaci.napomena ? [{ text: podaci.napomena, fontSize: zbijeno ? 11 : 13, alignment: "center", margin: [60, zbijeno ? 8 : 18, 60, 0] }] : []),
     ],

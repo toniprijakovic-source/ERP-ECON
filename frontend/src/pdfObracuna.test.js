@@ -28,7 +28,8 @@ test("naslovi, datum i naziv datoteke", () => {
 
 test("Abrechnungsblatt: cijene, Fertig %, zbrojevi grupa, Gesamt Summe, Bis jetzt fakturiert iz stvarno fakturiranog", () => {
   const o = obracun();
-  o.listovi[0] = promijeniStatus(o, o.listovi[0], "fakturirano", { racunBroj: "1/1/8", racunIznos: 50000 }).list;
+  // Fakturira se samo list potvrđen s Bauleitungom (pravila od 2027.).
+  o.listovi[0] = promijeniStatus(o, { ...o.listovi[0], status: "potvrdjeno", potvrdio: "Hr. Muster", datumPotvrde: "2026-09-05" }, "fakturirano", { racunBroj: "1/1/8", racunIznos: 50000 }).list;
   const dd = definicijaPdfObracuna({ vrsta: "abrechnung", obracun: o, list: o.listovi[1], tvrtka: { naziv: "ECON d.o.o." }, projekt: { sifra: "RN 170-001" } });
   const t = tekstovi(dd.content);
   for (const x of ["Abrechnungsblatt II – Schlussrechnung", "Stand: 28.11.2026", "BV:", "Musterstraße 5, 12345 Musterstadt", "E.P. (€)", "Fertig (%)", "Balkon (montiert)", "95 %", "7.240,00", "Nachtrag 01", "Summe Hauptauftrag:", "Summe Nachtrag 01:", "Gesamt Summe:", "Bis jetzt fakturiert:", "50.000,00 €", "Gesamt:"]) assert.ok(t.includes(x), `nema: ${x}`);

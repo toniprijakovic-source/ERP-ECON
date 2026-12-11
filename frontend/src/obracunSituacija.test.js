@@ -2,7 +2,9 @@
 // lijepljenje iz Excela. Izmišljeni podaci.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { r2, rimski, prazanObracun, ugovorObracuna, izracunLista, noviList, promijeniStatus, sazetakObracuna, stavkeIzExcela, citajBroj, kolicinaNaListu, greskeObracuna, sortiraniListovi } from "./obracunSituacija.js";
+import { r2, rimski, prazanObracun, ugovorObracuna, izracunLista, noviList, promijeniStatus, sazetakObracuna, stavkeIzExcela, citajBroj, kolicinaNaListu, greskeObracuna, sortiraniListovi, dostupniStatusi, kumulativnoFakturirano } from "./obracunSituacija.js";
+// Pravila od 2027.: fakturira se samo potvrđen list (potvrda Bauleitunga).
+const potvrdi = (l) => ({ ...l, status: "potvrdjeno", potvrdio: "Hr. Muster (Bauleitung)", datumPotvrde: "2026-09-05" });
 
 const obracun = () => ({
   zaglavlje: [{ oznaka: "BV:", tekst: "Musterstraße 1, Musterstadt" }],
@@ -65,16 +67,17 @@ test("fakturiranje: traži broj računa i redoslijed; snimka ne prati kasniju pr
   o.listovi.push(l1);
   const l2 = { ...noviList(o, "2026-10-01"), redovi: { b: [{ kolicina: 10, posto: 100 }] } };
   o.listovi.push(l2);
-  assert.match(promijeniStatus(o, l1, "fakturirano").greska, /broj računa/);
-  assert.match(promijeniStatus(o, l2, "fakturirano", { racunBroj: "2/1/8" }).greska, /list I/);
-  const f1 = promijeniStatus(o, l1, "fakturirano", { racunBroj: "1/1/8", racunDatum: "2026-09-10" }).list;
+  assert.match(promijeniStatus(o, l1, "fakturirano", { racunBroj: "1/1/8" }).greska, /potvrde Bauleitunga/, "iz nacrta se ne fakturira");
+  assert.match(promijeniStatus(o, potvrdi(l1), "fakturirano").greska, /broj računa/);
+  assert.match(promijeniStatus(o, potvrdi(l2), "fakturirano", { racunBroj: "2/1/8" }).greska, /list I/);
+  const f1 = promijeniStatus(o, potvrdi(l1), "fakturirano", { racunBroj: "1/1/8", racunDatum: "2026-09-10" }).list;
   o.listovi[0] = f1;
   assert.equal(f1.snimka.ukupno, 5000);
   o.grupe[0].stavke[1].cijena = 1200; // kasnija promjena cijene
   assert.equal(izracunLista(o, f1).ukupno, 5000, "fakturirani list se ne mijenja");
   assert.equal(izracunLista(o, l2).prethodno, 5000, "bis jetzt fakturiert = snimka prethodnog");
   assert.equal(izracunLista(o, l2).ukupno, 12000);
-  const f2 = promijeniStatus(o, l2, "fakturirano", { racunBroj: "2/1/8" }).list;
+  const f2 = promijeniStatus(o, potvrdi(l2), "fakturirano", { racunBroj: "2/1/8" }).list;
   o.listovi[1] = f2;
   assert.match(promijeniStatus(o, f1, "potvrdjeno").greska, /List II/);
   const natrag = promijeniStatus(o, f2, "potvrdjeno").list;
@@ -88,7 +91,7 @@ test("stvarni iznos računa različit od izračuna: sljedeći list računa 'bis 
   const o = obracun();
   const l1 = { ...noviList(o, "2026-09-04"), redovi: { b: [{ kolicina: 5, posto: 100 }] } };
   o.listovi.push(l1);
-  o.listovi[0] = promijeniStatus(o, l1, "fakturirano", { racunBroj: "1/1/8", racunIznos: "4500" }).list;
+  o.listovi[0] = promijeniStatus(o, potvrdi(l1), "fakturirano", { racunBroj: "1/1/8", racunIznos: "4500" }).list;
   assert.equal(o.listovi[0].racunIznos, 4500);
   const l2 = { ...noviList(o, "2026-10-01"), redovi: { b: [{ kolicina: 10, posto: 100 }] } };
   o.listovi.push(l2);
@@ -104,13 +107,51 @@ test("sažetak: naručeno neto, obračunato/fakturirano kumulativno, upozorenja 
   assert.equal(s0.obracunato, 0);
   assert.deepEqual(s0.upozorenja, []);
   const l1 = { ...noviList(o, "2026-09-04"), redovi: { b: [{ kolicina: 10, posto: 100 }], g: [{ kolicina: 41.67, posto: 100 }] } };
-  o.listovi.push(promijeniStatus(o, l1, "fakturirano", { racunBroj: "1/1/8" }).list);
+  o.listovi.push(promijeniStatus(o, potvrdi(l1), "fakturirano", { racunBroj: "1/1/8" }).list);
   const s = sazetakObracuna(o);
   assert.equal(s.naruceno, ugovorObracuna(o).neto);
   assert.equal(s.obracunato, s.fakturirano);
   assert.ok(s.upozorenja.some((u) => u.vrsta === "nachtrag" && u.tekst.includes("NA01")));
   assert.ok(s.upozorenja.some((u) => u.vrsta === "vise" && u.tekst.includes("Geländer")));
   assert.ok(!s.upozorenja.some((u) => u.tekst.includes("Balkon Typ A")), "jednako ugovoru nije upozorenje");
+});
+
+test("potvrda Bauleitunga: ime i datum; izbornik statusa nudi fakturiranje tek nakon potvrde", () => {
+  const o = obracun();
+  const l1 = { ...noviList(o, "2026-09-04"), redovi: { b: [{ kolicina: 5, posto: 100 }] } };
+  o.listovi.push(l1);
+  assert.match(promijeniStatus(o, l1, "potvrdjeno", { datumPotvrde: "2026-09-05" }).greska, /Bauleitunga/);
+  const p = promijeniStatus(o, l1, "potvrdjeno", { datumPotvrde: "2026-09-05", potvrdio: "Hr. Muster" }).list;
+  assert.equal(p.potvrdio, "Hr. Muster");
+  assert.equal(dostupniStatusi(l1).find((x) => x.key === "fakturirano").moze, false);
+  assert.equal(dostupniStatusi(p).find((x) => x.key === "fakturirano").moze, true);
+  assert.equal(dostupniStatusi(p).find((x) => x.key === "odbijeno").moze, false);
+});
+
+test("račun odbijen: povijest, otključavanje, ne ulazi u 'bis jetzt', ispravak samo s novim brojem nakon nove potvrde", () => {
+  const o = obracun();
+  const l1 = { ...noviList(o, "2026-09-04"), redovi: { b: [{ kolicina: 5, posto: 100 }] } };
+  o.listovi.push(l1);
+  const f1 = promijeniStatus(o, potvrdi(l1), "fakturirano", { racunBroj: "1/1/8", racunDatum: "2026-09-10" }).list;
+  o.listovi[0] = f1;
+  assert.match(promijeniStatus(o, l1, "odbijeno", { razlog: "x" }).greska, /fakturiranom/);
+  assert.match(promijeniStatus(o, f1, "odbijeno", { razlog: " " }).greska, /razlog/);
+  const odb = promijeniStatus(o, f1, "odbijeno", { razlog: "Menge falsch", odbijeno: "2026-09-20", zabiljezio: "Test" }).list;
+  o.listovi[0] = odb;
+  assert.equal(odb.status, "odbijeno");
+  assert.equal(odb.racunBroj, "");
+  assert.equal(odb.snimka, undefined);
+  assert.deepEqual(odb.odbijeniRacuni, [{ broj: "1/1/8", datum: "2026-09-10", iznos: 5000, odbijeno: "2026-09-20", razlog: "Menge falsch", zabiljezio: "Test" }]);
+  assert.equal(sazetakObracuna(o).fakturirano, 0, "odbijeni račun nije fakturirano");
+  assert.ok(sazetakObracuna(o).upozorenja.some((u) => u.vrsta === "odbijeno" && u.tekst.includes("1/1/8") && u.tekst.includes("novim brojem")));
+  const l2 = { ...noviList(o, "2026-10-01"), redovi: { b: [{ kolicina: 8, posto: 100 }] } };
+  assert.equal(izracunLista({ ...o, listovi: [odb, l2] }, l2).prethodno, kumulativnoFakturirano(o, odb), "sljedeći list ne broji odbijeni račun kao fakturiran");
+  assert.match(promijeniStatus(o, odb, "fakturirano", { racunBroj: "4/1/8" }).greska, /potvrde Bauleitunga/);
+  const ponovo = promijeniStatus(o, odb, "potvrdjeno", { potvrdio: "Hr. Muster", datumPotvrde: "2026-09-25" }).list;
+  assert.match(promijeniStatus(o, ponovo, "fakturirano", { racunBroj: "1/1/8" }).greska, /novi broj/);
+  const f2 = promijeniStatus(o, ponovo, "fakturirano", { racunBroj: "4/1/8" }).list;
+  assert.equal(f2.racunBroj, "4/1/8");
+  assert.equal(f2.odbijeniRacuni.length, 1, "povijest ostaje");
 });
 
 test("lijepljenje iz Excela: stavke, naslovi, hrvatski i njemački zapis brojeva, preskače zaglavlje", () => {
