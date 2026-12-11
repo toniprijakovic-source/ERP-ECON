@@ -95,7 +95,7 @@ const DOZVOLJENI_KLJUCEVI = [
   "postavkePlaca", "praznici", "kvaliteteMaterijala", "ponudeLasera", "doplaciPlaca",
   "satiPoNalogu", "izdatnice", "cmr", "slobodniZadaci", "planProizvodnje", "nedovrsenaProizvodnja", "rezervacije", "maticnaKnjiga", "upitiTransporta", "narudzbeTransporta", "godisnjiOdmor", "xrechnungPostavke",
   "kadrovskiPodaci", "radnaMjesta", "uputnice", "pregledi", "zastitaPostavke", "prijedlozi", "statistikaIsporuka", "potrosniMaterijal", "potrosniPostavke",
-  "korekcijeSati", "cjenikLasera",
+  "korekcijeSati", "cjenikLasera", "obavijestiRadnogVremena",
 ];
 
 // Svaki modul (isti "moduli" popis kao u pozicijeZaposlenika) dijeli se na kartice — iste
@@ -143,6 +143,9 @@ const KARTICE_MODULA = {
     // Stvarno utrošeni materijal programa s radnim nalogom projekta ide na projekt izdatnicom (najprije iz već izdanog namjenskog materijala).
     rezanje: { citanje: ["programiRezanja", "katalogProfila", "materijali", "radniNalozi", "zaposlenici", "evidencijaRada", "izdatnice", "maticnaKnjiga", "projekti"], pisanje: ["programiRezanja", "kapacitetiDana", "materijali", "izdatnice"] },
     isporuke: { citanje: ["projekti"], pisanje: ["projekti"] },
+    // Obavijest o radnom vremenu (radna subota / produženo radno vrijeme s obveznim radnicima, PDF za oglasnu ploču) — obavijesti-radnog-vremena.js.
+    // Izmjene po zadanom samo voditelj proizvodnje i uprava (IZMJENE_ZADANO_SAMO); ostali s modulom karticu vide.
+    obavijesti: { citanje: ["obavijestiRadnogVremena", "zaposlenici"], pisanje: ["obavijestiRadnogVremena"] },
   },
   // Projekti i Ponude su od 2026-10 zasebni moduli (prije jedan "Projekti i ponude"), kao i
   // Otpremnice i CMR naspram Financija (prije jedan "Otpremnice i fakturiranje").
@@ -252,7 +255,7 @@ const OBJEKT_KLJUCEVI = new Set(["cjenikRada", "cjenikLasera", "postavkeTvrtke",
 // Popisi koji se spremaju SAMO ciljano (PUT /api/<ključ>/patch): zastarjeli preglednik ne smije cijelim popisom prepisati uputnice (brojevi, snimke
 // izdanih uputnica) ni osobne podatke radnika. Ostalo (zastitaPostavke) se sprema kao cijeli objekt.
 // Potrošni materijal (artikli i odgovorna osoba): stanje mijenjaju samo rute /api/potrosni/* i kiosk, nikad cijeli popis iz preglednika (vidi potrosni-rute.js).
-const SAMO_CILJANO = new Set(["kadrovskiPodaci", "radnaMjesta", "uputnice", "pregledi", "prijedlozi", "potrosniMaterijal", "potrosniPostavke", "korekcijeSati"]);
+const SAMO_CILJANO = new Set(["kadrovskiPodaci", "radnaMjesta", "uputnice", "pregledi", "prijedlozi", "potrosniMaterijal", "potrosniPostavke", "korekcijeSati", "obavijestiRadnogVremena"]);
 
 async function ucitajPozicijuZaposlenika(zaposlenikId) {
   const [zaposlenici, pozicije] = await Promise.all([ucitajKljuc("zaposlenici"), ucitajKljuc("pozicijeZaposlenika")]);
@@ -260,11 +263,18 @@ async function ucitajPozicijuZaposlenika(zaposlenikId) {
   return (pozicije || []).find((p) => p.id === zaposlenik?.pozicijaId) || null;
 }
 
+// Kartice kojima izmjene po zadanom (dok ih admin izričito ne uključi ili isključi u Zaposlenici → Pozicije) imaju samo navedene pozicije
+// (po nazivu); ostale pozicije s modulom karticu vide, ali je ne mijenjaju. Obavijest o radnom vremenu: modul Proizvodnja imaju i radnici
+// (pozicija Zaposlenik, Operater na laseru), a obavijest objavljuje voditelj proizvodnje. Isti popis je u App.jsx.
+const IZMJENE_ZADANO_SAMO = { proizvodnja: { obavijesti: ["voditelj proizvodnje", "direktor", "glavni administrator", "administrator"] } };
+
 // Dozvola za jednu karticu jednog modula — po zadanom TRUE (naslijeđeno od dodjele modula),
-// osim ako je admin za tu točno tu poziciju/modul/karticu eksplicitno postavio false.
+// osim ako je admin za tu točno tu poziciju/modul/karticu eksplicitno postavio false (ili kartica ima IZMJENE_ZADANO_SAMO).
 function dozvolaZaKarticu(pozicija, modulKey, karticaKey) {
   const eksplicitno = pozicija?.karticeDozvole?.[modulKey]?.[karticaKey];
-  return { pristup: eksplicitno?.pristup !== false, izmjene: eksplicitno?.izmjene !== false };
+  const samo = IZMJENE_ZADANO_SAMO[modulKey]?.[karticaKey];
+  const zadanoIzmjene = !samo || samo.includes(String(pozicija?.naziv || "").trim().toLowerCase());
+  return { pristup: eksplicitno?.pristup !== false, izmjene: eksplicitno?.izmjene === undefined ? zadanoIzmjene : eksplicitno.izmjene !== false };
 }
 
 // Za danu poziciju izračunava skup ključeva koje smije ČITATI i skup koje smije MIJENJATI,
@@ -1736,6 +1746,9 @@ app.put("/api/kapacitetiDana/patch", autentikacija, (req, res) =>
   patchPoIdHandler("kapacitetiDana", /^(?!)$/, "kapaciteta strojeva",
     jedanZapisPoKljucu((k) => `${k.stroj}|${k.datum}`, uklonjeniIzZahtjeva(req), (_postojeci, novi) => novi))(req, res));
 app.put("/api/katalogProfila/patch", autentikacija, patchPoIdHandler("katalogProfila", /^(?!)$/, "kataloga profila"));
+// Obavijest o radnom vremenu (Proizvodnja): poslužitelj provjerava zapis (subota, razdoblje, obvezni radnici) i bilježi tko ga je izradio — obavijesti-radnog-vremena.js.
+app.put("/api/obavijestiRadnogVremena/patch", autentikacija, (req, res) =>
+  patchPoIdHandler("obavijestiRadnogVremena", /^(?!)$/, "obavijesti o radnom vremenu", require("./obavijesti-radnog-vremena").prilagodiObavijesti(req.zaposlenikId))(req, res));
 // Dodatak na plaću iz prozora koji zapis nije vidio nosi zadane nule za polja koja nije dirao — one ne smiju pobrisati tuđe upisane iznose.
 const prazanDodatak = (v) => v === undefined || v === null || v === "" || v === 0 || v === "0";
 app.put("/api/doplaciPlaca/patch", autentikacija, (req, res) =>
