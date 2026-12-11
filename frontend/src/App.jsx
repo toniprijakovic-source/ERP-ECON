@@ -50,6 +50,7 @@ import { napraviPdfObracuna, nazivDatotekePdfObracuna } from "./pdfObracuna";
 import { tjedniPlana, legendaPlana, prijedlogIzTypena, noviIzPrijedloga } from "./planKupaonica";
 import { napraviPdfPlanaKupaonica, nazivPdfPlanaKupaonica } from "./pdfPlanKupaonica";
 import { odjeljciTransporta, sazetakUpitaTransporta, napraviPdfUpitaTransporta } from "./pdfUpitaTransporta";
+import { VRSTE_OBAVIJESTI, jeSubota, sljedeceSubote, datumObavijesti, naslovObavijesti, provjeriObavijest, imenaObveznih, poredajObavijesti, jeProsla, kratkiOpis, nazivPdfObavijesti } from "./obavijestiRadnogVremena";
 // Tekst poruke za odbijeno spremanje (pročita { error } iz odgovora poslužitelja).
 const porukaNeuspjelogSpremanja = async (res, opca) => porukaZaStatus(res.status, (await res.json().catch(() => ({})))?.error, opca);
 // PDF dokumenta u zajedničku mapu na Z: (backend/dokumenti-z.js → most). Ime i mapu određuje poslužitelj iz zapisa u bazi, pa se šalje tek
@@ -2305,7 +2306,7 @@ const KARTICE_MODULA = {
   transporti: { kartice: [{ key: "upiti", naziv: "Upiti za transport" }, { key: "narudzbe", naziv: "Narudžbe za transport" }] },
   kontrola: { kartice: [{ key: "maticna", naziv: "Matična knjiga" }, { key: "ugradeni", naziv: "Ugrađeni materijal" }, { key: "nesukladnosti", naziv: "Nesukladnosti" }] },
   nabava: { kartice: [{ key: "narudzbenice", naziv: "Narudžbenice" }, { key: "upiti", naziv: "Upiti materijala" }, { key: "ulazniracuni", naziv: "Ulazni računi" }, { key: "postavke", naziv: "Postavke tvrtke" }] },
-  proizvodnja: { kartice: [{ key: "tablica", naziv: "Tablica" }, { key: "gantogram", naziv: "Plan proizvodnje" }, { key: "rezanje", naziv: "Plan rezanja" }, { key: "isporuke", naziv: "Isporuke kupaonica" }] },
+  proizvodnja: { kartice: [{ key: "tablica", naziv: "Tablica" }, { key: "gantogram", naziv: "Plan proizvodnje" }, { key: "rezanje", naziv: "Plan rezanja" }, { key: "isporuke", naziv: "Isporuke kupaonica" }, { key: "obavijesti", naziv: "Obavijest o radnom vremenu" }] },
   projekti: { kartice: [{ key: "projekti", naziv: "Projekti" }, { key: "kalendar", naziv: "Kalendar isporuka" }, { key: "potvrde", naziv: "Potvrde narudžbe" }, { key: "zavrseni", naziv: "Arhivirani projekti" }] },
   ponude: { kartice: [{ key: "ponude", naziv: "Ponude" }, { key: "laser", naziv: "Ponude - Laser" }] },
   otpremnice: { kartice: [{ key: "otpremnice", naziv: "Otpremnice" }, { key: "cmr", naziv: "CMR" }, { key: "statistika", naziv: "Statistika isporuka" }] },
@@ -2335,10 +2336,16 @@ const KARTICE_MODULA = {
 
 // Dozvola za jednu karticu — po zadanom TRUE (naslijeđeno od dodjele modula), osim ako je
 // admin za tu poziciju eksplicitno postavio false. Ista logika kao dozvolaZaKarticu u server.js.
+// Kartice kojima izmjene po zadanom (dok ih admin izričito ne uključi ili isključi u Pozicijama) imaju samo navedene pozicije (po nazivu); ostale pozicije s
+// modulom karticu vide, ali je ne mijenjaju. Obavijest o radnom vremenu: modul Proizvodnja imaju i radnici (Zaposlenik, Operater na laseru), a obavijest
+// objavljuje voditelj proizvodnje. Isti popis je u backend/server.js.
+const IZMJENE_ZADANO_SAMO = { proizvodnja: { obavijesti: ["voditelj proizvodnje", "direktor", "glavni administrator", "administrator"] } };
 const dozvolaZaKarticu = (pozicija, modulKey, karticaKey) => {
   const eksplicitno = pozicija?.karticeDozvole?.[modulKey]?.[karticaKey];
+  const samo = IZMJENE_ZADANO_SAMO[modulKey]?.[karticaKey];
+  const zadanoIzmjene = !samo || samo.includes(String(pozicija?.naziv || "").trim().toLowerCase());
   // grupe: popis grupa zaposlenika čiji se podaci vide u kartici (Evidencija rada: radiona, praktikant, ostalo, kooperant); null = sve
-  return { pristup: eksplicitno?.pristup !== false, izmjene: eksplicitno?.izmjene !== false, grupe: Array.isArray(eksplicitno?.grupe) ? eksplicitno.grupe : null };
+  return { pristup: eksplicitno?.pristup !== false, izmjene: eksplicitno?.izmjene === undefined ? zadanoIzmjene : eksplicitno.izmjene !== false, grupe: Array.isArray(eksplicitno?.grupe) ? eksplicitno.grupe : null };
 };
 
 // Kvačica funkcije u Pozicijama: obične funkcije su uključene dok ih admin ne isključi; funkcija sa zadano: false mora se izričito uključiti.
@@ -3479,7 +3486,7 @@ export default function App() {
           {aktivnaStranica === "kontrola" && <KontrolaKvalitetePage db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} projektId={kkProjektId} ocistiProjekt={() => setKkProjektId(null)} />}
           {aktivnaStranica === "transporti" && <TransportiPage db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} pocetniTab={transportiTab} ocistiTab={() => setTransportiTab(null)} />}
           {aktivnaStranica === "nabava" && <NabavaPage db={db} update={update} patchUpiti={patchUpiti} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} dodajMaticne={dodajMaticne} refetchKljuc={refetchKljuc} osvjeziTroskoveRacuna={osvjeziTroskoveRacuna} />}
-          {aktivnaStranica === "proizvodnja" && <ProizvodnjaPage refetchKljuc={refetchKljuc} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} otvoriProjekt={dopusteniKljucevi.includes("projekti") ? (id) => { setOtvoriProjektId(id); setPage("projekti"); } : undefined} />}
+          {aktivnaStranica === "proizvodnja" && <ProizvodnjaPage refetchKljuc={refetchKljuc} spremiCiljano={spremiCiljano} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} otvoriProjekt={dopusteniKljucevi.includes("projekti") ? (id) => { setOtvoriProjektId(id); setPage("projekti"); } : undefined} />}
           {(aktivnaStranica === "projekti" || aktivnaStranica === "ponude") && <ProjektiPage key={aktivnaStranica} modul={aktivnaStranica} db={db} update={update} spremiNormativ={spremiNormativ} patchProjekt={patchProjekt} patchProjekti={patchProjekti} pridruziPonudu={pridruziPonudu} patchUpiti={patchUpiti} showToast={showToast} setPage={setPage} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} otvoriProjektId={otvoriProjektId} ocistiOtvoriProjekt={() => setOtvoriProjektId(null)} otvoriKvalitetu={dopusteniKljucevi.includes("kontrola") ? (id) => { setKkProjektId(id); setPage("kontrola"); } : undefined} />}
           {(aktivnaStranica === "otpremnice" || aktivnaStranica === "fakturiranje") && <FakturiranjePage key={aktivnaStranica} modul={aktivnaStranica} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} />}
           {aktivnaStranica === "partneri" && <PartneriPage db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} />}
@@ -12729,7 +12736,238 @@ function IsporukeKupaonicaView({ db, patchProjekt, mozeMijenjati = true, showToa
   );
 }
 
-function ProizvodnjaPage({ db, update, patchProjekt, showToast, mojaPozicija, mojId, otvoriProjekt, refetchKljuc }) {
+/* ============================== OBAVIJEST O RADNOM VREMENU ============================== */
+// Proizvodnja → "Obavijest o radnom vremenu": voditelj proizvodnje objavi radnu subotu (odabere koju) ili produženo radno vrijeme (od – do) i klikom
+// odabere obvezne radnike (radiona i kooperanti) ili označi "Obavezno za sve". Iz obavijesti se izrađuje PDF za oglasnu ploču, istog izgleda kao
+// dosadašnji Word predložak. Sprema se ciljano (spremiCiljano → PUT /api/obavijestiRadnogVremena/patch); poslužitelj ponavlja provjere i bilježi tko je izradio.
+const praznaObavijest = (danas) => ({ id: null, vrsta: "subota", datum: sljedeceSubote(danas, 1)[0] || "", od: danas, do: danas, radnoVrijeme: "", napomena: "", obavezniSvi: false, zaposlenici: [] });
+
+function ObavijestiRadnogVremenaView({ db, spremiCiljano, mozeMijenjati, showToast }) {
+  const danas = todayISO();
+  const [forma, setForma] = useState(null);
+  const [brisanje, setBrisanje] = useState(null);
+  const [prikaziProsle, setPrikaziProsle] = useState(false);
+  const [radi, setRadi] = useState(false);
+  const sve = useMemo(() => poredajObavijesti(db.obavijestiRadnogVremena || []), [db.obavijestiRadnogVremena]);
+  const nadolazece = sve.filter((o) => !jeProsla(o, danas));
+  const prosle = sve.filter((o) => jeProsla(o, danas));
+  const imeZaposlenika = (id) => { const z = (db.zaposlenici || []).find((x) => x.id === id); return z ? `${z.ime} ${z.prezime}` : ""; };
+
+  const pdf = async (o) => {
+    try {
+      const { napraviPdfObavijestiRadnogVremena } = await import("./pdfObavijestiRadnogVremena.js");
+      const bajtovi = await napraviPdfObavijestiRadnogVremena({
+        ...naslovObavijesti(o), radnoVrijeme: o.radnoVrijeme, napomena: o.napomena, obavezniSvi: !!o.obavezniSvi, imena: imenaObveznih(o, db.zaposlenici),
+        logo: await ucitajLogoZaPdf(), tvrtka: db.postavkeTvrtke || {}, izdao: imeZaposlenika(o.izradioId), izdano: o.izradeno ? fmtDate(o.izradeno) : "",
+      });
+      preuzmiDatoteku(new Blob([bajtovi], { type: "application/pdf" }), nazivPdfObavijesti(o));
+    } catch (e) {
+      console.error(e);
+      showToast("PDF nije izrađen — pokušajte ponovno.");
+    }
+  };
+  const spremi = async (zapis, uPdf) => {
+    const greska = provjeriObavijest(zapis);
+    if (greska) { showToast(greska); return; }
+    const novi = {
+      id: zapis.id || uid("orv"), vrsta: zapis.vrsta, radnoVrijeme: zapis.radnoVrijeme || "", napomena: zapis.napomena || "", obavezniSvi: !!zapis.obavezniSvi,
+      zaposlenici: zapis.obavezniSvi ? [] : zapis.zaposlenici,
+      ...(zapis.vrsta === "subota" ? { datum: zapis.datum, od: "", do: "" } : { datum: "", od: zapis.od, do: zapis.do }),
+    };
+    setRadi(true);
+    const r = await spremiCiljano("obavijestiRadnogVremena", [novi]);
+    setRadi(false);
+    if (!r.ok) { showToast(r.greska, 9000); return; }
+    setForma(null);
+    showToast("Obavijest spremljena.");
+    if (uPdf) pdf((r.popis || []).find((o) => o.id === novi.id) || novi);
+  };
+  const obrisi = async (o) => {
+    const r = await spremiCiljano("obavijestiRadnogVremena", [], [o.id]);
+    setBrisanje(null);
+    if (r.ok) showToast("Obavijest obrisana."); else showToast(r.greska, 9000);
+  };
+
+  const tablica = (lista) => (
+    <table className="erp-table">
+      <thead><tr><th style={{ width: 190 }}>Obavijest</th><th style={{ width: 210 }}>Datum</th><th style={{ width: 130 }}>Radno vrijeme</th><th>Obavezni</th><th style={{ width: 150 }}>Izradio</th><th style={{ width: 210 }}></th></tr></thead>
+      <tbody>
+        {lista.map((o) => {
+          const imena = imenaObveznih(o, db.zaposlenici);
+          return (
+            <tr key={o.id}>
+              <td style={{ fontWeight: 600 }}>{VRSTE_OBAVIJESTI[o.vrsta]}</td>
+              <td className="f-mono">{naslovObavijesti(o).datumi}</td>
+              <td>{o.radnoVrijeme || "—"}</td>
+              <td style={{ fontSize: 12.5 }}>
+                {o.obavezniSvi ? <span className="badge badge-warning">Obavezno za sve</span>
+                  : <span title={imena.join(", ")}>{imena.length} {mnoz(imena.length, "radnik", "radnika", "radnika")}: <span style={{ color: "var(--ink-soft)" }}>{imena.slice(0, 6).join(", ")}{imena.length > 6 ? ", …" : ""}</span></span>}
+                {o.napomena && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 2 }}>{o.napomena}</div>}
+              </td>
+              <td style={{ fontSize: 12 }}>{imeZaposlenika(o.izradioId) || "—"}<div style={{ color: "var(--ink-faint)", fontSize: 11 }}>{o.izradeno ? fmtDate(o.izradeno) : ""}</div></td>
+              <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                <Btn size="sm" icon={FileText} onClick={() => pdf(o)}>PDF</Btn>{" "}
+                {mozeMijenjati && <><Btn size="sm" icon={Pencil} onClick={() => setForma({ ...praznaObavijest(danas), ...o, zaposlenici: [...(o.zaposlenici || [])] })}>Uredi</Btn>{" "}
+                  <button className="btn btn-icon btn-ghost" title="Obriši" onClick={() => setBrisanje(o)}><Trash2 size={14} /></button></>}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 12, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 12.5, color: "var(--ink-soft)", maxWidth: 760 }}>
+          Radna subota ili produženo radno vrijeme s popisom radnika koji su obvezni doći (radiona i kooperanti) ili „Obavezno za sve”. PDF je za oglasnu ploču.
+        </div>
+        {mozeMijenjati && <Btn variant="primary" icon={Plus} onClick={() => setForma(praznaObavijest(danas))}>Nova obavijest</Btn>}
+      </div>
+      <div className="card" style={{ padding: 0, overflowX: "auto" }}>
+        {nadolazece.length ? tablica(nadolazece) : <div style={{ padding: 18, fontSize: 13, color: "var(--ink-soft)" }}>Nema nadolazećih obavijesti o radnom vremenu.</div>}
+      </div>
+      {prosle.length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <Btn size="sm" icon={prikaziProsle ? ChevronUp : ChevronDown} onClick={() => setPrikaziProsle(!prikaziProsle)}>Prošle obavijesti ({prosle.length})</Btn>
+          {prikaziProsle && <div className="card" style={{ padding: 0, overflowX: "auto", marginTop: 8 }}>{tablica(prosle)}</div>}
+        </div>
+      )}
+      {forma && <ObavijestRadnogVremenaModal db={db} pocetna={forma} radi={radi} onSpremi={spremi} onClose={() => setForma(null)} />}
+      {brisanje && <ConfirmDelete label={kratkiOpis(brisanje)} onCancel={() => setBrisanje(null)} onConfirm={() => obrisi(brisanje)} />}
+    </div>
+  );
+}
+
+function ObavijestRadnogVremenaModal({ db, pocetna, radi, onSpremi, onClose }) {
+  const [f, setF] = useState(pocetna);
+  const postavi = (polja) => setF((s) => ({ ...s, ...polja }));
+  const danas = todayISO();
+  const subote = useMemo(() => {
+    const brze = sljedeceSubote(danas, 8);
+    return f.datum && jeSubota(f.datum) && !brze.includes(f.datum) ? [f.datum, ...brze].sort() : brze;
+  }, [danas, f.datum]);
+  const imePrezime = (z) => `${z.prezime || ""} ${z.ime || ""}`.trim();
+  const poGrupi = useMemo(() => {
+    const aktivni = (db.zaposlenici || []).filter((z) => z.status === "Aktivan").sort((a, b) => imePrezime(a).localeCompare(imePrezime(b), "hr"));
+    return {
+      radiona: aktivni.filter((z) => grupaEvidencije(z, db.pozicijeZaposlenika) === "radiona"),
+      kooperant: aktivni.filter((z) => grupaEvidencije(z, db.pozicijeZaposlenika) === "kooperant"),
+    };
+  }, [db.zaposlenici, db.pozicijeZaposlenika]);
+  const odabrani = new Set(f.zaposlenici || []);
+  const prebaci = (id) => postavi({ zaposlenici: odabrani.has(id) ? f.zaposlenici.filter((x) => x !== id) : [...(f.zaposlenici || []), id] });
+  const oznaciGrupu = (lista, sve) => {
+    const ids = lista.map((z) => z.id);
+    postavi({ zaposlenici: sve ? [...new Set([...(f.zaposlenici || []), ...ids])] : (f.zaposlenici || []).filter((x) => !ids.includes(x)) });
+  };
+  const imenaOdabranih = imenaObveznih(f, db.zaposlenici);
+  const greska = provjeriObavijest(f);
+  const opis = naslovObavijesti(f);
+  const cip = (aktivan) => ({
+    border: `1px solid ${aktivan ? "var(--steel)" : "var(--line-strong)"}`, background: aktivan ? "var(--steel)" : "var(--surface)", color: aktivan ? "#fff" : "var(--ink)",
+    borderRadius: 16, padding: "5px 11px", fontSize: 12.5, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5, fontFamily: "inherit",
+  });
+  const skupina = (naslov, lista) => (
+    <div style={{ flex: "1 1 300px", minWidth: 260 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+        <span style={{ fontWeight: 600, fontSize: 13 }}>{naslov} <span style={{ color: "var(--ink-faint)", fontWeight: 400 }}>({lista.filter((z) => odabrani.has(z.id)).length}/{lista.length})</span></span>
+        {lista.length > 0 && <span style={{ display: "flex", gap: 6 }}>
+          <Btn size="sm" onClick={() => oznaciGrupu(lista, true)}>Označi sve</Btn>
+          <Btn size="sm" onClick={() => oznaciGrupu(lista, false)}>Odznači</Btn>
+        </span>}
+      </div>
+      {lista.length === 0 ? <div style={{ fontSize: 12, color: "var(--ink-faint)" }}>Nema aktivnih zaposlenika u ovoj skupini.</div> : (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {lista.map((z) => (
+            <button key={z.id} type="button" style={cip(odabrani.has(z.id))} onClick={() => prebaci(z.id)}>
+              {odabrani.has(z.id) && <CheckCircle2 size={13} />}{imePrezime(z)}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <Modal title={f.id ? "Uredi obavijest o radnom vremenu" : "Nova obavijest o radnom vremenu"} onClose={onClose} xwide footer={
+      <>
+        {greska && <span style={{ fontSize: 12, color: "var(--rust)", marginRight: "auto" }}>{greska}</span>}
+        <Btn variant="ghost" onClick={onClose}>Odustani</Btn>
+        <Btn variant="ghost" icon={Save} disabled={radi || !!greska} onClick={() => onSpremi(f, false)}>Spremi</Btn>
+        <Btn variant="primary" icon={FileText} disabled={radi || !!greska} onClick={() => onSpremi(f, true)}>{radi ? "Spremam…" : "Spremi i PDF"}</Btn>
+      </>
+    }>
+      <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+        {Object.entries(VRSTE_OBAVIJESTI).map(([k, naziv]) => (
+          <Btn key={k} variant={f.vrsta === k ? "primary" : "ghost"} icon={k === "subota" ? CalendarRange : Clock} onClick={() => postavi({ vrsta: k })}>{naziv}</Btn>
+        ))}
+      </div>
+
+      {f.vrsta === "subota" ? (
+        <Field label="Koja subota">
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+            {subote.map((d) => (
+              <button key={d} type="button" style={cip(f.datum === d)} onClick={() => postavi({ datum: d })}>{datumObavijesti(d)}</button>
+            ))}
+            <span style={{ fontSize: 12, color: "var(--ink-faint)", margin: "0 4px 0 8px" }}>ili</span>
+            <input type="date" className="input" style={{ width: 160 }} value={f.datum || ""} onChange={(e) => postavi({ datum: e.target.value })} />
+          </div>
+          {f.datum && !jeSubota(f.datum) && <div style={{ fontSize: 12, color: "var(--rust)", marginTop: 4 }}>Odabrani datum nije subota.</div>}
+        </Field>
+      ) : (
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+          <Field label="Od"><input type="date" className="input" style={{ width: 170 }} value={f.od || ""} onChange={(e) => postavi({ od: e.target.value, ...(f.do && e.target.value > f.do ? { do: e.target.value } : {}) })} /></Field>
+          <Field label="Do"><input type="date" className="input" style={{ width: 170 }} value={f.do || ""} min={f.od || undefined} onChange={(e) => postavi({ do: e.target.value })} /></Field>
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+        <div style={{ flex: "0 1 260px" }}>
+          <Field label="Radno vrijeme (neobavezno)"><input className="input" value={f.radnoVrijeme || ""} maxLength={80} placeholder={f.vrsta === "subota" ? "npr. 07:00 – 13:00" : "npr. 06:00 – 17:00"} onChange={(e) => postavi({ radnoVrijeme: e.target.value })} /></Field>
+        </div>
+        <div style={{ flex: "1 1 340px" }}>
+          <Field label="Napomena na obavijesti (neobavezno)"><input className="input" value={f.napomena || ""} maxLength={600} onChange={(e) => postavi({ napomena: e.target.value })} /></Field>
+        </div>
+      </div>
+
+      <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 14, cursor: "pointer", padding: "8px 12px", border: `1px solid ${f.obavezniSvi ? "var(--accent)" : "var(--line-strong)"}`, background: f.obavezniSvi ? "#FFF6D6" : "var(--surface)", borderRadius: 6, marginBottom: 14 }}>
+        <input type="checkbox" checked={!!f.obavezniSvi} onChange={(e) => postavi({ obavezniSvi: e.target.checked })} />
+        Obavezno za sve
+      </label>
+
+      {f.obavezniSvi ? (
+        <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 6 }}>Na obavijesti piše „OBAVEZNO ZA SVE ZAPOSLENIKE” umjesto popisa imena.</div>
+      ) : (
+        <>
+          <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 8 }}>Kliknite zaposlenike koji su obvezni doći — pojavit će se na obavijesti.</div>
+          <div style={{ display: "flex", gap: 20, flexWrap: "wrap", marginBottom: 16 }}>
+            {skupina("Radiona", poGrupi.radiona)}
+            {skupina("Kooperanti", poGrupi.kooperant)}
+          </div>
+          <div style={{ borderTop: "1px solid var(--line)", paddingTop: 12 }}>
+            <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8 }}>
+              Obavezni — {opis.datumi || "…"} {opis.opis.toLowerCase()} <span style={{ color: "var(--ink-faint)", fontWeight: 400 }}>({imenaOdabranih.length})</span>
+            </div>
+            {imenaOdabranih.length === 0 ? <div style={{ fontSize: 12.5, color: "var(--ink-faint)" }}>Još nitko nije odabran.</div> : (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: "4px 14px" }}>
+                {(f.zaposlenici || []).map((id) => (db.zaposlenici || []).find((z) => z.id === id)).filter(Boolean).sort((a, b) => imePrezime(a).localeCompare(imePrezime(b), "hr")).map((z) => (
+                  <div key={z.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                    <button type="button" className="btn btn-icon btn-ghost" title="Makni s popisa" onClick={() => prebaci(z.id)} style={{ padding: 2 }}><X size={13} /></button>
+                    {imePrezime(z)}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}
+
+function ProizvodnjaPage({ db, update, patchProjekt, showToast, mojaPozicija, mojId, otvoriProjekt, refetchKljuc, spremiCiljano }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "proizvodnja");
   const [prikaz, setPrikaz] = useState(dozvKartice[0]?.key || "tablica");
   useEffect(() => { if (!dozvKartice.some((k) => k.key === prikaz)) setPrikaz(dozvKartice[0]?.key || "tablica"); }, [dozvKartice, prikaz]);
@@ -12737,6 +12975,7 @@ function ProizvodnjaPage({ db, update, patchProjekt, showToast, mojaPozicija, mo
   const mozeIzdatnice = dozvolaZaKarticu(mojaPozicija, "skladiste", "izdatnice").izmjene;
   const mozeIsporuke = dozvolaZaKarticu(mojaPozicija, "proizvodnja", "isporuke").izmjene;
   const mozePlan = dozvolaZaKarticu(mojaPozicija, "proizvodnja", "gantogram").izmjene;
+  const mozeObavijesti = dozvolaZaKarticu(mojaPozicija, "proizvodnja", "obavijesti").izmjene;
   const [modal, setModal] = useState(null);
   const [del, setDel] = useState(null);
   const [izdatnicaModal, setIzdatnicaModal] = useState(false);
@@ -12807,11 +13046,13 @@ function ProizvodnjaPage({ db, update, patchProjekt, showToast, mojaPozicija, mo
         {dozvKartice.some((k) => k.key === "gantogram") && <div className={`nav-tab ${prikaz === "gantogram" ? "active" : ""}`} onClick={() => setPrikaz("gantogram")}><CalendarRange size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Plan proizvodnje</div>}
         {dozvKartice.some((k) => k.key === "rezanje") && <div className={`nav-tab ${prikaz === "rezanje" ? "active" : ""}`} onClick={() => setPrikaz("rezanje")}>Plan rezanja</div>}
         {dozvKartice.some((k) => k.key === "isporuke") && <div className={`nav-tab ${prikaz === "isporuke" ? "active" : ""}`} onClick={() => setPrikaz("isporuke")}><PackageCheck size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Isporuke kupaonica</div>}
+        {dozvKartice.some((k) => k.key === "obavijesti") && <div className={`nav-tab ${prikaz === "obavijesti" ? "active" : ""}`} onClick={() => setPrikaz("obavijesti")}><Bell size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Obavijest o radnom vremenu</div>}
       </div>
 
       {prikaz === "gantogram" && <PlanProizvodnjeView db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozePlan} otvoriProjekt={otvoriProjekt} />}
       {prikaz === "rezanje" && <PlanRezanjaView db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} refetchKljuc={refetchKljuc} />}
       {prikaz === "isporuke" && <IsporukeKupaonicaView db={db} patchProjekt={patchProjekt} mozeMijenjati={mozeIsporuke} showToast={showToast} refetchKljuc={refetchKljuc} />}
+      {prikaz === "obavijesti" && <ObavijestiRadnogVremenaView db={db} spremiCiljano={spremiCiljano} mozeMijenjati={mozeObavijesti} showToast={showToast} />}
 
       {prikaz === "tablica" && (
       <EntityPage
