@@ -50,7 +50,16 @@ export async function obradi(zadatak, okolina) {
     poruke.push(`UPOZORENJE: ${upozorenje}`);
   }
 
-  const ishod = await izradi(racun, { prodavatelj: okolina.postavke.prodavatelj, eAdresa: zadatak.eAdresa, referenca: zadatak.referenca, sifra: zadatak.sifra, kumulativ: cfg });
+  // Obračun iz ERP-a za ovaj račun (broj narudžbe kupca, potvrda Bauleitunga, Aufmaß- i Abrechnungsblatt) — vidi backend/obracun.js. Ako ga nema
+  // ili ERP nije dostupan, XRechnung se izrađuje kao dosad, bez tih priloga.
+  let obracun = null;
+  if (okolina.dohvatiObracun) {
+    try {
+      obracun = await okolina.dohvatiObracun(zadatak.sifra, racun.broj);
+      if (!obracun) poruke.push(`U obračunu ERP-a nema fakturiranog lista s računom ${racun.broj} — XRechnung je bez Aufmaß/Abrechnung priloga.`);
+    } catch (e) { poruke.push(`Obračun iz ERP-a nije dohvaćen (${e.message}) — XRechnung je bez Aufmaß/Abrechnung priloga.`); }
+  }
+  const ishod = await izradi(racun, { prodavatelj: okolina.postavke.prodavatelj, eAdresa: zadatak.eAdresa, referenca: zadatak.referenca, sifra: zadatak.sifra, kumulativ: cfg, obracun });
   poruke.push(...ishod.poruke);
 
   // Provjera se radi u privremenoj mapi; u mapu računa ide samo gotov rezultat.

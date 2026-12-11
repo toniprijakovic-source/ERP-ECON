@@ -58,10 +58,32 @@ await odbij({ kupac: { ...racun.kupac, drzava: "US" } }, /izvan EU/, "Kupac izva
 await odbij({ linije: racun.linije.map((l) => ({ ...l, porez: "S", postotak: 25 })) }, /PDV/, "Račun s PDV-om");
 try { await izradi(racun, { ...ctx, eAdresa: "", kumulativ: null }); provjeri(false, "Bez e-adrese: trebalo je odbiti"); } catch (e) { provjeri(/e-adres/.test(e.message), "Bez e-adrese: odbijeno"); }
 
+// 3b) Račun iz obračuna ERP-a (pravila kupaca od 2027.): broj narudžbe kupca (BT-13), napomena o potvrdi Bauleitunga, potvrda i obračunski listovi
+// kao prilozi. Izmišljeni PDF-ovi i slika.
+const malPdf = async (tekst) => { const d = await PDFDocument.create(); d.addPage([200, 100]).drawText(tekst, { x: 10, y: 50, size: 10 }); return Buffer.from(await d.save()); };
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==", "base64");
+const obracunCtx = {
+  auftragsNr: "4500123456", list: { rb: 3, potvrdio: "Hr. Muster (Bauleitung)", datumPotvrde: "2026-12-05" },
+  prilozi: [
+    { vrsta: "potpisano", naziv: "potvrda.png", mime: "image/png", bajtovi: png },
+    { vrsta: "aufmass", naziv: "RN 170-208 Aufmaßblatt III.pdf", mime: "application/pdf", bajtovi: await malPdf("Aufmass III") },
+    { vrsta: "abrechnung", naziv: "RN 170-208 Abrechnungsblatt III.pdf", mime: "application/pdf", bajtovi: await malPdf("Abrechnung III") },
+    { vrsta: "abrechnung", naziv: "zlo.exe", mime: "application/x-msdownload", bajtovi: Buffer.from("MZ") },
+  ],
+};
+const sObracunom = await izradi(racun, { ...ctx, kumulativ: { ...cfg, racuni: cfg.racuni.filter((r) => r.broj !== "13/1/8") }, obracun: obracunCtx });
+provjeri(sObracunom.xml.includes("<cac:OrderReference><cbc:ID>4500123456</cbc:ID></cac:OrderReference>"), "Obračun: broj narudžbe kupca u OrderReference (BT-13)");
+provjeri(sObracunom.xml.indexOf("<cac:OrderReference>") < sObracunom.xml.indexOf("<cac:BillingReference>") && sObracunom.xml.indexOf("<cbc:BuyerReference>") < sObracunom.xml.indexOf("<cac:OrderReference>"), "Obračun: OrderReference na mjestu po UBL redoslijedu");
+provjeri((sObracunom.xml.match(/<cac:AdditionalDocumentReference>/g) || []).length === 4, "Obračun: Zahlungsspezifikation + potvrda + Aufmaß + Abrechnung (nedopušteni tip izostavljen)");
+provjeri(sObracunom.xml.includes('mimeCode="image/png" filename="potvrda.png"') && sObracunom.xml.includes("Abrechnungsblatt (Abrechnung 3) zur Rechnung 13/1/8") && !sObracunom.xml.includes("zlo.exe"), "Obračun: prilozi s opisom i nazivom datoteke");
+provjeri(sObracunom.xml.includes("Leistung mit der Bauleitung abgestimmt: Hr. Muster (Bauleitung) am 05.12.2026."), "Obračun: napomena o potvrdi Bauleitunga");
+provjeri(sObracunom.poruke.some((p) => /broj narudžbe kupca 4500123456/.test(p)), "Obračun: poruka za korisnika");
+provjeri(!(await izradi(racun, { ...ctx, kumulativ: null })).xml.includes("OrderReference"), "Bez obračuna: XRechnung kao dosad (bez OrderReference)");
+
 // 4) Službena provjera (preskače se ako nema Jave u mapi alati)
 const java = fs.readdirSync(path.join(mapa, "alati", "java")).map((d) => path.join(mapa, "alati", "java", d, "bin", "java.exe")).find((p) => fs.existsSync(p));
 if (java) {
-  for (const [naziv, ishod] of [["Abschlag", abschlag], ["Abschlag 288", abschlag288], ["Običan", obican]]) {
+  for (const [naziv, ishod] of [["Abschlag", abschlag], ["Abschlag 288", abschlag288], ["Običan", obican], ["S obračunom", sObracunom]]) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "econ-test-"));
     const xmlP = path.join(tmp, `XRechnung_test_${naziv.replace(/\s+/g, "-")}.xml`);
     fs.writeFileSync(xmlP, ishod.xml, "utf8");

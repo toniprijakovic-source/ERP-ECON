@@ -101,6 +101,15 @@ async function apiBajtovi(ruta) {
   return Buffer.from(await res.arrayBuffer());
 }
 
+// Obračun iz ERP-a za račun (fakturirani obračunski list s tim brojem): broj narudžbe kupca, potvrda Bauleitunga i prilozi (bajtovi) za XRechnung.
+async function dohvatiObracun(sifra, broj) {
+  const r = await api("GET", `/api/most/obracun/racun?sifra=${encodeURIComponent(sifra)}&broj=${encodeURIComponent(broj)}`);
+  if (!r?.nadjeno) return null;
+  const prilozi = [];
+  for (const p of r.prilozi || []) prilozi.push({ ...p, bajtovi: await apiBajtovi(`/api/most/obracun/prilog/${encodeURIComponent(p.id)}`) });
+  return { auftragsNr: r.auftragsNr || "", list: r.list || {}, prilozi };
+}
+
 async function obradiZadatak(z) {
   const vrsta = z.vrsta || "xrechnung";
   log(`Zadatak ${z.id.slice(0, 8)}: ${z.sifra} (${vrsta})${okolina.probno ? " [PROBNO — ništa se ne piše na Z:]" : ""}`);
@@ -110,7 +119,7 @@ async function obradiZadatak(z) {
       : vrsta === "kumulativ-spremi" ? await spremiKumulativ(z, okolina)
       : vrsta === "xrechnung-popis" ? await popisXRechnunga(z, okolina)
       : vrsta === "xrechnung-obrisi" ? await obrisiXRechnung(z, okolina)
-      : await obradi(z, okolina);
+      : await obradi(z, { ...okolina, dohvatiObracun });
   } catch (e) {
     if (!(e instanceof Greska)) console.error(e);
     rezultat = { status: "Greška", poruke: [e instanceof Greska ? e.message : `Neočekivana greška: ${e.message}`] };

@@ -155,7 +155,9 @@ async function napraviPdf({ k, cfg, racun, razdoblje, projektBr }) {
 }
 
 // ---------- 3. Izrada XRechnunga ----------
-// ctx: { prodavatelj: {telefon, bic}, eAdresa, referenca, sifra, kumulativ: cfg|null }
+// ctx: { prodavatelj: {telefon, bic}, eAdresa, referenca, sifra, kumulativ: cfg|null, obracun: null | { auftragsNr, list: { rb, potvrdio, datumPotvrde },
+//        prilozi: [{ vrsta: "potpisano"|"aufmass"|"abrechnung", naziv, mime, bajtovi }] } } — obračun iz ERP-a (fakturirani list s ovim računom):
+//        broj narudžbe kupca ide u OrderReference (BT-13), potvrda Bauleitunga u napomenu, a potvrda, Aufmaß- i Abrechnungsblatt kao prilozi (BG-24).
 // Vraća { xml, pdfBytes, pdfNaziv, sazetak, kontrole, poruke }.
 export async function izradi(racun, ctx) {
   const poruke = [], kontrole = [];
@@ -202,6 +204,13 @@ export async function izradi(racun, ctx) {
     pdfBytes = Buffer.from(racun.pdfPrilog.bazaPodataka, "base64");
     pdfNaziv = racun.pdfPrilog.naziv;
   }
+  // Obračun iz ERP-a: kupci od 2027. traže račun usuglašen s Bauleitungom i provjerljiv (prüffähig) — potvrda i obračunski listovi idu uz račun.
+  const ob = ctx.obracun || null;
+  const MIME_PRILOGA = ["application/pdf", "image/jpeg", "image/png"];
+  const opisPriloga = { potpisano: "Bestätigung der Bauleitung", aufmass: "Aufmaßblatt", abrechnung: "Abrechnungsblatt" };
+  const priloziObracuna = (ob?.prilozi || []).filter((p) => p?.bajtovi?.length && MIME_PRILOGA.includes(p.mime));
+  if (ob?.list?.potvrdio) napomena = [napomena, `Leistung mit der Bauleitung abgestimmt: ${ob.list.potvrdio}${ob.list.datumPotvrde ? ` am ${datumDe(ob.list.datumPotvrde)}` : ""}.`].filter(Boolean).join("\n");
+  if (ob) poruke.push(`Iz obračuna ERP-a (list ${ob.list?.rb ?? "?"}): ${ob.auftragsNr ? `broj narudžbe kupca ${ob.auftragsNr}` : "bez broja narudžbe kupca (Auftrags-Nr. u zaglavlju obračuna)"}; prilozi: ${priloziObracuna.map((p) => opisPriloga[p.vrsta] || p.naziv).join(", ") || "nema"}${ob.list?.potvrdio ? "" : "; potvrda Bauleitunga nije upisana"}.`);
   const prepaid = abschlag ? k.avansOvajRacun : racun.unaprijedPlaceno;
   const zaPlatiti = r2(razdoblje - prepaid);
   if (!abschlag && racun.zaPlatitiKonplast != null && Math.abs(racun.zaPlatitiKonplast - zaPlatiti) > 0.005) poruke.push(`Iznos za platiti (${iznosDe(zaPlatiti)}) razlikuje se od Konplastovog (${iznosDe(racun.zaPlatitiKonplast)}).`);
@@ -217,6 +226,21 @@ export async function izradi(racun, ctx) {
     <cbc:DocumentDescription>${x(abschlag ? `Zahlungsspezifikation (kumulierte Abrechnung) zur Rechnung ${racun.broj}` : `Rechnung ${racun.broj} (PDF)`)}</cbc:DocumentDescription>
     <cac:Attachment><cbc:EmbeddedDocumentBinaryObject mimeCode="${x(abschlag ? "application/pdf" : racun.pdfPrilog.mime)}" filename="${x(pdfNaziv)}">${Buffer.from(pdfBytes).toString("base64")}</cbc:EmbeddedDocumentBinaryObject></cac:Attachment>
   </cac:AdditionalDocumentReference>` : "";
+  const nazivi = new Set([pdfNaziv]);
+  const priloziObracunaXml = priloziObracuna.map((p, i) => {
+    let naziv = String(p.naziv || `${p.vrsta}-${i + 1}`).replace(/[\\/:*?"<>|]+/g, "-");
+    while (nazivi.has(naziv)) naziv = `${i + 1}-${naziv}`;
+    nazivi.add(naziv);
+    const opis = `${opisPriloga[p.vrsta] || "Anlage"}${ob.list?.rb ? ` (Abrechnung ${ob.list.rb})` : ""} zur Rechnung ${racun.broj}`;
+    return `
+  <cac:AdditionalDocumentReference>
+    <cbc:ID>${x(`${p.vrsta || "Anlage"}-${i + 1}`)}</cbc:ID>
+    <cbc:DocumentDescription>${x(opis)}</cbc:DocumentDescription>
+    <cac:Attachment><cbc:EmbeddedDocumentBinaryObject mimeCode="${x(p.mime)}" filename="${x(naziv)}">${Buffer.from(p.bajtovi).toString("base64")}</cbc:EmbeddedDocumentBinaryObject></cac:Attachment>
+  </cac:AdditionalDocumentReference>`;
+  }).join("");
+  const narudzbaXml = ob?.auftragsNr ? `
+  <cac:OrderReference><cbc:ID>${x(ob.auftragsNr)}</cbc:ID></cac:OrderReference>` : "";
   const linijeXml = racun.linije.map((l, i) => `
   <cac:InvoiceLine>
     <cbc:ID>${x(l.id || i + 1)}</cbc:ID>
@@ -241,7 +265,7 @@ export async function izradi(racun, ctx) {
   <cbc:InvoiceTypeCode>${racun.tip}</cbc:InvoiceTypeCode>${napomena ? `
   <cbc:Note>${x(napomena)}</cbc:Note>` : ""}
   <cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>
-  <cbc:BuyerReference>${x(referenca)}</cbc:BuyerReference>${refs}${prilogXml}
+  <cbc:BuyerReference>${x(referenca)}</cbc:BuyerReference>${narudzbaXml}${refs}${prilogXml}${priloziObracunaXml}
   <cac:ProjectReference><cbc:ID>${x(projektBr)}</cbc:ID></cac:ProjectReference>
   <cac:AccountingSupplierParty><cac:Party>
     <cbc:EndpointID schemeID="EM">${x(pr.email)}</cbc:EndpointID>
