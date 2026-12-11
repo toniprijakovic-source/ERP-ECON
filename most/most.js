@@ -107,7 +107,7 @@ async function dohvatiObracun(sifra, broj) {
   if (!r?.nadjeno) return null;
   const prilozi = [];
   for (const p of r.prilozi || []) prilozi.push({ ...p, bajtovi: await apiBajtovi(`/api/most/obracun/prilog/${encodeURIComponent(p.id)}`) });
-  return { auftragsNr: r.auftragsNr || "", list: r.list || {}, prilozi };
+  return { auftragsNr: r.auftragsNr || "", list: r.list || {}, vorauszahlung: r.vorauszahlung || null, gesamtauftrag: Number(r.gesamtauftrag) || 0, prilozi };
 }
 
 async function obradiZadatak(z) {

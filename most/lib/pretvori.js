@@ -166,7 +166,10 @@ export async function izradi(racun, ctx) {
   if (!racun.linije.length) throw new Greska("Račun nema nijednu stavku.");
   if (racun.imaPopustNaRacunu || racun.linije.some((l) => l.imaPopust)) throw new Greska("Popusti/rabati na računu još nisu podržani.");
   if (racun.valuta !== "EUR") throw new Greska(`Valuta ${racun.valuta} nije podržana (samo EUR).`);
-  if (!["380", "384"].includes(racun.tip)) throw new Greska(`Vrsta dokumenta ${racun.tip} nije podržana (samo račun 380).`);
+  if (!["380", "384", "386"].includes(racun.tip)) throw new Greska(`Vrsta dokumenta ${racun.tip} nije podržana (račun 380 ili avansni račun 386).`);
+  // A-Konto (avansni) račun: Konplast ga zapisuje kao već plaćen (PrepaidAmount = iznos, za platiti 0 — hrvatski račun za predujam), a njemački
+  // kupac po A-Konto Rechnungu tek plaća: u XRechnungu (Vorauszahlungsrechnung, 386) za platiti je puni iznos, bez kumulativa.
+  const jeAkonto = racun.tip === "386";
   if (!racun.kupac.drzava || racun.kupac.drzava === "HR") throw new Greska("Kupac je u Hrvatskoj — domaće račune šalje Konplast (eRačun), ne XRechnung.");
   if (!EU.has(racun.kupac.drzava)) throw new Greska(`Kupac je izvan EU (${racun.kupac.drzava}) — ovaj alat podržava samo isporuke u EU.`);
   if (racun.linije.some((l) => !["E", "K"].includes(l.porez) || l.postotak !== 0)) throw new Greska("Račun ima obračunat PDV — podržane su samo isporuke u EU bez PDV-a.");
@@ -180,7 +183,7 @@ export async function izradi(racun, ctx) {
   // Projektni/narudžbeni broj kupca s računa: "Projekt-Nr.: ..." ili "Auftragsnummer.: ..." (B&O ga na nekim projektima piše tako).
   const projektBr = (racun.napomena.match(/(?:Projekt-Nr|Auftragsnummer|Auftrags-Nr)\.*:\s*(\S+)/i) || [])[1] || ctx.sifra;
   const referenca = ctx.referenca || projektBr;
-  const abschlag = !!ctx.kumulativ;
+  const abschlag = !!ctx.kumulativ && !jeAkonto;
   let k = null, cfg = null, pdfBytes = null, pdfNaziv = "", napomena = racun.napomena;
 
   for (const l of racun.linije) {
@@ -200,20 +203,33 @@ export async function izradi(racun, ctx) {
       `Anrechnung der Vorauszahlung${aconto ? ` (A-Konto-Rechnung Nr. ${aconto.broj} vom ${datumDe(aconto.datum)})` : ""} anteilig: ${iznosDe(k.avansOvajRacun)}`,
       "Details siehe Anlage Zahlungsspezifikation.",
     ].join("\n");
+  } else if (jeAkonto && (ctx.obracun?.prilozi || []).some((p) => p.vrsta === "akonto" && p.bajtovi?.length)) {
+    // Njemački A-Konto Rechnung iz ERP-a umjesto Konplastovog hrvatskog ispisa.
+    const p = ctx.obracun.prilozi.find((x) => x.vrsta === "akonto" && x.bajtovi?.length);
+    pdfBytes = Buffer.from(p.bajtovi);
+    pdfNaziv = p.naziv || `A-Konto-Rechnung_${racun.broj.replace(/\//g, "-")}.pdf`;
   } else if (racun.pdfPrilog) {
     pdfBytes = Buffer.from(racun.pdfPrilog.bazaPodataka, "base64");
     pdfNaziv = racun.pdfPrilog.naziv;
+  }
+  // Vrsta priloženog PDF-a: tablica kumulativa i ERP-ov A-Konto su PDF; inače ono što je Konplast ugradio u XML.
+  const akontoIzErpa = jeAkonto && (ctx.obracun?.prilozi || []).some((p) => p.vrsta === "akonto" && p.bajtovi?.length);
+  const pdfMime = abschlag || akontoIzErpa || !racun.pdfPrilog ? "application/pdf" : racun.pdfPrilog.mime || "application/pdf";
+  if (jeAkonto) {
+    const v = ctx.obracun?.vorauszahlung;
+    napomena = [`A-Konto-Rechnung (Vorauszahlung)${v?.postotak ? ` ${String(v.postotak).replace(".", ",")} %` : ""}${v?.osnovica ? ` von ${iznosDe(v.osnovica)} €` : ""}`, napomena].filter(Boolean).join("\n");
+    if (racun.unaprijedPlaceno > 0) poruke.push(`Konplast avansni račun zapisuje kao već plaćen (${iznosDe(racun.unaprijedPlaceno)}) — u XRechnungu kupac plaća puni iznos avansa (${iznosDe(razdoblje)}).`);
   }
   // Obračun iz ERP-a: kupci od 2027. traže račun usuglašen s Bauleitungom i provjerljiv (prüffähig) — potvrda i obračunski listovi idu uz račun.
   const ob = ctx.obracun || null;
   const MIME_PRILOGA = ["application/pdf", "image/jpeg", "image/png"];
   const opisPriloga = { potpisano: "Bestätigung der Bauleitung", aufmass: "Aufmaßblatt", abrechnung: "Abrechnungsblatt" };
-  const priloziObracuna = (ob?.prilozi || []).filter((p) => p?.bajtovi?.length && MIME_PRILOGA.includes(p.mime));
+  const priloziObracuna = (ob?.prilozi || []).filter((p) => p?.bajtovi?.length && MIME_PRILOGA.includes(p.mime) && p.vrsta !== "akonto");
   if (ob?.list?.potvrdio) napomena = [napomena, `Leistung mit der Bauleitung abgestimmt: ${ob.list.potvrdio}${ob.list.datumPotvrde ? ` am ${datumDe(ob.list.datumPotvrde)}` : ""}.`].filter(Boolean).join("\n");
-  if (ob) poruke.push(`Iz obračuna ERP-a (list ${ob.list?.rb ?? "?"}): ${ob.auftragsNr ? `broj narudžbe kupca ${ob.auftragsNr}` : "bez broja narudžbe kupca (Auftrags-Nr. u zaglavlju obračuna)"}; prilozi: ${priloziObracuna.map((p) => opisPriloga[p.vrsta] || p.naziv).join(", ") || "nema"}${ob.list?.potvrdio ? "" : "; potvrda Bauleitunga nije upisana"}.`);
-  const prepaid = abschlag ? k.avansOvajRacun : racun.unaprijedPlaceno;
+  if (ob) poruke.push(`Iz obračuna ERP-a (${jeAkonto ? "A-Konto" : `list ${ob.list?.rb ?? "?"}`}): ${ob.auftragsNr ? `broj narudžbe kupca ${ob.auftragsNr}` : "bez broja narudžbe kupca (Auftrags-Nr. u zaglavlju obračuna)"}; prilozi: ${priloziObracuna.map((p) => opisPriloga[p.vrsta] || p.naziv).join(", ") || "nema"}${ob.list?.potvrdio || jeAkonto ? "" : "; potvrda Bauleitunga nije upisana"}.`);
+  const prepaid = abschlag ? k.avansOvajRacun : jeAkonto ? 0 : racun.unaprijedPlaceno;
   const zaPlatiti = r2(razdoblje - prepaid);
-  if (!abschlag && racun.zaPlatitiKonplast != null && Math.abs(racun.zaPlatitiKonplast - zaPlatiti) > 0.005) poruke.push(`Iznos za platiti (${iznosDe(zaPlatiti)}) razlikuje se od Konplastovog (${iznosDe(racun.zaPlatitiKonplast)}).`);
+  if (!abschlag && !jeAkonto && racun.zaPlatitiKonplast != null && Math.abs(racun.zaPlatitiKonplast - zaPlatiti) > 0.005) poruke.push(`Iznos za platiti (${iznosDe(zaPlatiti)}) razlikuje se od Konplastovog (${iznosDe(racun.zaPlatitiKonplast)}).`);
 
   const kup = racun.kupac, pr = racun.prodavatelj;
   // Adresa isporuke (BG-15) mora imati grad i poštanski broj (BR-DE-10/11). Ako nije poznata (kumulativ.json → isporuka), uzima se adresa kupca.
@@ -222,9 +238,9 @@ export async function izradi(racun, ctx) {
   const refs = abschlag ? cfg.racuni.map((r) => `\n  <cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>${x(r.broj)}</cbc:ID><cbc:IssueDate>${r.datum}</cbc:IssueDate></cac:InvoiceDocumentReference></cac:BillingReference>`).join("") : "";
   const prilogXml = pdfBytes ? `
   <cac:AdditionalDocumentReference>
-    <cbc:ID>${abschlag ? "Zahlungsspezifikation" : "Rechnung"}</cbc:ID>
-    <cbc:DocumentDescription>${x(abschlag ? `Zahlungsspezifikation (kumulierte Abrechnung) zur Rechnung ${racun.broj}` : `Rechnung ${racun.broj} (PDF)`)}</cbc:DocumentDescription>
-    <cac:Attachment><cbc:EmbeddedDocumentBinaryObject mimeCode="${x(abschlag ? "application/pdf" : racun.pdfPrilog.mime)}" filename="${x(pdfNaziv)}">${Buffer.from(pdfBytes).toString("base64")}</cbc:EmbeddedDocumentBinaryObject></cac:Attachment>
+    <cbc:ID>${abschlag ? "Zahlungsspezifikation" : jeAkonto ? "A-Konto-Rechnung" : "Rechnung"}</cbc:ID>
+    <cbc:DocumentDescription>${x(abschlag ? `Zahlungsspezifikation (kumulierte Abrechnung) zur Rechnung ${racun.broj}` : jeAkonto ? `A-Konto-Rechnung ${racun.broj} (PDF)` : `Rechnung ${racun.broj} (PDF)`)}</cbc:DocumentDescription>
+    <cac:Attachment><cbc:EmbeddedDocumentBinaryObject mimeCode="${x(pdfMime)}" filename="${x(pdfNaziv)}">${Buffer.from(pdfBytes).toString("base64")}</cbc:EmbeddedDocumentBinaryObject></cac:Attachment>
   </cac:AdditionalDocumentReference>` : "";
   const nazivi = new Set([pdfNaziv]);
   const priloziObracunaXml = priloziObracuna.map((p, i) => {
@@ -315,11 +331,11 @@ export async function izradi(racun, ctx) {
   ok(!abschlag || r2(k.A - k.B) === zaPlatiti, "Tablica kumulativa: A − B jednako je iznosu za platiti u XML-u");
   ok(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ctx.eAdresa), "E-adresa kupca ima ispravan oblik");
   ok(!!pdvKupac && !!racun.prodavatelj.pdvId, "PDV brojevi prodavatelja i kupca postoje (isporuka u EU)");
-  ok(!!pdfBytes, abschlag ? "Tablica kumulativa je priložena (PDF)" : "PDF računa je priložen");
+  ok(!!pdfBytes, abschlag ? "Tablica kumulativa je priložena (PDF)" : jeAkonto ? "A-Konto Rechnung je priložen (PDF)" : "PDF računa je priložen");
 
   const sazetak = {
-    racun: racun.broj, datum: racun.datum, kupac: kup.naziv, nacin: abschlag ? "Abschlag (s kumulativom)" : "Običan račun",
+    racun: racun.broj, datum: racun.datum, kupac: kup.naziv, nacin: abschlag ? "Abschlag (s kumulativom)" : jeAkonto ? "A-Konto (avansni račun)" : "Običan račun",
     razdoblje, zaPlatiti, ...(abschlag ? { kumulativ: k.kumulativ, avans: k.avansOvajRacun, prijasnjihRacuna: cfg.racuni.length } : {}),
   };
-  return { xml, pdfBytes, pdfNaziv, sazetak, kontrole, poruke, kumulativRacun: abschlag ? { broj: racun.broj, datum: racun.datum, iznos: zaPlatiti, kumulativ: k.kumulativ } : null };
+  return { xml, pdfBytes, pdfNaziv, sazetak, kontrole, poruke, kumulativRacun: abschlag ? { broj: racun.broj, datum: racun.datum, iznos: zaPlatiti, kumulativ: k.kumulativ } : null, akonto: jeAkonto ? { broj: racun.broj, datum: racun.datum, iznos: razdoblje } : null };
 }

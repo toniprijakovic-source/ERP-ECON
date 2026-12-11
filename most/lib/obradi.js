@@ -6,6 +6,26 @@ import { Greska, procitajKonplast, izradi } from "./pretvori.js";
 import { nadjiMapuProjekta, nadjiMapeRacuna, nadjiRacune } from "./mapa.js";
 import { validirajXml } from "./validator.js";
 import { napraviPrikazPdf } from "./prikaz.js";
+import { provjeriKumulativ } from "./kumulativ.js";
+
+// Avansni račun (A-Konto, Konplast vrsta IP, broj "9/1/3") obično nije kopiran u mapu računa projekta: traži se u Konplastu, samo čitanjem —
+// <korijen Konplasta>\<godina>\Dokumenti_IFA\IP\<redni broj, 6 znamenki>\*.xml, ove i prošle godine; XML mora nositi baš taj broj.
+function nadjiUKonplastu(broj, okolina) {
+  const korijen = okolina.korijenKonplasta;
+  const m = /^(\d{1,6})\//.exec(String(broj || "").trim());
+  if (!korijen || !m) return null;
+  const godina = new Date().getFullYear();
+  for (const god of [godina, godina - 1]) {
+    const dir = path.join(korijen, String(god), "Dokumenti_IFA", "IP", m[1].padStart(6, "0"));
+    let datoteke = [];
+    try { datoteke = fs.readdirSync(dir).filter((x) => /\.xml$/i.test(x)); } catch { continue; }
+    for (const x of datoteke) {
+      const putanja = path.join(dir, x);
+      try { const r = procitajKonplast(fs.readFileSync(putanja, "utf8")); if (r.broj === broj) return { putanja, broj: r.broj, datum: r.datum }; } catch { /* nije račun */ }
+    }
+  }
+  return null;
+}
 
 // Postavke kumulativa (ugovor, avans, prijašnji računi) žive uz račune u kumulativ.json: prvo u mapi računa u kojoj je pronađen
 // račun, a ako je tamo nema, u drugoj mapi računa istog projekta. Ako datoteke nema, račun se pretvara kao običan (bez
@@ -33,18 +53,28 @@ export async function obradi(zadatak, okolina) {
   const mapaProjekta = nadjiMapuProjekta(okolina.korijen, zadatak.sifra, zadatak.mapa);
   const mapeRacuna = nadjiMapeRacuna(mapaProjekta, okolina.postavke.mapeRacuna || ["Fakture"]);
   const racuni = nadjiRacune(mapeRacuna);
-  if (!racuni.length) throw new Greska(`U mapama računa nema XML računa (Konplast izvoz): ${mapeRacuna.map((m) => path.basename(m)).join(", ")}`);
-  const odabran = zadatak.racunBroj ? racuni.find((r) => r.broj === zadatak.racunBroj) : racuni[0];
-  if (!odabran) throw new Greska(`Račun ${zadatak.racunBroj} nije pronađen u mapama računa (${mapeRacuna.map((m) => path.basename(m)).join(", ")}).`);
-  poruke.push(`Račun: ${odabran.broj} od ${odabran.datum} (${path.relative(mapaProjekta, odabran.putanja)})`);
+  // Zadani broj računa koji nije u mapi računa projekta (npr. A-Konto) traži se u Konplastu; rezultat ide u mapu računa projekta.
+  let odabran = zadatak.racunBroj ? racuni.find((r) => r.broj === zadatak.racunBroj) : racuni[0];
+  if (!odabran && zadatak.racunBroj) {
+    const k = nadjiUKonplastu(zadatak.racunBroj, okolina);
+    if (k) {
+      const mapaRacuna = mapeRacuna[0] || path.join(mapaProjekta, (okolina.postavke.mapeRacuna || ["Fakture"])[0]);
+      odabran = { ...k, mapaRacuna, izKonplasta: true };
+    }
+  }
+  if (!odabran && !racuni.length && !zadatak.racunBroj) throw new Greska(`U mapama računa nema XML računa (Konplast izvoz): ${mapeRacuna.map((m) => path.basename(m)).join(", ")}`);
+  if (!odabran) throw new Greska(`Račun ${zadatak.racunBroj} nije pronađen ni u mapama računa (${mapeRacuna.map((m) => path.basename(m)).join(", ") || "nema ih"}) ni među avansnim računima u Konplastu.`);
+  poruke.push(`Račun: ${odabran.broj} od ${odabran.datum} (${odabran.izKonplasta ? `Konplast, avansni račun` : path.relative(mapaProjekta, odabran.putanja)})`);
 
   const racun = procitajKonplast(fs.readFileSync(odabran.putanja, "utf8"));
-  const kum = ucitajKumulativ([odabran.mapaRacuna, ...mapeRacuna.filter((m) => m !== odabran.mapaRacuna)], zadatak.sifra, okolina);
-  const cfg = kum ? nizDoRacuna(kum.cfg, racun.broj) : null;
-  poruke.push(cfg ? "Način: Abschlag s kumulativom (kumulativ.json)" : "Način: običan račun (nema kumulativ.json)");
+  const jeAkonto = racun.tip === "386";
+  const kum = ucitajKumulativ([odabran.mapaRacuna, ...mapeRacuna.filter((m) => m !== odabran.mapaRacuna)].filter((m) => fs.existsSync(m)), zadatak.sifra, okolina);
+  // A-Konto ne ide kroz kumulativ (nema odbitka); nakon valjanog XRechnunga upisuje se u kumulativ.json kao avans (vidi dolje).
+  const cfg = kum && !jeAkonto ? nizDoRacuna(kum.cfg, racun.broj) : null;
+  poruke.push(jeAkonto ? "Način: A-Konto (avansni račun, Vorauszahlungsrechnung 386)" : cfg ? "Način: Abschlag s kumulativom (kumulativ.json)" : "Način: običan račun (nema kumulativ.json)");
   // Zaštita: Abschlagsrechnung (stavka "... nach Abrechnungsblatt") bez kumulativ.json ne smije se spremiti kao običan račun — iznos za
   // platiti u XML-u (Konplast) nije onaj koji kupac plaća (odbitak avansa). U probnom načinu to je samo upozorenje.
-  if (!cfg && racun.linije.some((l) => /abrechnungsblatt/i.test(l.naziv))) {
+  if (!cfg && !jeAkonto && racun.linije.some((l) => /abrechnungsblatt/i.test(l.naziv))) {
     const upozorenje = `Račun ${racun.broj} izgleda kao Abschlagsrechnung (stavka "nach Abrechnungsblatt"), a uz račune nema kumulativ.json — iznos za platiti u XRechnungu ne bi odgovarao PDF-u kupcu (odbitak avansa). Dodaj kumulativ.json (ugovor, avans, prijašnji računi).`;
     if (!okolina.probno) throw new Greska(upozorenje);
     poruke.push(`UPOZORENJE: ${upozorenje}`);
@@ -71,9 +101,10 @@ export async function obradi(zadatak, okolina) {
     const val = await validirajXml({ java: okolina.java, jar: okolina.jar, konfig: okolina.konfig, xmlPutanja: xmlPrivremeni, izlaz: path.join(privremena, "izvjestaj") });
     if (val.pogreska) poruke.push(`Službena provjera nije provedena: ${val.pogreska}`);
 
+    const mapaIzlaza = odabran.izKonplasta ? odabran.mapaRacuna : path.dirname(odabran.putanja); // Konplast se nikad ne piše
     const izlaznaMapa = okolina.probno
-      ? path.join(okolina.probnoIzlaz, zadatak.sifra.replace(/\s+/g, "-"), path.basename(path.dirname(odabran.putanja)))
-      : path.join(path.dirname(odabran.putanja), "XRechnung");
+      ? path.join(okolina.probnoIzlaz, zadatak.sifra.replace(/\s+/g, "-"), path.basename(mapaIzlaza))
+      : path.join(mapaIzlaza, "XRechnung");
     fs.mkdirSync(izlaznaMapa, { recursive: true });
 
     const valjan = val.ocjena === "Valjano";
@@ -84,6 +115,28 @@ export async function obradi(zadatak, okolina) {
     try { zapisi(`XRechnung_${oznaka}${valjan ? "" : "_NEVALJAN"}_Ansicht.pdf`, await napraviPrikazPdf(ishod.xml)); } catch (e) { poruke.push(`PDF prikaz nije napravljen: ${e.message}`); }
     if (ishod.pdfBytes) zapisi(ishod.pdfNaziv, ishod.pdfBytes);
     if (val.izvjestajHtml) zapisi(`Pruefbericht_${oznaka}.html`, fs.readFileSync(val.izvjestajHtml));
+
+    // A-Konto: nakon valjanog XRechnunga avans se upisuje u kumulativ.json (avans + zapis "aconto"), da kasniji Abschlag računi odbijaju
+    // avans razmjerno. Ako kumulativa nema, napravi se iz obračuna ERP-a (ugovorena vrijednost); postojeći se prije izmjene kopira u .bak.
+    if (valjan && ishod.akonto && !okolina.probno) {
+      try {
+        const a = ishod.akonto;
+        const datoteka = kum?.datoteka || path.join(odabran.mapaRacuna, "kumulativ.json");
+        const stari = kum?.datoteka ? kum.cfg : null;
+        const racuniK = [...(stari?.racuni || [])];
+        if (!racuniK.some((r) => r.broj === a.broj)) racuniK.push({ oznaka: `R${racuniK.length + 1}`, vrsta: "aconto", broj: a.broj, datum: a.datum, iznos: a.iznos });
+        const zbrojAvansa = racuniK.filter((r) => r.vrsta === "aconto").reduce((x, r) => x + (Number(r.iznos) || 0), 0);
+        const gesamtauftrag = stari?.gesamtauftrag || obracun?.gesamtauftrag || 0;
+        if (!gesamtauftrag) poruke.push("kumulativ.json nije napravljen: u obračunu ERP-a nema ugovorene vrijednosti — upišite kumulativ u kartici XRechnung.");
+        else {
+          const novi = provjeriKumulativ({ ...(stari || { _napomena: `Napravio most iz A-Konto računa ${a.broj} (${new Date().toISOString().slice(0, 10)}).`, projekt: zadatak.sifra }), gesamtauftrag, vorauszahlung: Math.max(Number(stari?.vorauszahlung) || 0, Math.round(zbrojAvansa * 100) / 100), racuni: racuniK });
+          fs.mkdirSync(path.dirname(datoteka), { recursive: true });
+          if (stari) fs.copyFileSync(datoteka, `${datoteka}.bak`);
+          fs.writeFileSync(datoteka, JSON.stringify(novi, null, 2), "utf8");
+          poruke.push(`A-Konto ${a.broj} je upisan u kumulativ.json (avans ${novi.vorauszahlung}) — kasniji Abschlag računi odbijaju ga razmjerno.`);
+        }
+      } catch (e) { poruke.push(`A-Konto nije upisan u kumulativ.json: ${e.message}`); }
+    }
 
     // Račun ulazi u niz kumulativa tek kad je XRechnung valjan, i samo u pravom (ne probnom) načinu rada.
     if (valjan && kum?.datoteka && ishod.kumulativRacun && !okolina.probno) {
