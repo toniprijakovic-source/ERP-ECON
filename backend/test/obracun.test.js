@@ -184,6 +184,26 @@ const h = async (metoda, ruta, tijelo, zaglavlja = {}) => {
   x = await h("PUT", "/api/obracun/projekt/p1", { podaci: "nije objekt", verzija: 11 }, PRO);
   provjeri("neispravno tijelo → 400", x.s === 400, x.s);
 
+  console.log("\n— Avans (A-Konto Rechnung) i most");
+  const sAvansom = { ...dokument(), listovi: [], vorauszahlungen: [{ id: "av1", rb: 1, datum: "2026-12-11", opis: "Balkonanlage - Vorauszahlung", osnovica: 10000, postotak: 30, iznos: 3000, rucno: false, racunBroj: "" }] };
+  x = await h("PUT", "/api/obracun/projekt/p2", { podaci: sAvansom, verzija: 0 }, PRO);
+  provjeri("avans spremljen u obračunu (bez broja računa)", x.s === 200 && x.j.podaci.vorauszahlungen?.[0]?.iznos === 3000 && x.j.podaci.vorauszahlungen[0].racunBroj === "", JSON.stringify(x.j?.podaci?.vorauszahlungen));
+  x = await hp("/api/obracun/projekt/p2/prilog?list=av1&vrsta=akonto&naziv=A-Konto", PDF, PRO);
+  provjeri("A-Konto PDF bez broja računa iz Konplasta → 409", x.s === 409, x.s);
+  sAvansom.vorauszahlungen[0].racunBroj = "9/1/3";
+  x = await h("PUT", "/api/obracun/projekt/p2", { podaci: sAvansom, verzija: 1 }, PRO);
+  provjeri("upisan broj avansnog računa 9/1/3", x.s === 200 && x.j.podaci.vorauszahlungen[0].racunBroj === "9/1/3", x.s);
+  x = await hp("/api/obracun/projekt/p2/prilog?list=av1&vrsta=akonto&naziv=A-Konto%20Rechnung%209-1-3.pdf", PDF, PRO);
+  provjeri("A-Konto PDF spremljen uz avans", x.s === 200 && x.j.prilozi.some((p) => p.vrsta === "akonto" && p.listId === "av1"), JSON.stringify(x.j));
+  x = await h("GET", "/api/most/obracun/racun?sifra=RN%20170-901&broj=9%2F1%2F3", undefined, MOST);
+  provjeri("most: avansni račun 9/1/3 → podaci avansa, ugovorena vrijednost (10 × 1000 − 3 %), A-Konto PDF", x.s === 200 && x.j.nadjeno && x.j.vorauszahlung?.iznos === 3000 && x.j.gesamtauftrag === 9700 && x.j.auftragsNr === "4500123" && x.j.prilozi.map((p) => p.vrsta).join() === "akonto", JSON.stringify(x.j).slice(0, 300));
+  x = await h("PUT", "/api/obracun/projekt/p2", { podaci: { ...sAvansom, ugovorenaVrijednost: "12500.5" }, verzija: 2 }, PRO);
+  provjeri("ručni iznos ugovora spremljen", x.s === 200 && x.j.podaci.ugovorenaVrijednost === 12500.5, JSON.stringify(x.j?.podaci?.ugovorenaVrijednost));
+  x = await h("GET", "/api/most/obracun/racun?sifra=RN%20170-901&broj=9%2F1%2F3", undefined, MOST);
+  provjeri("most: ugovorena vrijednost = ručni iznos ugovora", x.j?.gesamtauftrag === 12500.5, JSON.stringify(x.j?.gesamtauftrag));
+  x = await h("PUT", "/api/obracun/projekt/p2", { podaci: { ...sAvansom, ugovorenaVrijednost: 12500.5, vorauszahlungen: [] }, verzija: 3 }, PRO);
+  provjeri("obrisan avans → nestaje i njegov A-Konto PDF", x.s === 200 && !x.j.prilozi.some((p) => p.vrsta === "akonto"), JSON.stringify(x.j?.prilozi));
+
   console.log(`\n${ok} prošlo, ${lose} palo`);
   if (lose) console.log(dnevnik.join("").slice(-3000));
   pocisti(lose ? 1 : 0);

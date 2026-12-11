@@ -11,6 +11,8 @@
 //  • prilozi lista (tablica obracun_prilozi): potpisana potvrda Aufmaßa (PDF/JPG/PNG) i Aufmaß-/Abrechnungsblatt zamrznut pri fakturiranju;
 //    most ih uz broj narudžbe kupca (Auftrags-Nr. iz zaglavlja) dodaje u XRechnung tog računa (GET /api/most/obracun/racun)
 //  • uz odbijene račune poslužitelj javlja jesu li u Konplastu već stornirani (izlazni_racuni) — dok nisu, zarada ih broji kao prihod
+//  • avansi (vorauszahlungen, A-Konto Rechnung): iznos (prijedlog % ugovora ili ručno), broj avansnog računa iz Konplasta (IP, npr. 9/1/3);
+//    njemački A-Konto PDF je prilog "akonto" (list_id = id avansa), a most ga za taj broj računa uzima u XRechnung (Vorauszahlungsrechnung)
 const crypto = require("crypto");
 const { vezaStorna } = require("./izlazni-racuni");
 const greska = (status, poruka) => Object.assign(new Error(poruka), { httpStatus: status });
@@ -18,7 +20,7 @@ const tekst = (v, max) => String(v ?? "").replace(/[\u0000-\u0008\u000B\u000C\u0
 const ID = /^[A-Za-z0-9_-]{1,60}$/;
 const DATUM = /^\d{4}-\d{2}-\d{2}$/;
 const STATUSI = ["nacrt", "poslano", "potvrdjeno", "fakturirano", "odbijeno"];
-const VRSTE_PRILOGA = ["potpisano", "aufmass", "abrechnung"];
+const VRSTE_PRILOGA = ["potpisano", "aufmass", "abrechnung", "akonto"];
 const NAJVISE_PRILOG = 15 * 1024 * 1024;
 // Vrsta datoteke po prvim bajtovima (ne vjeruje se nazivu ni zaglavlju preglednika).
 const mimePriloga = (b) => (b.slice(0, 5).toString("latin1") === "%PDF-" ? "application/pdf" : b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? "image/jpeg" : b.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? "image/png" : "");
@@ -30,6 +32,17 @@ const datum = (v) => (DATUM.test(String(v || "")) ? String(v) : "");
 const id = (v) => { const s = String(v || ""); if (!ID.test(s)) throw greska(400, "Neispravan identifikator u obračunu."); return s; };
 
 function ocistiRed(r) { return { kolicina: broj(r?.kolicina), posto: broj(r?.posto, 0, 100), dodatak: tekst(r?.dodatak, 120) }; }
+// Avans (A-Konto): osnovica (ugovorena vrijednost), postotak, iznos (rucno = iznos upisan ručno, inače postotak × osnovica), broj računa iz Konplasta.
+const ocistiAvanse = (niz) => (Array.isArray(niz) ? niz : []).slice(0, 20).map((v, i) => ({
+  id: id(v?.id), rb: Math.floor(broj(v?.rb, 1, 99)) || i + 1, datum: datum(v?.datum), opis: tekst(v?.opis, 200), osnovica: broj(v?.osnovica, 0), postotak: broj(v?.postotak, 0, 100),
+  iznos: broj(v?.iznos, 0), rucno: !!v?.rucno, zahlungsziel: datum(v?.zahlungsziel), racunBroj: tekst(v?.racunBroj, 40), napomena: tekst(v?.napomena, 600),
+}));
+// Ugovorena vrijednost za kumulativ XRechnunga: ručno upisan iznos ugovora, inače ugovor + Nachträge po stavkama (neto nakon popusta) —
+// isti izračun kao ugovorenaVrijednost u pregledniku.
+const ugovorNeto = (ob) => (broj(ob?.ugovorenaVrijednost, 0) > 0 ? Math.round(broj(ob.ugovorenaVrijednost) * 100) / 100 : Math.round((ob?.grupe || []).reduce((a, g) => {
+  const bruto = (g.stavke || []).filter((x) => x.tip !== "naslov").reduce((b, x) => b + Math.round(broj(x.kolicina) * broj(x.cijena) * 100) / 100, 0);
+  return a + bruto - Math.round(bruto * broj(g.popustPct) / 100 * 100) / 100;
+}, 0) * 100) / 100);
 const ocistiOdbijene = (niz) => (Array.isArray(niz) ? niz : []).slice(0, 30)
   .map((o) => ({ broj: tekst(o?.broj, 40), datum: datum(o?.datum), iznos: broj(o?.iznos), odbijeno: datum(o?.odbijeno), razlog: tekst(o?.razlog, 600), zabiljezio: tekst(o?.zabiljezio, 120) }));
 function ocistiSnimku(s) {
@@ -55,6 +68,7 @@ function ocistiObracun(p) {
   const out = {
     zaglavlje: (Array.isArray(p.zaglavlje) ? p.zaglavlje : []).slice(0, MAX.zaglavlje).map((z) => ({ oznaka: tekst(z?.oznaka, 40), tekst: tekst(z?.tekst, 200) })),
     auftraggeber: tekst(p.auftraggeber, 120),
+    ugovorenaVrijednost: broj(p.ugovorenaVrijednost, 0), // ručni iznos ugovora (0 = po stavkama)
     napomena: tekst(p.napomena, 2000),
     grupe: grupe.map((g) => {
       const st = Array.isArray(g?.stavke) ? g.stavke : [];
@@ -72,7 +86,9 @@ function ocistiObracun(p) {
       };
     }),
     listovi: [],
+    vorauszahlungen: ocistiAvanse(p.vorauszahlungen),
   };
+  if (new Set(out.vorauszahlungen.map((v) => v.id)).size !== out.vorauszahlungen.length) throw greska(400, "Dva avansa imaju isti identifikator.");
   const rbovi = new Set();
   out.listovi = listovi.map((l) => {
     const rb = Math.floor(broj(l?.rb, 1, 999));
@@ -245,7 +261,8 @@ function registrirajObracun(app, d) {
       if (stari) await client.query(SQL.izmjena, [req.params.id, JSON.stringify(novi), ime, verzija]);
       else await client.query(SQL.unos, [req.params.id, JSON.stringify(novi), ime]);
       // Prilozi obrisanih listova se brišu; list koji više nije fakturiran gubi zamrznuti Aufmaß/Abrechnungsblatt (potpisana potvrda ostaje).
-      const ids = new Set(novi.listovi.map((l) => l.id));
+      const ids = new Set([...novi.listovi.map((l) => l.id), ...novi.vorauszahlungen.map((v) => v.id)]);
+      for (const v of stari?.podaci?.vorauszahlungen || []) if (!ids.has(v.id)) await client.query(SQL.obrisiVrstu, [req.params.id, v.id, "akonto"]);
       const noviPoId = new Map(novi.listovi.map((l) => [l.id, l]));
       for (const l of stari?.podaci?.listovi || []) {
         if (!ids.has(l.id)) for (const v of VRSTE_PRILOGA) await client.query(SQL.obrisiVrstu, [req.params.id, l.id, v]);
@@ -276,9 +293,10 @@ function registrirajObracun(app, d) {
     const mime = mimePriloga(bajtovi);
     if (!mime || (vrsta !== "potpisano" && mime !== "application/pdf")) throw greska(400, vrsta === "potpisano" ? "Potvrda mora biti PDF, JPG ili PNG." : "Prilog mora biti PDF.");
     const ob = (await pool.query(SQL.jedan, [req.params.id])).rows[0]?.podaci;
-    const list = (ob?.listovi || []).find((l) => l.id === listId);
-    if (!list) throw greska(404, "Obračunski list ne postoji — najprije ga spremite.");
-    if (vrsta !== "potpisano" && list.status !== "fakturirano") throw greska(409, "Aufmaß i Abrechnungsblatt spremaju se samo za fakturirani list.");
+    const list = vrsta === "akonto" ? (ob?.vorauszahlungen || []).find((v) => v.id === listId) : (ob?.listovi || []).find((l) => l.id === listId);
+    if (!list) throw greska(404, vrsta === "akonto" ? "Avans ne postoji — najprije ga spremite." : "Obračunski list ne postoji — najprije ga spremite.");
+    if (vrsta === "akonto" && !list.racunBroj) throw greska(409, "A-Konto Rechnung se sprema tek kad avans ima broj računa iz Konplasta.");
+    if (["aufmass", "abrechnung"].includes(vrsta) && list.status !== "fakturirano") throw greska(409, "Aufmaß i Abrechnungsblatt spremaju se samo za fakturirani list.");
     const nastavak = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png" }[mime];
     const naziv = (tekst(req.query.naziv, 160).replace(/[\\/:*?"<>|]+/g, "-") || `${vrsta}-${list.rb}`).replace(/\.(pdf|jpe?g|png)$/i, "") + `.${nastavak}`;
     const pid = crypto.randomUUID();
@@ -326,12 +344,19 @@ function registrirajObracun(app, d) {
       const p = ((await ucitajKljuc("projekti")) || []).find((x) => String(x.sifra || "").trim() === sifra);
       if (!p || !broj) return res.json({ nadjeno: false });
       const ob = (await pool.query(SQL.jedan, [p.id])).rows[0]?.podaci;
+      const auftragsNr = tekst(((ob?.zaglavlje || []).find((z) => /auftrag|bestell/i.test(z?.oznaka || "")) || {}).tekst, 100);
+      const gesamtauftrag = ugovorNeto(ob);
+      // Avansni račun (A-Konto): broj iz Konplasta na avansu u obračunu → njemački A-Konto PDF i podaci avansa.
+      const avans = (ob?.vorauszahlungen || []).find((v) => v.racunBroj && brojRacuna(v.racunBroj) === broj);
+      if (avans) {
+        const pr = (await pool.query(SQL.priloziLista, [p.id, avans.id])).rows.filter((x) => x.vrsta === "akonto").map((x) => ({ id: x.id, vrsta: x.vrsta, naziv: x.naziv, mime: x.mime }));
+        return res.json({ nadjeno: true, auftragsNr, gesamtauftrag: gesamtauftrag || avans.osnovica || 0, list: {}, vorauszahlung: { opis: avans.opis, postotak: avans.postotak, osnovica: avans.osnovica, iznos: avans.iznos }, prilozi: pr });
+      }
       const list = (ob?.listovi || []).find((l) => l.status === "fakturirano" && brojRacuna(l.racunBroj) === broj);
       if (!list) return res.json({ nadjeno: false });
-      const auftragsNr = tekst(((ob.zaglavlje || []).find((z) => /auftrag|bestell/i.test(z?.oznaka || "")) || {}).tekst, 100);
       const redoslijed = { potpisano: 0, aufmass: 1, abrechnung: 2 };
       const prilozi = (await pool.query(SQL.priloziLista, [p.id, list.id])).rows.sort((a, b) => redoslijed[a.vrsta] - redoslijed[b.vrsta]).map((x) => ({ id: x.id, vrsta: x.vrsta, naziv: x.naziv, mime: x.mime }));
-      res.json({ nadjeno: true, auftragsNr, list: { rb: list.rb, konacni: !!list.konacni, datumPotvrde: list.datumPotvrde || "", potvrdio: list.potvrdio || "" }, prilozi });
+      res.json({ nadjeno: true, auftragsNr, gesamtauftrag, list: { rb: list.rb, konacni: !!list.konacni, datumPotvrde: list.datumPotvrde || "", potvrdio: list.potvrdio || "" }, prilozi });
     }));
     app.get("/api/most/obracun/prilog/:pid", mostAutentikacija, obradi(async (req, res) => {
       const p = (await pool.query(SQL.prilog, [String(req.params.pid || "")])).rows[0];
