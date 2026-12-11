@@ -50,7 +50,7 @@ import { napraviPdfObracuna, nazivDatotekePdfObracuna } from "./pdfObracuna";
 import { tjedniPlana, legendaPlana, prijedlogIzTypena, noviIzPrijedloga } from "./planKupaonica";
 import { napraviPdfPlanaKupaonica, nazivPdfPlanaKupaonica } from "./pdfPlanKupaonica";
 import { odjeljciTransporta, sazetakUpitaTransporta, napraviPdfUpitaTransporta } from "./pdfUpitaTransporta";
-import { VRSTE_OBAVIJESTI, jeSubota, sljedeceSubote, datumObavijesti, naslovObavijesti, provjeriObavijest, imenaObveznih, poredajObavijesti, jeProsla, kratkiOpis, nazivPdfObavijesti } from "./obavijestiRadnogVremena";
+import { VRSTE_OBAVIJESTI, jeSubota, sljedeceSubote, datumObavijesti, naslovObavijesti, provjeriObavijest, imenaObveznih, poredajObavijesti, jeProsla, kratkiOpis, nazivPdfObavijesti, VREMENA_RADA, rastaviRadnoVrijeme, spojiRadnoVrijeme, provjeriRadnoVrijeme } from "./obavijestiRadnogVremena";
 // Tekst poruke za odbijeno spremanje (pročita { error } iz odgovora poslužitelja).
 const porukaNeuspjelogSpremanja = async (res, opca) => porukaZaStatus(res.status, (await res.json().catch(() => ({})))?.error, opca);
 // PDF dokumenta u zajedničku mapu na Z: (backend/dokumenti-z.js → most). Ime i mapu određuje poslužitelj iz zapisa u bazi, pa se šalje tek
@@ -12844,6 +12844,15 @@ function ObavijestRadnogVremenaModal({ db, pocetna, radi, onSpremi, onClose }) {
   const [f, setF] = useState(pocetna);
   const postavi = (polja) => setF((s) => ({ ...s, ...polja }));
   const danas = todayISO();
+  // Radno vrijeme: dva izbornika (od – do); u zapis ide tekst "07:00 – 13:00". Stariji ručno upisan tekst koji nije u tom obliku ostaje dok se ne odabere novo.
+  const [vrijeme, setVrijeme] = useState(() => rastaviRadnoVrijeme(pocetna.radnoVrijeme));
+  const postaviVrijeme = (polja) => {
+    const novo = { ...vrijeme, ...polja };
+    if (novo.od && novo.do && novo.do <= novo.od) novo.do = "";
+    setVrijeme(novo);
+    postavi({ radnoVrijeme: spojiRadnoVrijeme(novo.od, novo.do) });
+  };
+  const stariTekstVremena = pocetna.radnoVrijeme && !rastaviRadnoVrijeme(pocetna.radnoVrijeme).od && f.radnoVrijeme === pocetna.radnoVrijeme ? pocetna.radnoVrijeme : "";
   const subote = useMemo(() => {
     const brze = sljedeceSubote(danas, 8);
     return f.datum && jeSubota(f.datum) && !brze.includes(f.datum) ? [f.datum, ...brze].sort() : brze;
@@ -12863,14 +12872,18 @@ function ObavijestRadnogVremenaModal({ db, pocetna, radi, onSpremi, onClose }) {
     postavi({ zaposlenici: sve ? [...new Set([...(f.zaposlenici || []), ...ids])] : (f.zaposlenici || []).filter((x) => !ids.includes(x)) });
   };
   const imenaOdabranih = imenaObveznih(f, db.zaposlenici);
-  const greska = provjeriObavijest(f);
+  const greska = provjeriObavijest(f) || (stariTekstVremena ? "" : provjeriRadnoVrijeme(vrijeme.od, vrijeme.do));
   const opis = naslovObavijesti(f);
   const cip = (aktivan) => ({
     border: `1px solid ${aktivan ? "var(--steel)" : "var(--line-strong)"}`, background: aktivan ? "var(--steel)" : "var(--surface)", color: aktivan ? "#fff" : "var(--ink)",
     borderRadius: 16, padding: "5px 11px", fontSize: 12.5, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5, fontFamily: "inherit",
   });
+  // Četiri jednake kolone, popunjavaju se odozgo prema dolje (abecedno po stupcima), imena centrirana.
+  const mreza4 = (n) => ({ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gridTemplateRows: `repeat(${Math.max(1, Math.ceil(n / 4))}, auto)`, gridAutoFlow: "column", gap: 6 });
+  const cipOsobe = (aktivan) => ({ ...cip(aktivan), display: "flex", justifyContent: "center", width: "100%", minWidth: 0 });
+  const tekstOsobe = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
   const skupina = (naslov, lista) => (
-    <div style={{ flex: "1 1 300px", minWidth: 260 }}>
+    <div style={{ marginBottom: 14 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
         <span style={{ fontWeight: 600, fontSize: 13 }}>{naslov} <span style={{ color: "var(--ink-faint)", fontWeight: 400 }}>({lista.filter((z) => odabrani.has(z.id)).length}/{lista.length})</span></span>
         {lista.length > 0 && <span style={{ display: "flex", gap: 6 }}>
@@ -12879,10 +12892,10 @@ function ObavijestRadnogVremenaModal({ db, pocetna, radi, onSpremi, onClose }) {
         </span>}
       </div>
       {lista.length === 0 ? <div style={{ fontSize: 12, color: "var(--ink-faint)" }}>Nema aktivnih zaposlenika u ovoj skupini.</div> : (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        <div style={mreza4(lista.length)}>
           {lista.map((z) => (
-            <button key={z.id} type="button" style={cip(odabrani.has(z.id))} onClick={() => prebaci(z.id)}>
-              {odabrani.has(z.id) && <CheckCircle2 size={13} />}{imePrezime(z)}
+            <button key={z.id} type="button" title={imePrezime(z)} style={cipOsobe(odabrani.has(z.id))} onClick={() => prebaci(z.id)}>
+              {odabrani.has(z.id) && <CheckCircle2 size={13} style={{ flexShrink: 0 }} />}<span style={tekstOsobe}>{imePrezime(z)}</span>
             </button>
           ))}
         </div>
@@ -12925,7 +12938,21 @@ function ObavijestRadnogVremenaModal({ db, pocetna, radi, onSpremi, onClose }) {
 
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
         <div style={{ flex: "0 1 260px" }}>
-          <Field label="Radno vrijeme (neobavezno)"><input className="input" value={f.radnoVrijeme || ""} maxLength={80} placeholder={f.vrsta === "subota" ? "npr. 07:00 – 13:00" : "npr. 06:00 – 17:00"} onChange={(e) => postavi({ radnoVrijeme: e.target.value })} /></Field>
+          <Field label="Radno vrijeme (neobavezno)">
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>od</span>
+              <select className="select f-mono" style={{ width: 96 }} value={vrijeme.od} onChange={(e) => postaviVrijeme({ od: e.target.value })}>
+                <option value="">—</option>
+                {VREMENA_RADA.map((v) => <option key={v} value={v}>{v}</option>)}
+              </select>
+              <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>do</span>
+              <select className="select f-mono" style={{ width: 96 }} value={vrijeme.do} onChange={(e) => postaviVrijeme({ do: e.target.value })}>
+                <option value="">—</option>
+                {VREMENA_RADA.filter((v) => !vrijeme.od || v > vrijeme.od).map((v) => <option key={v} value={v}>{v}</option>)}
+              </select>
+            </div>
+            {stariTekstVremena && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 4 }}>Dosad upisano: „{stariTekstVremena}” — odaberite sate da ga zamijenite.</div>}
+          </Field>
         </div>
         <div style={{ flex: "1 1 340px" }}>
           <Field label="Napomena na obavijesti (neobavezno)"><input className="input" value={f.napomena || ""} maxLength={600} onChange={(e) => postavi({ napomena: e.target.value })} /></Field>
@@ -12942,7 +12969,7 @@ function ObavijestRadnogVremenaModal({ db, pocetna, radi, onSpremi, onClose }) {
       ) : (
         <>
           <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 8 }}>Kliknite zaposlenike koji su obvezni doći — pojavit će se na obavijesti.</div>
-          <div style={{ display: "flex", gap: 20, flexWrap: "wrap", marginBottom: 16 }}>
+          <div style={{ marginBottom: 4 }}>
             {skupina("Radiona", poGrupi.radiona)}
             {skupina("Kooperanti", poGrupi.kooperant)}
           </div>
@@ -12951,11 +12978,11 @@ function ObavijestRadnogVremenaModal({ db, pocetna, radi, onSpremi, onClose }) {
               Obavezni — {opis.datumi || "…"} {opis.opis.toLowerCase()} <span style={{ color: "var(--ink-faint)", fontWeight: 400 }}>({imenaOdabranih.length})</span>
             </div>
             {imenaOdabranih.length === 0 ? <div style={{ fontSize: 12.5, color: "var(--ink-faint)" }}>Još nitko nije odabran.</div> : (
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: "4px 14px" }}>
+              <div style={{ ...mreza4(imenaOdabranih.length), gap: "4px 6px" }}>
                 {(f.zaposlenici || []).map((id) => (db.zaposlenici || []).find((z) => z.id === id)).filter(Boolean).sort((a, b) => imePrezime(a).localeCompare(imePrezime(b), "hr")).map((z) => (
-                  <div key={z.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
-                    <button type="button" className="btn btn-icon btn-ghost" title="Makni s popisa" onClick={() => prebaci(z.id)} style={{ padding: 2 }}><X size={13} /></button>
-                    {imePrezime(z)}
+                  <div key={z.id} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontSize: 13, minWidth: 0 }}>
+                    <button type="button" className="btn btn-icon btn-ghost" title="Makni s popisa" onClick={() => prebaci(z.id)} style={{ padding: 2, flexShrink: 0 }}><X size={13} /></button>
+                    <span style={tekstOsobe}>{imePrezime(z)}</span>
                   </div>
                 ))}
               </div>

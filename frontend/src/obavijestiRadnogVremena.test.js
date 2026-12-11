@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { jeSubota, sljedeceSubote, datumObavijesti, naslovObavijesti, provjeriObavijest, imenaObveznih, poredajObavijesti, jeProsla, kratkiOpis, nazivPdfObavijesti } from "./obavijestiRadnogVremena.js";
+import { jeSubota, sljedeceSubote, datumObavijesti, naslovObavijesti, provjeriObavijest, imenaObveznih, poredajObavijesti, jeProsla, kratkiOpis, nazivPdfObavijesti, VREMENA_RADA, rastaviRadnoVrijeme, spojiRadnoVrijeme, provjeriRadnoVrijeme } from "./obavijestiRadnogVremena.js";
 
 test("subote: prepoznavanje i brzi izbor", () => {
   assert.equal(jeSubota("2026-10-03"), true);
@@ -38,6 +38,22 @@ test("provjere obrasca", () => {
 test("imena obveznih: prezime ime, abecedno (hr), nepostojeći se preskaču", () => {
   const z = [{ id: "a", ime: "Ivan", prezime: "Čolić" }, { id: "b", ime: "Ana", prezime: "Cvetko" }, { id: "c", ime: "Marko", prezime: "Babić" }];
   assert.deepEqual(imenaObveznih({ zaposlenici: ["a", "b", "c", "x"] }, z), ["Babić Marko", "Cvetko Ana", "Čolić Ivan"]);
+});
+
+test("radno vrijeme iz popisa: rastavi, spoji, provjeri", () => {
+  assert.equal(VREMENA_RADA[0], "05:00");
+  assert.equal(VREMENA_RADA[1], "05:30");
+  assert.equal(VREMENA_RADA.at(-1), "22:00");
+  assert.deepEqual(rastaviRadnoVrijeme("07:00 – 13:00"), { od: "07:00", do: "13:00" });
+  assert.deepEqual(rastaviRadnoVrijeme("6:00-12:00"), { od: "06:00", do: "12:00" }, "ručno upisano s crticom");
+  assert.deepEqual(rastaviRadnoVrijeme("06.00 - 12.30"), { od: "06:00", do: "12:30" });
+  assert.deepEqual(rastaviRadnoVrijeme("cijeli dan"), { od: "", do: "" });
+  assert.equal(spojiRadnoVrijeme("06:00", "14:00"), "06:00 – 14:00");
+  assert.equal(spojiRadnoVrijeme("06:00", ""), "");
+  assert.equal(provjeriRadnoVrijeme("", ""), "");
+  assert.match(provjeriRadnoVrijeme("06:00", ""), /od i do/);
+  assert.match(provjeriRadnoVrijeme("14:00", "06:00"), /nakon početka/);
+  assert.equal(provjeriRadnoVrijeme("06:00", "14:00"), "");
 });
 
 test("redoslijed i prošle obavijesti", () => {

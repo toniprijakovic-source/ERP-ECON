@@ -74,6 +74,22 @@ export function kratkiOpis(o) {
   return `${VRSTE_OBAVIJESTI[o?.vrsta] || ""} ${n.datumi}`.trim();
 }
 
+// Radno vrijeme se bira iz popisa (od – do, svakih pola sata od 05:00 do 22:00), a sprema kao tekst "07:00 – 13:00" (isto polje kao prije).
+export const VREMENA_RADA = Array.from({ length: (22 - 5) * 2 + 1 }, (_, i) => `${dvije(5 + Math.floor(i / 2))}:${i % 2 ? "30" : "00"}`);
+// "07:00 – 13:00", "6:00-12:00", "06.00 - 12.00" → { od: "07:00", do: "13:00" }; ništa prepoznatljivo → { od: "", do: "" }
+export function rastaviRadnoVrijeme(tekst) {
+  const m = String(tekst || "").match(/(\d{1,2})[:.](\d{2})\s*[-–—]\s*(\d{1,2})[:.](\d{2})/);
+  return m ? { od: `${dvije(+m[1])}:${m[2]}`, do: `${dvije(+m[3])}:${m[4]}` } : { od: "", do: "" };
+}
+export const spojiRadnoVrijeme = (od, doVremena) => (od && doVremena ? `${od} – ${doVremena}` : "");
+// Poruka za nepotpun ili obrnut izbor; "" kad je u redu (oba prazna = bez radnog vremena na obavijesti).
+export function provjeriRadnoVrijeme(od, doVremena) {
+  if (!od && !doVremena) return "";
+  if (!od || !doVremena) return "Odaberite radno vrijeme od i do (ili oboje ostavite prazno).";
+  if (doVremena <= od) return "Kraj radnog vremena mora biti nakon početka.";
+  return "";
+}
+
 // Naziv PDF datoteke
 export function nazivPdfObavijesti(o) {
   if (o?.vrsta === "produzeno") return `Obavijest o radnom vremenu - produzeno radno vrijeme ${o.od}${o.do && o.do !== o.od ? ` do ${o.do}` : ""}.pdf`;
