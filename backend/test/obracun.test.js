@@ -16,7 +16,7 @@ const provjeri = (naziv, uvjet, detalj) => { (uvjet ? ok++ : lose++); console.lo
 const baca = (fn) => { try { fn(); return null; } catch (e) { return e; } };
 
 const dokument = () => ({
-  zaglavlje: [{ oznaka: "BV:", tekst: "Musterstraße 1" }],
+  zaglavlje: [{ oznaka: "BV:", tekst: "Musterstraße 1" }, { oznaka: "Auftrags-Nr.:", tekst: "4500123" }],
   auftraggeber: "Kupac GmbH",
   grupe: [{ id: "g1", naziv: "Hauptauftrag", vrsta: "ugovor", popustPct: 3, stavke: [{ id: "n1", tip: "naslov", pozicija: "01.", opis: "Balkone" }, { id: "s1", tip: "stavka", pozicija: "01.01", opis: "Balkon", jm: "Stk", cijena: 1000, kolicina: 10 }] }],
   listovi: [{ id: "l1", rb: 1, datum: "2026-09-04", status: "nacrt", redovi: { s1: [{ kolicina: 5, posto: 80, dodatak: "(geliefert)" }], nepoznata: [{ kolicina: 1, posto: 100 }] } }],
@@ -38,6 +38,11 @@ const seed = {
   zaposlenici: [zap("pro", "Projekti", "poz-pro"), zap("otp", "Otpremnice", "poz-otp"), zap("kup", "Kupci", "poz-kup")],
   pozicijeZaposlenika: [{ id: "poz-pro", naziv: "Voditelj projekta", moduli: ["projekti"] }, { id: "poz-otp", naziv: "Otprema", moduli: ["otpremnice"] }, { id: "poz-kup", naziv: "Kupci", moduli: ["partneri"] }],
   projekti: [{ id: "p1", sifra: "RN 170-900", naziv: "Test", status: "U izradi" }, { id: "p2", sifra: "RN 170-901", naziv: "Test 2", status: "U izradi" }],
+  // Izlazni računi iz Konplasta: račun 1/1/8 i njegov storno (provjera storna odbijenog računa).
+  __izlazniRacuni: [
+    { id: "ir1", izvor_kljuc: "2026/IFB/000001", sazetak: "a", vrsta: "racun", datum: "2026-09-10", broj: "1/1/8", kupac_oib: "", podaci: { vrsta: "racun", broj: "1/1/8", iznosi: { neto: 3900 }, napomene: ["RN 170-900"] } },
+    { id: "ir2", izvor_kljuc: "2026/IFB/000003", sazetak: "b", vrsta: "odobrenje", datum: "2026-09-21", broj: "3/1/8", kupac_oib: "", podaci: { vrsta: "odobrenje", broj: "3/1/8", iznosi: { neto: -3900 }, napomene: ["Storno računa br. 1/1/8"] } },
+  ],
 };
 const mapa = fs.mkdtempSync(path.join(os.tmpdir(), "erp-test-ob-"));
 const seedPutanja = path.join(mapa, "seed.json");
@@ -86,22 +91,97 @@ const h = async (metoda, ruta, tijelo, zaglavlja = {}) => {
   x = await h("GET", "/api/obracun/projekt/p1", undefined, OTP);
   provjeri("čitanje nakon spremanja", x.s === 200 && x.j.verzija === 2, JSON.stringify(x.j).slice(0, 120));
 
-  console.log("\n— Fakturirani list");
+  console.log("\n— Potvrda Bauleitunga, fakturiranje (pravila kupca od 2027.)");
   const f = dokument(); f.listovi[0] = { ...f.listovi[0], status: "fakturirano", racunBroj: "1/1/8", racunIznos: 3900, snimka };
   x = await h("PUT", "/api/obracun/projekt/p1", { podaci: f, verzija: 2 }, PRO);
-  provjeri("označen fakturiranim (verzija 3, iznos računa 3900)", x.s === 200 && x.j.verzija === 3 && x.j.podaci.listovi[0].racunIznos === 3900, JSON.stringify(x.j).slice(0, 200));
+  provjeri("fakturirano iz nacrta → 400 (najprije Potvrđeno)", x.s === 400 && /Potvrđeno/.test(x.j.error), JSON.stringify(x.j).slice(0, 160));
+  const pot = dokument(); pot.listovi[0] = { ...pot.listovi[0], status: "potvrdjeno", datumPotvrde: "2026-09-05" };
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: pot, verzija: 2 }, PRO);
+  provjeri("Potvrđeno bez imena iz Bauleitunga → 400", x.s === 400 && /Bauleitung/.test(x.j.error), JSON.stringify(x.j).slice(0, 160));
+  pot.listovi[0].potvrdio = "Hr. Muster (Bauleitung)";
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: pot, verzija: 2 }, PRO);
+  provjeri("Potvrđeno s imenom i datumom (verzija 3)", x.s === 200 && x.j.verzija === 3 && x.j.podaci.listovi[0].potvrdio === "Hr. Muster (Bauleitung)", JSON.stringify(x.j).slice(0, 200));
+  f.listovi[0] = { ...f.listovi[0], datumPotvrde: "2026-09-05", potvrdio: "Hr. Muster (Bauleitung)" };
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: f, verzija: 3 }, PRO);
+  provjeri("iz Potvrđeno → fakturirano (verzija 4, iznos računa 3900)", x.s === 200 && x.j.verzija === 4 && x.j.podaci.listovi[0].racunIznos === 3900, JSON.stringify(x.j).slice(0, 200));
   const promjena = JSON.parse(JSON.stringify(f)); promjena.listovi[0].redovi.s1[0].kolicina = 50; promjena.listovi[0].snimka.ukupno = 1; promjena.listovi[0].racunIznos = 1; promjena.listovi[0].napomena = "ispravak napomene";
-  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: promjena, verzija: 3 }, PRO);
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: promjena, verzija: 4 }, PRO);
   const l = x.j?.podaci?.listovi?.[0];
   provjeri("dok je fakturiran: redovi, snimka i iznos ostaju spremljeni, napomena se smije mijenjati", x.s === 200 && l.redovi.s1[0].kolicina === 5 && l.snimka.ukupno === 4000 && l.racunIznos === 3900 && l.napomena === "ispravak napomene", JSON.stringify(l).slice(0, 300));
-  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: { ...dokument(), listovi: [] }, verzija: 4 }, PRO);
-  provjeri("brisanje fakturiranog lista → 409", x.s === 409 && /obrisati/.test(x.j.error), JSON.stringify(x.j).slice(0, 160));
-  const vrati = dokument(); vrati.listovi[0].status = "potvrdjeno";
-  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: vrati, verzija: 4 }, PRO);
-  provjeri("povratak statusa pa izmjena je dopuštena (bez snimke)", x.s === 200 && x.j.podaci.listovi[0].status === "potvrdjeno" && !x.j.podaci.listovi[0].snimka, JSON.stringify(x.j).slice(0, 160));
   x = await h("PUT", "/api/obracun/projekt/p1", { podaci: { ...dokument(), listovi: [] }, verzija: 5 }, PRO);
-  provjeri("nefakturirani list se smije obrisati", x.s === 200 && x.j.podaci.listovi.length === 0, x.s);
-  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: "nije objekt", verzija: 6 }, PRO);
+  provjeri("brisanje fakturiranog lista → 409", x.s === 409 && /obrisati/.test(x.j.error), JSON.stringify(x.j).slice(0, 160));
+
+  console.log("\n— Prilozi lista i most (XRechnung)");
+  const PDF = Buffer.from("%PDF-1.4\n% test Abrechnungsblatt\n%%EOF"), JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+  const hp = async (ruta, bajtovi, tko) => { const res = await fetch(`http://127.0.0.1:${PORT}${ruta}`, { method: "PUT", headers: { "Content-Type": "application/octet-stream", ...tko }, body: bajtovi }); let j = null; try { j = await res.json(); } catch {} return { s: res.status, j }; };
+  const bajtovi = async (ruta, tko) => { const res = await fetch(`http://127.0.0.1:${PORT}${ruta}`, { headers: tko }); return { s: res.status, b: Buffer.from(await res.arrayBuffer()), tip: res.headers.get("content-type") }; };
+  const MOST = { "X-Most-Token": "test-most-token-0123456789abcdef" };
+  x = await hp("/api/obracun/projekt/p1/prilog?list=l1&vrsta=abrechnung&naziv=Abrechnungsblatt%20I.pdf", PDF, PRO);
+  provjeri("Abrechnungsblatt fakturiranog lista spremljen", x.s === 200 && x.j.prilozi.length === 1 && x.j.prilozi[0].naziv === "Abrechnungsblatt I.pdf", JSON.stringify(x.j).slice(0, 200));
+  x = await hp("/api/obracun/projekt/p1/prilog?list=l1&vrsta=aufmass", JPG, PRO);
+  provjeri("Aufmaß mora biti PDF → 400", x.s === 400, x.s);
+  x = await hp("/api/obracun/projekt/p1/prilog?list=l1&vrsta=potpisano&naziv=potvrda.jpg", JPG, PRO);
+  provjeri("potpisana potvrda smije biti JPG", x.s === 200 && x.j.prilozi.some((p) => p.vrsta === "potpisano" && p.mime === "image/jpeg"), JSON.stringify(x.j).slice(0, 200));
+  x = await hp("/api/obracun/projekt/p1/prilog?list=l1&vrsta=potpisano", Buffer.from("nije datoteka"), PRO);
+  provjeri("nepoznata vrsta datoteke → 400", x.s === 400, x.s);
+  x = await hp("/api/obracun/projekt/p1/prilog?list=l1&vrsta=potpisano", PDF, OTP);
+  provjeri("tko ne mijenja projekte ne dodaje prilog → 403", x.s === 403, x.s);
+  x = await h("GET", "/api/obracun/projekt/p1", undefined, OTP);
+  const abr = (x.j?.prilozi || []).find((p) => p.vrsta === "abrechnung");
+  provjeri("prilozi su u odgovoru obračuna", x.s === 200 && x.j.prilozi.length === 2 && abr, JSON.stringify(x.j?.prilozi));
+  let b = await bajtovi(`/api/obracun/projekt/p1/prilog/${abr.id}`, OTP);
+  provjeri("prilog se preuzima (isti bajtovi)", b.s === 200 && b.b.equals(PDF) && /pdf/.test(b.tip), b.s);
+  x = await h("DELETE", `/api/obracun/projekt/p1/prilog/${abr.id}`, undefined, PRO);
+  provjeri("Abrechnungsblatt fakturiranog lista se ne briše ručno → 409", x.s === 409, x.s);
+  x = await h("GET", "/api/most/obracun/racun?sifra=RN%20170-900&broj=1%2F1%2F8");
+  provjeri("most bez tokena → odbijen", x.s === 401 || x.s === 403, x.s);
+  x = await h("GET", "/api/most/obracun/racun?sifra=RN%20170-900&broj=1%2F1%2F8", undefined, MOST);
+  provjeri("most: račun 1/1/8 → list I, Auftrags-Nr., potvrda, prilozi (potvrda prva)", x.s === 200 && x.j.nadjeno && x.j.auftragsNr === "4500123" && x.j.list.potvrdio === "Hr. Muster (Bauleitung)" && x.j.prilozi.map((p) => p.vrsta).join() === "potpisano,abrechnung", JSON.stringify(x.j).slice(0, 300));
+  b = await bajtovi(`/api/most/obracun/prilog/${x.j.prilozi[1].id}`, MOST);
+  provjeri("most preuzima prilog", b.s === 200 && b.b.equals(PDF), b.s);
+  x = await h("GET", "/api/most/obracun/racun?sifra=RN%20170-900&broj=9%2F9%2F9", undefined, MOST);
+  provjeri("most: nepoznat račun → nije nađeno", x.s === 200 && x.j.nadjeno === false, JSON.stringify(x.j));
+
+  console.log("\n— Račun odbijen → ispravak s novim brojem");
+  const odb = JSON.parse(JSON.stringify(f)); odb.listovi[0] = { ...odb.listovi[0], status: "odbijeno", odbijeniRacuni: [{ broj: "lažni", odbijeno: "2026-09-20", razlog: "" }] };
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: odb, verzija: 5 }, PRO);
+  provjeri("odbijanje bez razloga → 400", x.s === 400 && /razlog/.test(x.j.error), JSON.stringify(x.j).slice(0, 160));
+  odb.listovi[0].odbijeniRacuni[0].razlog = "Pos. 01.01 Menge nicht anerkannt";
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: odb, verzija: 5 }, PRO);
+  let lo = x.j?.podaci?.listovi?.[0];
+  provjeri("odbijen: račun 1/1/8 ide u povijest (broj, iznos iz baze, tko), list se otključava", x.s === 200 && x.j.verzija === 6 && lo.status === "odbijeno" && !lo.racunBroj && !lo.snimka && lo.odbijeniRacuni.length === 1 && lo.odbijeniRacuni[0].broj === "1/1/8" && lo.odbijeniRacuni[0].iznos === 3900 && lo.odbijeniRacuni[0].zabiljezio === "Test Projekti", JSON.stringify(lo).slice(0, 400));
+  provjeri("zamrznuti Abrechnungsblatt odbijenog računa uklonjen, potpisana potvrda ostaje", x.j.prilozi.map((p) => p.vrsta).join() === "potpisano", JSON.stringify(x.j.prilozi));
+  provjeri("storno odbijenog računa je u Konplastu (zarada ga ne broji)", x.j.odbijeni?.["1/1/8"]?.uErpu === true && x.j.odbijeni["1/1/8"].storniran === true, JSON.stringify(x.j.odbijeni));
+  const brisiPovijest = JSON.parse(JSON.stringify(x.j.podaci)); brisiPovijest.listovi[0] = { ...brisiPovijest.listovi[0], status: "fakturirano", racunBroj: "4/1/8", snimka, odbijeniRacuni: [] };
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: brisiPovijest, verzija: 6 }, PRO);
+  provjeri("iz „Račun odbijen” ravno u fakturirano → 400 (ponovno potvrda Bauleitunga)", x.s === 400 && /Potvrđeno/.test(x.j.error), JSON.stringify(x.j).slice(0, 160));
+  const ponovo = JSON.parse(JSON.stringify(brisiPovijest)); ponovo.listovi[0] = { ...ponovo.listovi[0], status: "potvrdjeno", potvrdio: "", racunBroj: "", snimka: undefined };
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: ponovo, verzija: 6 }, PRO);
+  provjeri("nova potvrda traži ime iz Bauleitunga", x.s === 400 && /Bauleitung/.test(x.j.error), x.s);
+  ponovo.listovi[0].potvrdio = "Hr. Muster (Bauleitung)"; ponovo.listovi[0].datumPotvrde = "2026-09-25";
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: ponovo, verzija: 6 }, PRO);
+  provjeri("ponovno potvrđeno; povijest odbijenih ostaje iako je preglednik poslao praznu", x.s === 200 && x.j.verzija === 7 && x.j.podaci.listovi[0].odbijeniRacuni.length === 1, JSON.stringify(x.j?.podaci?.listovi?.[0]).slice(0, 300));
+  const istiBroj = JSON.parse(JSON.stringify(x.j.podaci)); istiBroj.listovi[0] = { ...istiBroj.listovi[0], status: "fakturirano", racunBroj: "1/1/8", snimka };
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: istiBroj, verzija: 7 }, PRO);
+  provjeri("ispravljeni račun s odbijenim brojem → 400", x.s === 400 && /novi broj/.test(x.j.error), JSON.stringify(x.j).slice(0, 160));
+  istiBroj.listovi[0].racunBroj = "4/1/8";
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: istiBroj, verzija: 7 }, PRO);
+  provjeri("ispravljeni račun 4/1/8 fakturiran, povijest 1/1/8 ostaje", x.s === 200 && x.j.verzija === 8 && x.j.podaci.listovi[0].racunBroj === "4/1/8" && x.j.podaci.listovi[0].odbijeniRacuni[0].broj === "1/1/8", JSON.stringify(x.j?.podaci?.listovi?.[0]).slice(0, 300));
+
+  console.log("\n— Povratak i brisanje");
+  const vrati = JSON.parse(JSON.stringify(x.j.podaci)); vrati.listovi[0].status = "potvrdjeno"; delete vrati.listovi[0].snimka;
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: vrati, verzija: 8 }, PRO);
+  provjeri("povratak statusa pa izmjena je dopuštena (bez snimke)", x.s === 200 && x.j.podaci.listovi[0].status === "potvrdjeno" && !x.j.podaci.listovi[0].snimka, JSON.stringify(x.j).slice(0, 160));
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: { ...dokument(), listovi: [] }, verzija: 9 }, PRO);
+  provjeri("list s odbijenim računom se ne briše (zapis o odbijanju) → 409", x.s === 409 && /odbijeni račun/.test(x.j.error), JSON.stringify(x.j).slice(0, 160));
+  const sDrugim = JSON.parse(JSON.stringify(vrati)); sDrugim.listovi.push({ id: "l2", rb: 2, datum: "2026-10-01", status: "nacrt", redovi: {} });
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: sDrugim, verzija: 9 }, PRO);
+  provjeri("novi list II (verzija 10)", x.s === 200 && x.j.verzija === 10 && x.j.podaci.listovi.length === 2, x.s);
+  x = await hp("/api/obracun/projekt/p1/prilog?list=l2&vrsta=potpisano&naziv=potvrda%20II", PDF, PRO);
+  provjeri("potvrda uz list II", x.s === 200 && x.j.prilozi.some((p) => p.listId === "l2"), x.s);
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: vrati, verzija: 10 }, PRO);
+  provjeri("nefakturirani list II se smije obrisati; njegovi prilozi nestaju, list I i njegova potvrda ostaju", x.s === 200 && x.j.podaci.listovi.length === 1 && !x.j.prilozi.some((p) => p.listId === "l2") && x.j.prilozi.some((p) => p.listId === "l1"), JSON.stringify(x.j?.prilozi));
+  x = await h("PUT", "/api/obracun/projekt/p1", { podaci: "nije objekt", verzija: 11 }, PRO);
   provjeri("neispravno tijelo → 400", x.s === 400, x.s);
 
   console.log(`\n${ok} prošlo, ${lose} palo`);

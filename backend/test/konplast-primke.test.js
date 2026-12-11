@@ -123,6 +123,15 @@ const stranicaOki = ({ broj = "4/1/6", veza = "( IFB 26-179/1/15 )", opis = "Ovi
   const d = Object.fromEntries(dop.map((x) => [x.id, x.podaci]));
   provjeri("odobrenje dobiva RN i kupca s računa (pun i kratak broj, IFZ)", /po računu 60\/1\/15 — RN 170-901/.test(d.o1.napomene.join("|")) && d.o4.napomene.some((n) => /RN 170-902/.test(n)) && d.o3.napomene.some((n) => /RN 170-903/.test(n)) && d.o4.kupac.naziv === "Kupac B" && d.o4.vezaRacunId === "r179", JSON.stringify([d.o1, d.o4, d.o3]));
   provjeri("odobrenje bez veze i računi ostaju isti", d.o2.napomene.length === 1 && d.r60.napomene.length === 1);
+  // Storno računa (IFB s minusom, veza samo u napomeni) preuzima RN izvornog računa — inače bi izvorni račun projektu i dalje davao prihod.
+  const { vezaStorna } = require("../izlazni-racuni");
+  provjeri("veza storna iz napomene", JSON.stringify(vezaStorna(["Storno računa br. 38/1/15"])) === JSON.stringify({ vrsta: "", broj: "38/1/15" }) && JSON.stringify(vezaStorna("storno racuna broj: 7/1/8")) === JSON.stringify({ vrsta: "", broj: "7/1/8" }) && vezaStorna(["RN 170-900"]) === null);
+  const st = Object.fromEntries(dopuniOdobrenja([
+    red("r38", "2026/IFB/000038", { vrsta: "racun", broj: "38/1/15", napomene: ["RN 180-966"], kupac: { naziv: "Kupac D" } }),
+    red("r40", "2026/IFB/000040", { vrsta: "odobrenje", broj: "40/1/15", napomene: ["Storno računa br. 38/1/15"], kupac: { naziv: "Kupac D" } }),
+    red("r41", "2026/IFB/000041", { vrsta: "racun", broj: "41/1/15", napomene: ["Storno računa br. 38/1/15 — ponovljeni tekst, ali ovo je račun"], kupac: { naziv: "Kupac D" } }),
+  ]).map((x) => [x.id, x.podaci]));
+  provjeri("storno dobiva RN izvornog računa; običan račun s istom riječi se ne dira", /po računu 38\/1\/15 — RN 180-966/.test(st.r40.napomene.join("|")) && st.r41.napomene.length === 1 && st.r38.napomene.length === 1, JSON.stringify(st));
 
   // ---------------------------------------------------------------- API
   console.log("— API (most, zarada, ovjera, razduženje)");

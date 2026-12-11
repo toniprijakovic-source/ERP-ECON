@@ -30,8 +30,9 @@ const dokumentiZ = [];
 const urRacuni = [];
 const urTroskovi = new Map();
 const urPostavke = new Map();
-// Tablice izlaznih računa (izlazni-racuni.js).
-const irRacuni = [];
+// Tablice izlaznih računa (izlazni-racuni.js). Početni računi mogu doći iz SEED_FILE pod ključem __izlazniRacuni (retci kao u tablici).
+const irRacuni = Array.isArray(store.__izlazniRacuni) ? store.__izlazniRacuni : [];
+delete store.__izlazniRacuni;
 const kpPrimke = []; // konplast_primke (konplast-primke.js)
 const irPostavke = new Map();
 // Tablica razduzenja (razduzenje.js).
@@ -39,6 +40,8 @@ const razduzenja = new Map();
 // Tablica obracun_projekta (obracun.js). Početni obračuni mogu doći iz SEED_FILE pod ključem __obracuni ({ projektId: podaci }).
 const obracuni = new Map(Object.entries(store.__obracuni || {}).map(([k, v]) => [k, { projekt_id: k, podaci: v, verzija: 1, izmijenjeno: new Date().toISOString(), izmijenio: "uvoz" }]));
 delete store.__obracuni;
+// Tablica obracun_prilozi (obracun.js): prilozi obračunskih listova (bajtovi u memoriji).
+const obPrilozi = [];
 // Tablica kupaonice_datoteke (kupaonice-plan.js): planovi proizvodnje kupaonica i Typenaufstellung.
 const kupDatoteke = [];
 let kupBrojac = 0;
@@ -211,6 +214,12 @@ async function query(sql, params = []) {
   if (/^\s*INSERT INTO obracun_projekta/.test(s)) { if (obracuni.has(params[0])) throw new Error("duplicate key value violates unique constraint obracun_projekta_pkey"); obracuni.set(params[0], { projekt_id: params[0], podaci: JSON.parse(params[1]), verzija: 1, izmijenjeno: new Date().toISOString(), izmijenio: params[2] }); return odgovor([{}]); }
   if (/^\s*UPDATE obracun_projekta SET podaci = \$2/.test(s)) { const x = obracuni.get(params[0]); if (!x || x.verzija !== params[3]) return odgovor([]); Object.assign(x, { podaci: JSON.parse(params[1]), verzija: x.verzija + 1, izmijenjeno: new Date().toISOString(), izmijenio: params[2] }); return odgovor([{}]); }
   if (/FROM obracun_projekta WHERE projekt_id = \$1/.test(s)) { const x = obracuni.get(params[0]); return odgovor(x ? [klon(x)] : []); }
+  if (/^\s*DELETE FROM obracun_prilozi WHERE projekt_id = \$1 AND list_id = \$2 AND vrsta = \$3/.test(s)) { const prije = obPrilozi.length; for (let i = obPrilozi.length - 1; i >= 0; i--) { const p = obPrilozi[i]; if (p.projekt_id === params[0] && p.list_id === params[1] && p.vrsta === params[2]) obPrilozi.splice(i, 1); } return { rows: [], rowCount: prije - obPrilozi.length }; }
+  if (/^\s*DELETE FROM obracun_prilozi WHERE id = \$1 AND projekt_id = \$2/.test(s)) { const i = obPrilozi.findIndex((p) => p.id === params[0] && p.projekt_id === params[1]); if (i >= 0) obPrilozi.splice(i, 1); return { rows: [], rowCount: i >= 0 ? 1 : 0 }; }
+  if (/^\s*INSERT INTO obracun_prilozi/.test(s)) { obPrilozi.push({ id: params[0], projekt_id: params[1], list_id: params[2], vrsta: params[3], naziv: params[4], mime: params[5], velicina: params[6], sadrzaj: Buffer.from(params[7]), dodano: new Date().toISOString(), dodao: params[8] }); return odgovor([{}]); }
+  if (/FROM obracun_prilozi WHERE id = \$1/.test(s)) return odgovor(obPrilozi.filter((p) => p.id === params[0]).map((p) => ({ ...p })));
+  if (/FROM obracun_prilozi WHERE projekt_id = \$1 AND list_id = \$2/.test(s)) return odgovor(obPrilozi.filter((p) => p.projekt_id === params[0] && p.list_id === params[1]).map(({ sadrzaj, ...p }) => p));
+  if (/FROM obracun_prilozi WHERE projekt_id = \$1/.test(s)) return odgovor(obPrilozi.filter((p) => p.projekt_id === params[0]).map(({ sadrzaj, ...p }) => p));
   // Tablica razduzenja (razduzenje.js).
   if (/^\s*INSERT INTO razduzenja/.test(s)) { razduzenja.set(params[0], { kljuc: params[0], podaci: JSON.parse(params[1]), zakljucano: !!params[2], izmijenjeno: new Date().toISOString(), izmijenio: params[3] }); return odgovor([{}]); }
   if (/FROM razduzenja ORDER BY kljuc/.test(s)) return odgovor([...razduzenja.values()].sort((a, b) => a.kljuc.localeCompare(b.kljuc)).map(klon));
@@ -238,6 +247,8 @@ async function query(sql, params = []) {
   }
   if (/^\s*UPDATE izlazni_racuni SET sazetak = \$2/.test(s)) { const x = irRacuni.find((y) => y.id === params[0]); if (x) Object.assign(x, { sazetak: params[1], vrsta: params[2], datum: params[3], broj: params[4], kupac_oib: params[5], podaci: JSON.parse(params[6]) }); return odgovor(x ? [{}] : []); }
   if (/^\s*UPDATE izlazni_racuni SET rucno = \$2/.test(s)) { const x = irRacuni.find((y) => y.id === params[0]); if (x) x.rucno = params[1] == null ? null : JSON.parse(params[1]); return odgovor(x ? [{}] : []); }
+  // Odobrenja i odbijeni računi za provjeru storna (obracun.js → stanjeOdbijenih).
+  if (/FROM izlazni_racuni WHERE vrsta = 'odobrenje' OR podaci->>'broj' = ANY/.test(s)) return odgovor(irRacuni.filter((x) => x.vrsta === "odobrenje" || (params[0] || []).includes(x.podaci?.broj)).map((x) => ({ vrsta: x.vrsta, broj: x.podaci?.broj, napomene: klon(x.podaci?.napomene || []), veza: klon(x.podaci?.vezaRacun || null), neto: String(x.podaci?.iznosi?.neto ?? "") })));
   if (/FROM izlazni_racuni WHERE izvor_kljuc = \$1/.test(s)) return odgovor(irRacuni.filter((x) => x.izvor_kljuc === params[0]).map((x) => ({ id: x.id, sazetak: x.sazetak })));
   if (/FROM izlazni_racuni WHERE vrsta = 'racun' AND datum < \$1/.test(s)) return odgovor(irRacuni.filter((x) => x.vrsta === "racun" && x.datum < params[0]).map(klon));
   if (/FROM izlazni_racuni WHERE datum >= \$1/.test(s)) return odgovor(irRacuni.filter((x) => x.datum >= params[0]).sort((a, b) => b.datum.localeCompare(a.datum) || b.broj.localeCompare(a.broj)).map(klon));

@@ -44,15 +44,26 @@ function rnIzTeksta(t) {
   return out.slice(0, 10);
 }
 
-// ---------- Odobrenje (OKI) → RN i kupac s računa na koji se poziva ----------
-// redovi = [{ podaci, ... }] iz izlazni_racuni. Odobrenje nosi podaci.vezaRacun { vrsta: "IFB" | "IFZ" | "", broj: "179/1/15" ili "60" }.
-// Traži se račun iste godine (po izvoru "2026/IFB/…"), inače bilo koje; kratki broj "60" = račun "60/…". Vraća nove retke (ulaz se ne mijenja).
+// ---------- Storno računa (Konplast: novi IFB s minusom i napomenom "Storno računa br. 38/1/15") ----------
+// Storno nema RN u zaglavlju; bez veze bi završio među "Računima bez projekta", a izvorni račun bi projektu i dalje davao prihod (dvaput
+// fakturirano). Veza na izvorni račun čita se iz napomene, pa storno preuzima RN i kupca kao odobrenje (dopuniOdobrenja).
+const STORNO_IZRAZ = /storno\s+ra[čc]una\s*(?:br(?:oj)?\.?)?\s*:?\s*(\d{1,6}(?:\/\d{1,6}){0,3})/i;
+function vezaStorna(napomene) {
+  const m = (Array.isArray(napomene) ? napomene : [napomene]).join(" | ").match(STORNO_IZRAZ);
+  return m ? { vrsta: "", broj: m[1] } : null;
+}
+
+// ---------- Odobrenje (OKI) i storno → RN i kupac s računa na koji se poziva ----------
+// redovi = [{ podaci, ... }] iz izlazni_racuni. Odobrenje nosi podaci.vezaRacun { vrsta: "IFB" | "IFZ" | "", broj: "179/1/15" ili "60" };
+// storno računa vezu ima samo u napomeni (vezaStorna). Traži se račun iste godine (po izvoru "2026/IFB/…"), inače bilo koje; kratki broj
+// "60" = račun "60/…". Vraća nove retke (ulaz se ne mijenja).
 function dopuniOdobrenja(redovi) {
-  const racuni = (redovi || []).filter((r) => !r.podaci?.vezaRacun && r.podaci?.broj);
+  const veza = (r) => r.podaci?.vezaRacun || (r.podaci?.vrsta === "odobrenje" ? vezaStorna(r.podaci?.napomene) : null);
+  const racuni = (redovi || []).filter((r) => !veza(r) && r.podaci?.broj);
   const godina = (r) => String(r.podaci?.izvor?.kljuc || "").slice(0, 4);
   const vrstaIzvora = (r) => String(r.podaci?.izvor?.kljuc || "").split("/")[1] || "";
   return (redovi || []).map((r) => {
-    const v = r.podaci?.vezaRacun;
+    const v = veza(r);
     if (!v?.broj) return r;
     const odgovara = (x) => (!v.vrsta || vrstaIzvora(x) === v.vrsta) && (v.broj.includes("/") ? x.podaci.broj === v.broj : String(x.podaci.broj).startsWith(`${v.broj}/`));
     const kandidati = racuni.filter(odgovara);
@@ -252,4 +263,4 @@ function registrirajIzlazneRacune(app, d) {
   return { pripremi };
 }
 
-module.exports = { registrirajIzlazneRacune, rnIzTeksta, ocistiIzlazni, satiPoProjektima, dopuniOdobrenja, ZADANO };
+module.exports = { registrirajIzlazneRacune, rnIzTeksta, ocistiIzlazni, satiPoProjektima, dopuniOdobrenja, vezaStorna, ZADANO };
