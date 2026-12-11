@@ -79,6 +79,11 @@ export function ugovorObracuna(obracun) {
   return { grupe, bruto: z("bruto"), popust: z("popust"), neto: z("neto") };
 }
 
+// Ugovorena vrijednost za naručeno, prijedlog avansa i odbitak avansa: ručno upisan iznos ugovora (obracun.ugovorenaVrijednost, kad se ugovor
+// ne poklapa sa zbrojem ugovorenih količina × cijena), inače ugovor + Nachträge po stavkama (neto nakon popusta).
+export const rucnaVrijednostUgovora = (obracun) => (broj(obracun?.ugovorenaVrijednost) > 0 ? r2(obracun.ugovorenaVrijednost) : 0);
+export const ugovorenaVrijednost = (obracun) => rucnaVrijednostUgovora(obracun) || ugovorObracuna(obracun).neto;
+
 const poRb = (listovi) => [...(listovi || [])].sort((a, b) => broj(a.rb) - broj(b.rb));
 export const sortiraniListovi = (obracun) => poRb(obracun?.listovi);
 export const prethodniList = (obracun, list) => poRb(obracun?.listovi).filter((l) => broj(l.rb) < broj(list?.rb)).slice(-1)[0] || null;
@@ -193,7 +198,8 @@ export function sazetakObracuna(obracun) {
       if (broj(s.kolicina) > 0 && k > broj(s.kolicina) + 1e-9) upozorenja.push({ vrsta: "vise", tekst: `${s.pozicija ? `${s.pozicija} ` : ""}${String(s.opis || "").slice(0, 60)}: obračunato ${fmtBroj(k)} ${s.jm || ""}, ugovoreno ${fmtBroj(s.kolicina)} ${s.jm || ""}.` });
     });
   }
-  return { ugovor, naruceno: ugovor.neto, narucenoBruto: ugovor.bruto, obracunato, fakturirano, zadnji, zadnjiFakt, brojListova: listovi.length, upozorenja };
+  const rucno = rucnaVrijednostUgovora(obracun);
+  return { ugovor, naruceno: rucno || ugovor.neto, narucenoRucno: !!rucno, narucenoPoStavkama: ugovor.neto, narucenoBruto: ugovor.bruto, obracunato, fakturirano, zadnji, zadnjiFakt, brojListova: listovi.length, upozorenja };
 }
 
 const fmtBroj = (n) => (Math.round(broj(n) * 1000) / 1000).toLocaleString("hr-HR");
@@ -239,3 +245,37 @@ export function greskeObracuna(obracun) {
 
 // Naziv lista za ekran i PDF: "Abrechnung III" / "Schlussrechnung (Abrechnung VI)".
 export const nazivLista = (list) => (list?.konacni ? `Schlussrechnung (${rimski(list.rb)})` : `${rimski(list?.rb)}`);
+
+// ---------- Avans (A-Konto Rechnung) i razmjerni odbitak ----------
+// Avans (obracun.vorauszahlungen): postotak ugovorene vrijednosti (prijedlog) ili ručno upisan iznos; račun izdaje kolegica u Konplastu (avansni
+// račun, broj npr. 9/1/3), a ERP iz toga radi njemački A-Konto Rechnung (pdfAkonto.js) i XRechnung (most). Odbija se razmjerno napretku — isto
+// pravilo kao Zahlungsspezifikacija u mostu (most/lib/kumulativ.js): avans do kumulativa S = min(V, V × S / G), odbitak računa = razlika prema
+// prethodnom kumulativu. V = zbroj izdanih avansa (s brojem računa), G = ugovorena vrijednost (naručeno neto; bez ugovora → osnovica avansa).
+export const ZADANI_POSTOTAK_AVANSA = 30;
+export const iznosAvansa = (osnovica, postotak) => r2(broj(osnovica) * broj(postotak) / 100);
+export function noviAvans(obracun, datum, opis = "") {
+  const postojeci = obracun?.vorauszahlungen || [];
+  const osnovica = ugovorenaVrijednost(obracun);
+  return { id: noviId("av"), rb: postojeci.reduce((m, v) => Math.max(m, broj(v.rb)), 0) + 1, datum: datum || "", opis, osnovica, postotak: ZADANI_POSTOTAK_AVANSA, iznos: iznosAvansa(osnovica, ZADANI_POSTOTAK_AVANSA), rucno: false, zahlungsziel: "", racunBroj: "", napomena: "" };
+}
+// Postotak koji odgovara ručno upisanom iznosu (za prikaz "Menge" na A-Konto računu).
+export const postotakAvansa = (v) => (broj(v?.osnovica) > 0 ? Math.round(broj(v.iznos) / broj(v.osnovica) * 10000) / 100 : 0);
+export const izdaniAvansi = (obracun) => (obracun?.vorauszahlungen || []).filter((v) => String(v.racunBroj || "").trim());
+export const zbrojAvansa = (obracun) => r2(izdaniAvansi(obracun).reduce((a, v) => a + broj(v.iznos), 0));
+// Avansi izdani prije ovoga (za "Bis jetzt fakturiert" na sljedećem A-Konto računu).
+export const prijasnjiAvansi = (obracun, avans) => r2((obracun?.vorauszahlungen || []).filter((v) => v.id !== avans?.id && broj(v.rb) < broj(avans?.rb) && String(v.racunBroj || "").trim()).reduce((a, v) => a + broj(v.iznos), 0));
+
+// Odbitak avansa na obračunskom listu: { kumulativ, odbitak, iznos (ovaj račun), zaPlatiti, odbijenoUkupno } ili null kad avansa nema.
+export function odbitakAvansa(obracun, list) {
+  const V = zbrojAvansa(obracun);
+  if (!(V > 0)) return null;
+  const G = ugovorenaVrijednost(obracun) || broj(izdaniAvansi(obracun)[0]?.osnovica);
+  if (!(G > 0)) return null;
+  const avansDo = (S) => r2(Math.min(V, (V * S) / G));
+  const prev = prethodniList(obracun, list);
+  const prethodniKum = prev ? kumulativnoFakturirano(obracun, prev) : 0;
+  const kumulativ = kumulativnoFakturirano(obracun, list);
+  const iznos = r2(kumulativ - prethodniKum);
+  const odbitak = r2(avansDo(kumulativ) - avansDo(prethodniKum));
+  return { kumulativ, iznos, odbitak, zaPlatiti: r2(iznos - odbitak), odbijenoUkupno: avansDo(kumulativ), avans: V };
+}

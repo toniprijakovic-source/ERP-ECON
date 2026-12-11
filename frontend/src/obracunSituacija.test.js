@@ -175,3 +175,52 @@ test("prazan obračun i provjera", () => {
   assert.ok(g.some((x) => x.includes("isti redni broj")));
   assert.ok(g.some((x) => x.includes("između 0 i 100")));
 });
+
+test("avans: prijedlog 30 % ugovora, ručni iznos, odbitak razmjerno kao Zahlungsspezifikacija (RN 170-288: 176.411,76 / 52.923,53)", async () => {
+  const { noviAvans, iznosAvansa, postotakAvansa, zbrojAvansa, odbitakAvansa, prijasnjiAvansi } = await import("./obracunSituacija.js");
+  const o = { grupe: [{ id: "g", naziv: "Hauptauftrag", vrsta: "ugovor", popustPct: 0, stavke: [{ id: "b", tip: "stavka", pozicija: "1", opis: "Balkonanlage", jm: "psch", cijena: 176411.76, kolicina: 1 }] }], listovi: [], vorauszahlungen: [] };
+  const v = noviAvans(o, "2026-07-10", "Balkonanlage - Vorauszahlung");
+  assert.equal(v.osnovica, 176411.76);
+  assert.equal(v.iznos, 52923.53, "30 % prijedlog");
+  assert.equal(iznosAvansa(176411.76, 25), 44102.94);
+  assert.equal(postotakAvansa({ osnovica: 1000, iznos: 333.33 }), 33.33, "ručno upisan iznos → postotak");
+  o.vorauszahlungen.push(v);
+  assert.equal(zbrojAvansa(o), 0, "bez broja računa iz Konplasta avans se još ne odbija");
+  assert.equal(odbitakAvansa(o, { rb: 1 }), null);
+  v.racunBroj = "6/1/3";
+  assert.equal(zbrojAvansa(o), 52923.53);
+  // 1. Abschlag: kumulativ 149.560,00 → odbitak 30 % = 44.868,00 (isto kao PDF kupcu i most), za platiti 104.692,00
+  const l1 = { id: "l1", rb: 1, status: "fakturirano", racunBroj: "107/1/8", racunIznos: 149560, snimka: { grupe: [], ukupno: 149560, prethodno: 0, iznos: 149560 } };
+  o.listovi.push(l1);
+  const d1 = odbitakAvansa(o, l1);
+  assert.equal(d1.odbitak, 44868);
+  assert.equal(d1.zaPlatiti, 104692);
+  // 2. list: kumulativ do kraja ugovora → odbija se ostatak avansa, nikad više od avansa
+  const l2 = { id: "l2", rb: 2, status: "nacrt", redovi: { b: [{ kolicina: 1, posto: 100 }] } };
+  o.listovi.push(l2);
+  const d2 = odbitakAvansa(o, l2);
+  assert.equal(d2.odbijenoUkupno, 52923.53);
+  assert.equal(d2.odbitak, r2(52923.53 - 44868));
+  const v2 = { id: "av2", rb: 2, iznos: 1000, racunBroj: "9/1/3" };
+  assert.equal(prijasnjiAvansi({ vorauszahlungen: [v, v2] }, v2), 52923.53, "bis jetzt fakturiert na drugom A-Konto računu");
+});
+
+test("ručni iznos ugovora: vrijedi za naručeno, prijedlog avansa i odbitak (kad se ugovor ne poklapa sa stavkama)", async () => {
+  const { ugovorenaVrijednost, noviAvans, odbitakAvansa } = await import("./obracunSituacija.js");
+  const o = { grupe: [{ id: "g", naziv: "Hauptauftrag", vrsta: "ugovor", popustPct: 0, stavke: [{ id: "b", tip: "stavka", pozicija: "1", opis: "Balkon", jm: "Stk", cijena: 1000, kolicina: 10 }] }], listovi: [], vorauszahlungen: [] };
+  assert.equal(ugovorenaVrijednost(o), 10000, "bez ručnog iznosa = po stavkama");
+  o.ugovorenaVrijednost = 12000;
+  assert.equal(ugovorenaVrijednost(o), 12000);
+  assert.equal(sazetakObracuna(o).naruceno, 12000);
+  assert.equal(sazetakObracuna(o).narucenoPoStavkama, 10000);
+  assert.equal(sazetakObracuna(o).narucenoRucno, true);
+  const v = noviAvans(o, "2026-12-11");
+  assert.equal(v.osnovica, 12000);
+  assert.equal(v.iznos, 3600, "30 % ručnog iznosa ugovora");
+  o.vorauszahlungen.push({ ...v, racunBroj: "9/1/3" });
+  const l1 = { id: "l1", rb: 1, status: "fakturirano", racunBroj: "1/1/8", racunIznos: 6000, snimka: { grupe: [], ukupno: 6000, prethodno: 0, iznos: 6000 } };
+  o.listovi.push(l1);
+  assert.equal(odbitakAvansa(o, l1).odbitak, 1800, "3.600 × 6.000 / 12.000");
+  o.ugovorenaVrijednost = 0;
+  assert.equal(sazetakObracuna(o).narucenoRucno, false);
+});
