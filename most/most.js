@@ -16,6 +16,7 @@ import { prikupiStanje } from "./lib/stanje.js";
 import { uskladiMapeProjekata } from "./lib/mape-projekata.js";
 import { uskladiStrukturu, pratiDokumente } from "./lib/dokumenti.js";
 import { uskladiArhivu } from "./lib/arhiva.js";
+import { uskladiMapePonuda } from "./lib/mape-ponuda.js";
 import { obradiDokumenteZ } from "./lib/dokumenti-z.js";
 import { obradiUlazneRacune, obradiOvjereneRacune } from "./lib/ulazni-racuni.js";
 import { obradiIzlazneRacune } from "./lib/izlazni-racuni.js";
@@ -153,7 +154,7 @@ let greskaDokumenataZPrijavljena = false;
 // mapa aktivnih projekata svakih 5 minuta, uz premještanje mapa arhiviranih projekata u Arhivu (greška se u zapisnik upisuje jednom, do oporavka).
 let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0, zadnjiIzlazni = 0, zadnjeKupaonice = 0, zadnjePrimke = 0;
 let greskaUlaznih = false, greskaOvjerenih = false, greskaIzlaznih = false, greskaKupaonica = false, greskaPrimki = false;
-let greskaStanja = false, greskaMapa = false, greskaStrukture = false, greskaDokumenata = false, greskaArhive = false;
+let greskaStanja = false, greskaMapa = false, greskaStrukture = false, greskaDokumenata = false, greskaArhive = false, greskaMapaPonuda = false;
 for (;;) {
   provjeriPogone();
   try {
@@ -276,6 +277,14 @@ for (;;) {
     } catch (e) {
       if (!greskaArhive && !greskaPrijavljena) log("Arhiva mapa projekata: nije uspjelo:", e.message);
       greskaArhive = true;
+    }
+    // Mape ponuda (lib/mape-ponuda.js): mapa po ponudi u mapi kupca i statusa, premještanje kad se status promijeni.
+    try {
+      await uskladiMapePonuda(api, okolina, log);
+      greskaMapaPonuda = false;
+    } catch (e) {
+      if (!greskaMapaPonuda && !greskaPrijavljena) log("Mape ponuda: nije uspjelo:", e.message);
+      greskaMapaPonuda = true;
     }
     try {
       const pocetak = Date.now();
