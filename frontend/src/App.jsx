@@ -2894,6 +2894,7 @@ export default function App() {
   const [evidencijaSatiPocetak, setEvidencijaSatiPocetak] = useState(null); // { tab, prikaz, grupa } kartice Evidencije sati koja se otvara iz nadzorne ploče
   const [kkProjektId, setKkProjektId] = useState(null); // projekt čiji se popis ugrađenog materijala otvara u Kontroli kvalitete
   const [otvoriProjektId, setOtvoriProjektId] = useState(null); // id projekta čije detalje treba otvoriti pri dolasku na Projekte
+  const [otvoriPonudu, setOtvoriPonudu] = useState(null); // { id, laser } — ponuda koju treba otvoriti pri dolasku na Ponude (npr. iz projekta)
   const [toast, setToast] = useState(null);
   const [mbKartica, setMbKartica] = useState(() => new URLSearchParams(window.location.search).get("mb") || ""); // matični broj iz skenirane naljepnice
   const [backupOpen, setBackupOpen] = useState(false);
@@ -3503,7 +3504,7 @@ export default function App() {
           {aktivnaStranica === "transporti" && <TransportiPage db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} pocetniTab={transportiTab} ocistiTab={() => setTransportiTab(null)} />}
           {aktivnaStranica === "nabava" && <NabavaPage db={db} update={update} patchUpiti={patchUpiti} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} dodajMaticne={dodajMaticne} refetchKljuc={refetchKljuc} osvjeziTroskoveRacuna={osvjeziTroskoveRacuna} />}
           {aktivnaStranica === "proizvodnja" && <ProizvodnjaPage refetchKljuc={refetchKljuc} spremiCiljano={spremiCiljano} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} otvoriProjekt={dopusteniKljucevi.includes("projekti") ? (id) => { setOtvoriProjektId(id); setPage("projekti"); } : undefined} />}
-          {(aktivnaStranica === "projekti" || aktivnaStranica === "ponude") && <ProjektiPage key={aktivnaStranica} modul={aktivnaStranica} db={db} update={update} spremiNormativ={spremiNormativ} patchProjekt={patchProjekt} patchProjekti={patchProjekti} pridruziPonudu={pridruziPonudu} patchUpiti={patchUpiti} showToast={showToast} setPage={setPage} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} otvoriProjektId={otvoriProjektId} ocistiOtvoriProjekt={() => setOtvoriProjektId(null)} otvoriKvalitetu={dopusteniKljucevi.includes("kontrola") ? (id) => { setKkProjektId(id); setPage("kontrola"); } : undefined} />}
+          {(aktivnaStranica === "projekti" || aktivnaStranica === "ponude") && <ProjektiPage key={aktivnaStranica} modul={aktivnaStranica} db={db} update={update} spremiNormativ={spremiNormativ} patchProjekt={patchProjekt} patchProjekti={patchProjekti} pridruziPonudu={pridruziPonudu} patchUpiti={patchUpiti} showToast={showToast} setPage={setPage} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} otvoriProjektId={otvoriProjektId} ocistiOtvoriProjekt={() => setOtvoriProjektId(null)} otvoriPonudu={otvoriPonudu} ocistiOtvoriPonudu={() => setOtvoriPonudu(null)} naPonudu={dopusteniKljucevi.includes("ponude") ? (id, laser) => { setOtvoriPonudu({ id, laser: !!laser }); setPage("ponude"); } : undefined} otvoriKvalitetu={dopusteniKljucevi.includes("kontrola") ? (id) => { setKkProjektId(id); setPage("kontrola"); } : undefined} />}
           {(aktivnaStranica === "otpremnice" || aktivnaStranica === "fakturiranje") && <FakturiranjePage key={aktivnaStranica} modul={aktivnaStranica} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} />}
           {aktivnaStranica === "partneri" && <PartneriPage db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} />}
           {aktivnaStranica === "zaposlenici" && <ZaposleniciPage db={db} update={update} showToast={showToast} refetchKljuc={refetchKljuc} mojaPozicija={mojaPozicija} mojId={prijavljenId} />}
@@ -14643,7 +14644,7 @@ function SpojniOtpremnicaModal({ projekt, db, update, showToast, rez, visak, onC
   );
 }
 
-function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt: patchProjektAsync, patchUpiti, showToast, setPage, onClose, mojId, otvoriKvalitetu, spremiProjekt, mozeUredjivati = true, vidiZaradu = false }) {
+function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt: patchProjektAsync, patchUpiti, showToast, setPage, naPonudu, onClose, mojId, otvoriKvalitetu, spremiProjekt, mozeUredjivati = true, vidiZaradu = false }) {
   const kupac = db.kupci.find((k) => k.id === projekt.kupacId);
   const voditelj = db.zaposlenici.find((z) => z.id === projekt.voditeljId);
   const vanjskiSvi = [...(projekt.vanjskiTroskovi || []), ...dodatniTroskoviProjekta(db, projekt.id)];
@@ -14864,6 +14865,27 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
   const vidiIzdatnice = (db.izdatnice || []).length > 0;
   const izdatniceProjekta = (db.izdatnice || []).filter((i) => i.projektId === projekt.id).sort((a, b) => String(b.datum).localeCompare(String(a.datum)));
   const ponudaIzvor = projekt.izvorPonudaId ? db.ponude.find((p) => p.id === projekt.izvorPonudaId) : null;
+  // Ponude projekta s vezom: iz koje je nastao (ponuda ili laser ponuda), pridružene (dodatak) i one koje na projekt pokazuju (projektId).
+  const ponudeProjektaVeze = (() => {
+    const lista = [], bilo = new Set();
+    const dodaj = (p, laser, uloga, dodatak = "") => { if (!p || bilo.has(p.id)) return; bilo.add(p.id); lista.push({ p, laser, uloga, dodatak }); };
+    dodaj(ponudaIzvor, false, "izvor");
+    dodaj(projekt.izvorPonudaLaseraId ? (db.ponudeLasera || []).find((p) => p.id === projekt.izvorPonudaLaseraId) : null, true, "izvor");
+    for (const x of projekt.pridruzenePonude || []) {
+      const laser = x.tip === "laser";
+      dodaj((laser ? db.ponudeLasera || [] : db.ponude || []).find((p) => p.id === x.id) || { id: x.id, broj: x.broj, naziv: "" }, laser, "dodatak", `+${fmtCur(x.vrijednost)}`);
+    }
+    for (const p of db.ponude || []) if (p.projektId === projekt.id) dodaj(p, false, lista.some((v) => v.uloga === "izvor") ? "dodatak" : "izvor");
+    for (const p of db.ponudeLasera || []) if (p.projektId === projekt.id) dodaj(p, true, lista.some((v) => v.uloga === "izvor") ? "dodatak" : "izvor");
+    return lista;
+  })();
+  const redakPonude = ({ p, laser, uloga, dodatak }) => (
+    <div key={p.id} style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+      <span>{uloga === "izvor" ? `Ponuda iz koje je kreiran projekt${laser ? " (laser)" : ""}:` : `Pridružena ponuda${laser ? " (laser)" : ""}:`}</span>
+      <strong className="f-mono">{p.broj}</strong>{p.naziv ? <span>— {p.naziv}</span> : null}{p.status ? <span style={{ color: "var(--ink-soft)" }}>({p.status})</span> : null}{dodatak ? <span style={{ color: "var(--ink-soft)" }}>{dodatak}</span> : null}
+      {naPonudu && <button type="button" style={STIL_LINK_GUMBA} title="Otvara ponudu u modulu Ponude" onClick={() => naPonudu(p.id, laser)}>Otvori ponudu</button>}
+    </div>
+  );
   const spojniRez = useMemo(() => (koristiNormativ ? izracunSpojnih(projekt, db.otpremnice) : null), [koristiNormativ, projekt, db.otpremnice]);
   const tabovi = [
     { key: "osnovno", naziv: "Osnovni podaci", broj: promijenjenoOsnovno ? "● nije spremljeno" : "" },
@@ -14978,8 +15000,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
                 {projekt.promjeneRoka.slice().reverse().map((x, i) => <div key={x.id || i} style={{ fontSize: 11.5, color: "var(--ink-soft)", marginLeft: 10 }}>{fmtDate(x.datum)}: {x.stariRok ? fmtDate(x.stariRok) : "—"} → {fmtDate(x.noviRok)}{x.razlog ? ` · ${x.razlog}${x.napomena ? `, ${x.napomena}` : ""}` : ""}</div>)}
               </div>
             )}
-            {ponudaIzvor && <div style={{ color: "var(--ink-soft)" }}>Kreirano iz ponude {ponudaIzvor.broj}</div>}
-            {(projekt.pridruzenePonude || []).length > 0 && <div style={{ color: "var(--ink-soft)" }}>Pridružene ponude (dodatak): {projekt.pridruzenePonude.map((x) => `${x.broj} (+${fmtCur(x.vrijednost)})`).join(", ")}</div>}
+            {ponudeProjektaVeze.map(redakPonude)}
             {projekt.kopiranoIzProjektaId && <div style={{ color: "var(--ink-soft)" }}>Kopirano iz projekta {db.projekti.find((p) => p.id === projekt.kopiranoIzProjektaId)?.sifra || "(obrisan projekt)"}</div>}
           </div>
           {trakaSpremanja}
@@ -16557,7 +16578,7 @@ function RokoviIStatusiKartica({ analiza, db, mozeMijenjati, mojId, promijeniSta
 
 // Jedna stranica za dva modula: "projekti" (Projekti, Arhivirani projekti) i "ponude" (Ponude,
 // Ponude - Laser) — dijele obrasce i pretvorbu ponude u projekt.
-function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchProjekt, patchProjekti, pridruziPonudu, patchUpiti, showToast, setPage, mojaPozicija, mojId, otvoriProjektId, ocistiOtvoriProjekt, otvoriKvalitetu }) {
+function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchProjekt, patchProjekti, pridruziPonudu, patchUpiti, showToast, setPage, mojaPozicija, mojId, otvoriProjektId, ocistiOtvoriProjekt, otvoriPonudu, ocistiOtvoriPonudu, naPonudu, otvoriKvalitetu }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, modul);
   const [tab, setTab] = useState(dozvKartice[0]?.key || modul);
   useEffect(() => { if (!dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0]?.key || modul); }, [dozvKartice, tab, modul]);
@@ -16783,6 +16804,18 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     setModal("pon");
   };
   const urediLaser = (row) => { setLaserForm({ ...emptyLaser(), ...JSON.parse(JSON.stringify(row)), stavke: row.stavke || [], ostaleStavke: row.ostaleStavke || [], cjenik: { ...prazniCjenikLasera(), ...(row.cjenik || {}) } }); setModal("laser"); };
+  // "Otvori ponudu" iz projekta: na Ponudama se otvara ta ponuda (ponuda ili laser ponuda) u obrascu.
+  useEffect(() => {
+    if (!otvoriPonudu || modul !== "ponude") return;
+    const kartica = otvoriPonudu.laser ? "laser" : "ponude";
+    const p = (otvoriPonudu.laser ? db.ponudeLasera : db.ponude)?.find((x) => x.id === otvoriPonudu.id);
+    if (p && dozvKartice.some((k) => k.key === kartica)) {
+      setTab(kartica);
+      if (otvoriPonudu.laser) urediLaser(p); else urediPonudu(p);
+    } else if (showToast) showToast("Ponuda nije pronađena ili nemate pristup toj kartici ponuda.");
+    ocistiOtvoriPonudu && ocistiOtvoriPonudu();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [otvoriPonudu, modul]);
   // Revizija poslane ponude: kopija sa sljedećim nastavkom _revN, status "U izradi", bez veze na projekt. Sadržaj se uzima iz zadanog zapisa
   // (iz popisa ili iz otvorenog obrasca, da započete izmjene ne propadnu); poslana verzija ostaje nedirnuta. Nova revizija se odmah otvara za doradu.
   const napraviReviziju = (izvor, laser = false) => {
@@ -17320,7 +17353,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
       {cjenikOpen && <CjenikRadaModal cjenikRada={db.cjenikRada} onSave={saveCjenik} onClose={() => setCjenikOpen(false)} />}
       {cjenikLaseraOpen && <CjenikLaseraModal cjenikLasera={db.cjenikLasera} onSave={saveCjenikLasera} onClose={() => setCjenikLaseraOpen(false)} />}
       {zadaciOpen && <StandardniZadaciModal standardniZadaci={db.standardniZadaci} update={update} showToast={showToast} onClose={() => setZadaciOpen(false)} />}
-      {detalj && <ProjektDetaljModal projekt={db.projekti.find((p) => p.id === detalj.id) || detalj} db={db} update={update} spremiNormativ={spremiNormativ} patchProjekt={patchProjekt} patchUpiti={patchUpiti} showToast={showToast} setPage={setPage} onClose={() => setDetalj(null)} mojId={mojId} otvoriKvalitetu={otvoriKvalitetu} spremiProjekt={spremiPodatkeProjekta} mozeUredjivati={mozeProjekti} vidiZaradu={NADZOR_POZICIJE.includes(mojaPozicija?.id)} />}
+      {detalj && <ProjektDetaljModal projekt={db.projekti.find((p) => p.id === detalj.id) || detalj} db={db} update={update} spremiNormativ={spremiNormativ} patchProjekt={patchProjekt} patchUpiti={patchUpiti} showToast={showToast} setPage={setPage} naPonudu={naPonudu} onClose={() => setDetalj(null)} mojId={mojId} otvoriKvalitetu={otvoriKvalitetu} spremiProjekt={spremiPodatkeProjekta} mozeUredjivati={mozeProjekti} vidiZaradu={NADZOR_POZICIJE.includes(mojaPozicija?.id)} />}
 
       {pretvorba && (
         <Modal title="Pretvori ponudu u projekt" onClose={() => setPretvorba(null)}
