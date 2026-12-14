@@ -2697,6 +2697,8 @@ const montaza = require("./montaza").registrirajMontazu(app, { pool, autentikaci
 const mostVeza = require("./most-veza").registrirajMost(app, { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc, mostAutentikacija });
 // Mape projekata na Z: preko mosta: struktura mapa novih projekata, kartica Dokumenti, revizije nacrta i obavijesti za laser (dokumenti-projekta.js).
 const dokumentiProjekta = require("./dokumenti-projekta").registrirajDokumente(app, { pool, autentikacija, mostAutentikacija, ucitajKljuc, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve });
+// Mape ponuda na Z: preko mosta: mapa po ponudi u mapi kupca i statusa, premještanje kad se status promijeni (mape-ponuda.js).
+const mapePonuda = require("./mape-ponuda").registrirajMapePonuda(app, { pool, autentikacija, mostAutentikacija, ucitajKljuc, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu });
 
 // Nesukladnosti i popravne radnje (ISO 9001): kartica Kontrola kvalitete → Nesukladnosti, PDF i slike na Z: preko mosta, podsjetnici kao zadaci (nesukladnosti.js).
 const nesukladnosti = require("./nesukladnosti").registrirajNesukladnosti(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, ucitajKljuc, mostAutentikacija });
@@ -2746,7 +2748,7 @@ app.listen(PORT, () => {
   izlazniRacuni.pripremi();
   konplastPrimke.pripremi();
   razduzenje.pripremi();
-  mostVeza.pripremi().then(() => dokumentiProjekta.pripremi());
+  mostVeza.pripremi().then(() => { dokumentiProjekta.pripremi(); mapePonuda.pripremi(); });
   pripremiAktivnost();
   setInterval(pripremiAktivnost, 6 * 60 * 60 * 1000);
   provjeriAutoOdjavu();
