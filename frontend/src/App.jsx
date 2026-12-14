@@ -11530,9 +11530,15 @@ function OdaberiNarudzbuModal({ narudzbe, naslov, onOdaberi, onClose }) {
 // "Narudžba" ovdje = narudžba KOJU ŠALJE KUPAC Econu (s dogovorenim cijenama po stavci), za
 // razliku od postojećih "Narudžbenica" koje su Econova narudžba DOBAVLJAČU.
 function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
-  // BV (Bauvorhaben) i Lieferanschrift idu na potvrdu narudžbe (AB) — nova narudžba za BV predlaže mjesto isporuke projekta.
-  const emptyForm = () => ({ id: null, projektId: projekt.id, kupacId: projekt?.kupacId || db.kupci[0]?.id || "", broj: "", datum: todayISO(), napomena: "", bv: jedanRedak(projekt?.mjestoIsporuke), lieferanschrift: "", stavke: [] });
-  const [form, setForm] = useState(narudzba ? { bv: "", lieferanschrift: "", ...JSON.parse(JSON.stringify(narudzba)) } : emptyForm());
+  // BV (Bauvorhaben) i Lieferanschrift idu na potvrdu narudžbe (AB). Lieferanschrift se automatski učitava iz
+  // Mjesta isporuke projekta (Osnovni podaci) — i kod starije narudžbe kojoj polje još nije upisano.
+  const mjestoIsporukeProjekta = jedanRedak(projekt?.mjestoIsporuke);
+  const emptyForm = () => ({ id: null, projektId: projekt.id, kupacId: projekt?.kupacId || db.kupci[0]?.id || "", broj: "", datum: todayISO(), napomena: "", bv: "", lieferanschrift: mjestoIsporukeProjekta, stavke: [] });
+  const [form, setForm] = useState(() => {
+    if (!narudzba) return emptyForm();
+    const kopija = JSON.parse(JSON.stringify(narudzba));
+    return { bv: "", ...kopija, lieferanschrift: String(kopija.lieferanschrift || "").trim() ? kopija.lieferanschrift : mjestoIsporukeProjekta };
+  });
 
   const dodajStavku = () => setForm({ ...form, stavke: [...form.stavke, { id: uid("nst"), sifra: "", naziv: "", jm: "Stk", kolicina: 0, masaJed: 0, nacinCijene: "rucno", cijenaKg: 0, cijena: 0 }] });
   // Cijena se ili upisuje ručno po komadu, ili se izvodi iz mase × €/kg (isti princip kao normativ) —
@@ -11591,7 +11597,14 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
       <Field label="Napomena"><input className="input" value={form.napomena} onChange={(e) => setForm({ ...form, napomena: e.target.value })} /></Field>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
         <Field label="Bauvorhaben (BV) — na potvrdi narudžbe"><input className="input" value={form.bv || ""} placeholder="npr. naziv i adresa gradilišta" onChange={(e) => setForm({ ...form, bv: e.target.value })} /></Field>
-        <Field label="Lieferanschrift (adresa isporuke) — na potvrdi narudžbe"><input className="input" value={form.lieferanschrift || ""} placeholder="ako se razlikuje od BV" onChange={(e) => setForm({ ...form, lieferanschrift: e.target.value })} /></Field>
+        <Field label="Lieferanschrift (adresa isporuke) — na potvrdi narudžbe">
+          <input className="input" value={form.lieferanschrift || ""} placeholder="adresa isporuke" onChange={(e) => setForm({ ...form, lieferanschrift: e.target.value })} />
+          <div style={{ fontSize: 11.5, color: mjestoIsporukeProjekta ? "var(--ink-faint)" : "var(--rust)", marginTop: 3 }}>
+            {!mjestoIsporukeProjekta ? "Projekt nema upisano Mjesto isporuke (Osnovni podaci)."
+              : jedanRedak(form.lieferanschrift) === mjestoIsporukeProjekta ? "Učitano iz Osnovnih podataka projekta — Mjesto isporuke."
+              : <>Razlikuje se od Mjesta isporuke projekta. <button type="button" onClick={() => setForm({ ...form, lieferanschrift: mjestoIsporukeProjekta })} style={{ background: "none", border: "none", padding: 0, color: "var(--steel)", cursor: "pointer", fontSize: 11.5, textDecoration: "underline" }}>Učitaj ponovno</button></>}
+          </div>
+        </Field>
       </div>
 
       <div className="label" style={{ marginTop: 6, marginBottom: 6 }}>Stavke (cijene se koriste kasnije u podlozi za fakturu; količina i masa mogu se iskoristiti za uvoz u normativ)</div>
@@ -11909,13 +11922,17 @@ const sljedeciBrojPotvrde = (narudzbe, postavkeTvrtke, datum) => {
 function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId, onClose }) {
   const t = db.postavkeTvrtke || {};
   const kupac = db.kupci.find((k) => k.id === (narudzba.kupacId || projekt.kupacId));
+  const mjestoIsporukeProjekta = jedanRedak(projekt.mjestoIsporuke);
+  // Lieferanschrift: iz narudžbe → upisano na samoj potvrdi → Mjesto isporuke projekta (Osnovni podaci, automatski).
+  const lieferanschriftPotvrde = jedanRedak(narudzba.lieferanschrift) || jedanRedak(narudzba.potvrda?.lieferanschrift) || mjestoIsporukeProjekta;
   const [form, setForm] = useState(() => ({
     broj: sljedeciBrojPotvrde(db.narudzbe, t, todayISO()),
     datum: todayISO(),
     kontakt: projekt.kontaktOsoba || kupac?.kontaktOsoba || "",
     titula: "herr",
     kontakt2: "",
-    bv: jedanRedak(projekt.mjestoIsporuke),
+    // BV se upisuje u narudžbi (mjesto isporuke ide u Lieferanschrift — ne ponavlja se u BV).
+    bv: "",
     lieferanschrift: "",
     projektNr: narudzba.broj || "",
     napomene: AB_NAPOMENE_ZADANO,
@@ -11926,7 +11943,7 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
     ...(narudzba.potvrda || {}),
     // BV i Lieferanschrift upisuju se u narudžbi — kad su ondje upisani, potvrda uzima njih (i kod ponovnog ispisa starije potvrde).
     ...(String(narudzba.bv || "").trim() ? { bv: jedanRedak(narudzba.bv) } : {}),
-    ...(String(narudzba.lieferanschrift || "").trim() ? { lieferanschrift: jedanRedak(narudzba.lieferanschrift) } : {}),
+    lieferanschrift: lieferanschriftPotvrde,
   }));
   const bvIzNarudzbe = !!String(narudzba.bv || "").trim();
   const adresaIzNarudzbe = !!String(narudzba.lieferanschrift || "").trim();
@@ -11973,7 +11990,8 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
         <Field label="Bestell-Nummer (broj narudžbe kupca)"><input className="input f-mono" value={form.projektNr} onChange={(e) => postavi("projektNr", e.target.value)} /></Field>
         <Field label={adresaIzNarudzbe ? "Lieferanschrift (iz narudžbe)" : "Lieferanschrift (adresa isporuke)"}>
           <input className="input" value={form.lieferanschrift || ""} disabled={adresaIzNarudzbe} placeholder="nije obavezno" onChange={(e) => postavi("lieferanschrift", e.target.value)} />
-          {adresaIzNarudzbe && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Mijenja se u narudžbi {narudzba.broj}.</div>}
+          {adresaIzNarudzbe ? <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Mijenja se u narudžbi {narudzba.broj}.</div>
+            : mjestoIsporukeProjekta && jedanRedak(form.lieferanschrift) === mjestoIsporukeProjekta && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Iz Osnovnih podataka projekta — Mjesto isporuke.</div>}
         </Field>
         <Field label="Ihr Ansprechpartner bei ECON (voditelj projekta)">
           <select className="select" value={form.voditeljId || ""} onChange={(e) => postavi("voditeljId", e.target.value)}>
