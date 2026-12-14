@@ -1124,6 +1124,41 @@ app.put("/api/projekti/:projektId/zadatak/:zadId/izvrseno", autentikacija, async
   }
 });
 
+// ---------- Novi zadatak na projektu s nadzorne ploče (izbornik aktualnih radnih naloga) ----------
+// Dodaje JEDAN zadatak na zaključani zapis projekta (projekt-zadatak.js), da preglednik ne šalje cijeli popis zadataka
+// iz možda zastarjele kopije. Pravo: isto kao dodavanje zadatka u detalju projekta (izmjena projekata).
+app.post("/api/projekti/:projektId/zadatak", autentikacija, async (req, res) => {
+  const pozicija = await ucitajPozicijuZaposlenika(req.zaposlenikId);
+  if (!izracunajDozvoljeneKljuceve(pozicija).pisivo.has("projekti")) return res.status(403).json({ error: "Vaša pozicija nema ovlaštenje za dodavanje zadataka na projekt." });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const r = await client.query("SELECT value FROM app_data WHERE key = 'projekti' FOR UPDATE");
+    const trenutno = r.rows[0]?.value || [];
+    const projekt = trenutno.find((p) => p.id === req.params.projektId);
+    const zadatak = noviZadatakProjekta(projekt, req.body, { zaposlenikId: req.zaposlenikId, id: "zad" + Date.now().toString(36) + crypto.randomBytes(3).toString("hex") });
+    if (zadatak.dodijeljenoId !== req.zaposlenikId) {
+      const z = await client.query("SELECT value FROM app_data WHERE key = 'zaposlenici'");
+      if (!(z.rows[0]?.value || []).some((x) => x.id === zadatak.dodijeljenoId)) throw Object.assign(new Error("Odabrani zaposlenik ne postoji."), { httpStatus: 400 });
+    }
+    const rezultat = trenutno.map((p) => (p.id !== projekt.id ? p : { ...p, zadaci: [...(p.zadaci || []), zadatak] }));
+    await client.query(
+      `INSERT INTO app_data (key, value, updated_at) VALUES ('projekti', $1, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+      [JSON.stringify(rezultat)]
+    );
+    await client.query("COMMIT");
+    res.json({ ok: true, zadatak, projekti: rezultat });
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message });
+    console.error("Greška kod dodavanja zadatka na projekt:", e);
+    res.status(500).json({ error: "Greška na poslužitelju — pokušaj ponovno." });
+  } finally {
+    client.release();
+  }
+});
+
 // ---------- Kooperanti: sati po projektima za mjesec (Obračun plaća → Kooperanti → trošak po projektima) ----------
 // Kartica Obračun plaća nema pravo čitati satiPoNalogu/radniNalozi/projekti (to bi otkrilo raspodjelu rada svih radnika), pa joj ova ruta daje SAMO
 // sate kooperanata po projektu za traženi mjesec (bez novca — satnicu pomnoži preglednik). Pravo: isto kao kartica Obračun plaća (smijeObracun).
@@ -1504,6 +1539,7 @@ const patchPoIdHandler = (kljuc, brojRegex, naziv, prilagodiUpsert = (upsert) =>
 //     odabranih komada ili bi ukupno otpremljeno po tipu premašilo naručeno;
 //  2) sam postavlja uOtpremniciId na isporuke (i skida ga kad se otpremnica briše) u istoj transakciji.
 const { provjeriIzmjeneOtpremnica } = require("./otpremnice-izmjene");
+const { noviZadatakProjekta } = require("./projekt-zadatak");
 const greskaOtpremnice = (poruka) => Object.assign(new Error(poruka), { httpStatus: 409 });
 const nazivTipaIsporuke = (projekt, i) => `${i.grupa === "stavkePod" ? "Pod" : "Stranica"} — ${(projekt[i.grupa] || []).find((s) => s.id === i.stavkaId)?.oznaka || "(bez oznake)"}`;
 function provjeriIsporukeNoveOtpremnice(nova, projekt, ostale) {
