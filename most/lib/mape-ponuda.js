@@ -89,7 +89,7 @@ export function planMapaPonuda(ponude, okolina = {}) {
 
   // 1) Statusne mape u mapama kupaca: stara imena → nova; i popis mapa ponuda (izravno u mapi kupca ili u statusnoj mapi).
   const preimenuj = new Map(); // kljuc(stara statusna) → nova putanja
-  const nadjene = new Map();   // broj (mala slova) → [{ putanja, efektivno }]
+  const nadjene = new Map();   // broj (mala slova) → [{ putanja, efektivno, mapaKupca }]
   const imenaKupaca = new Map(); // korijen → [imena mapa kupaca]
   for (const k of korijeni.values()) {
     if (!k.postoji) continue;
@@ -112,7 +112,7 @@ export function planMapaPonuda(ponude, okolina = {}) {
         if (!m) return;
         const b = m[1].toLowerCase();
         if (!nadjene.has(b)) nadjene.set(b, []);
-        nadjene.get(b).push({ putanja, efektivno });
+        nadjene.get(b).push({ putanja, efektivno, mapaKupca: mk });
       };
       for (const d of djeca) {
         const pd = path.join(mk, d);
@@ -170,6 +170,13 @@ export function planMapaPonuda(ponude, okolina = {}) {
       continue;
     }
     if (path.normalize(postojeca.efektivno) === path.normalize(cilj)) continue;
+    // Mapa je kod drugog kupca: seli se samo ako je to mapa ove ponude po imenu (npr. promijenjena "Mapa ponuda" kod kupca);
+    // ručno napravljena mapa s drugim imenom (vjerojatno krivi broj u imenu) ostaje i javlja se.
+    const bezRn = (ime) => nfc(ime).replace(/_RN [^_]*$/i, "").toLowerCase();
+    if (kljuc(postojeca.mapaKupca) !== kljuc(path.join(k.korijen, mk.ime)) && bezRn(path.basename(postojeca.putanja)) !== bezRn(path.basename(cilj))) {
+      preskoceno.push({ ...osnova, mapa: postojeca.putanja, razlog: `Mapa je u mapi kupca "${path.basename(postojeca.mapaKupca)}", a ponuda ${broj} je u ERP-u za kupca "${p.kupac}" (${cistiIme(p.naziv, 60)}) — provjerite broj u imenu mape. Most je ne premješta.` });
+      continue;
+    }
     if (fs.existsSync(cilj) && kljuc(cilj) !== kljuc(postojeca.efektivno)) { preskoceno.push({ ...osnova, mapa: postojeca.putanja, razlog: `Na odredištu već postoji mapa istog imena (${cilj}) — riješite ručno.` }); continue; }
     premjesti.push({ vrsta: "premjesti", ...osnova, od: postojeca.putanja, do: cilj, kupac: mk.ime });
   }

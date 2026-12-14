@@ -49,6 +49,7 @@ try {
   mapa(LAS, "6_Steelmont", "1_2026-00066");
   mapa(INO, "SB", "PON-2026-053_A");                                                // dvije mape istog broja → ne dira se
   mapa(INO, "SB", "AKTIVNO", "PON-2026-053_B");
+  const kdc056 = mapa(INO, "KDC", "AKTIVNO", "PON-2026-056_Anfrage 777");            // ručna mapa s brojem ponude DRUGOG kupca → ne seli se
   const kupci = { bo: "B&O Bau NRW GmbH", iab: "IAB Industrieanlagenbau GmbH", st: "Steelmont d.o.o.", ko: "Komet d.o.o.", sb: "SB Stahlbau-Industriemontagen GmbH", hu: "Huber & Sohn GmbH & Co. KG" };
   const P = (broj, kupacId, o = {}) => ({ broj, vrsta: "INO", kupacId, kupac: kupci[kupacId], mapaKupca: "", naziv: "Ponuda", status: "U izradi", projektSifra: "", nova: true, ...o });
   let ponude = [
@@ -61,6 +62,7 @@ try {
     P("PON-2026-053", "sb"),
     P("PON-2026-054", "hu", { mapaKupca: "Huber/Sohn" }),
     P("PON-2026-055", "hu", { mapaKupca: "Huber & Sohn", status: "Nismo nudili" }),
+    P("PON-2026-056", "bo", { naziv: "Distanzstücke", status: "Poslana", nova: false }),
   ];
 
   // ---------------- plan (isključeno: samo popis) ----------------
@@ -79,6 +81,7 @@ try {
   provjeri(!pm("PON-2026-053") && plan.preskoceno.some((x) => x.broj === "PON-2026-053" && /Više mapa/.test(x.razlog)), "dvije mape istog broja → ne dira se");
   provjeri(!pm("PON-2026-054") && plan.preskoceno.some((x) => x.broj === "PON-2026-054" && /nije ispravno ime/.test(x.razlog)), "neispravna ručna mapa kupca → javlja se");
   provjeri(pm("PON-2026-055")?.do === path.join(INO, "Huber & Sohn", "Nismo nudili", "PON-2026-055_Ponuda") && pm("PON-2026-055").novaMapaKupca === true, "ručno upisana mapa kupca + Nismo nudili", pm("PON-2026-055"));
+  provjeri(!pm("PON-2026-056") && plan.preskoceno.some((x) => x.broj === "PON-2026-056" && x.mapa === kdc056 && /mapi kupca "KDC".*provjerite broj/.test(x.razlog)), "ručna mapa kod drugog kupca → ne seli se, javlja se", plan.preskoceno.find((x) => x.broj === "PON-2026-056"));
   provjeri(plan.mape["PON-2026-045"] === iab045 && !plan.mape["PON-2026-050"], "mape: postojeća poznata, nova još ne");
   provjeri(plan.mapeKupaca.some((m) => m.kupacId === "bo" && m.vrsta === "INO" && m.mapa === "B&O" && m.izvor === "postojeca") && plan.mapeKupaca.some((m) => m.kupacId === "ko" && m.mapa === "Komet" && m.izvor === "nova") && plan.mapeKupaca.some((m) => m.kupacId === "hu" && m.izvor === "rucno"), "mape kupaca s izvorom", plan.mapeKupaca);
 
@@ -126,6 +129,7 @@ try {
   ponude = ponude.map((p) => (p.broj === "PON-2026-052" ? { ...p, mapaKupca: "Komet Prelog" } : p));
   await uskladiMapePonuda(api, okolina, log);
   provjeri(postoji(path.join(HR, "Komet Prelog", "U izradi", "PON-2026-052_Ograda")) && postoji(path.join(HR, "Komet")), "promjena mape kupca → ponuda premještena, stara mapa kupca ostaje");
+  provjeri(postoji(path.join(INO, "KDC", "U izradi", "PON-2026-056_Anfrage 777")) && !postoji(path.join(INO, "B&O", "Poslano", "PON-2026-056_Distanzstücke")), "ručna mapa drugog kupca ostala (samo AKTIVNO → U izradi)");
 
   // Odredište zauzeto (isto ime, druga mapa) → javlja se, ništa se ne dira.
   mapa(INO, "B&O", "Prihvaćeno", "PON-2026-050_Balkone Köln_RN 1");
