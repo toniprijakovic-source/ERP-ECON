@@ -78,6 +78,21 @@ const ucitajStanjeZ = async (vrsta) => {
     return null;
   }
 };
+// Mape ponuda na Z: (most/lib/mape-ponuda.js, backend/mape-ponuda.js): { mape: { "PON-2026-047": putanja }, mapeKupaca: [{ kupacId, vrsta, mapa, izvor }] } ili null.
+const ucitajMapePonuda = async () => {
+  try {
+    const res = await fetch(`${API_URL}/api/mape-ponuda`, { headers: { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+};
+// Revizije dijele mapu osnovnog broja (PON-2026-045_rev1 → mapa PON-2026-045_…).
+const mapaPonudeZa = (mape, broj) => (mape && mape[osnovniBrojPonude(String(broj || "").trim()).toUpperCase()]) || "";
+function BrojPonudeMapa({ broj, putanja }) {
+  if (!putanja) return <span className="f-mono">{broj}</span>;
+  return <a className="f-mono" href={urlOtvoriMapu(putanja)} title={`Otvori mapu ponude: ${putanja}`} style={{ color: "var(--steel)", fontWeight: 600, textDecoration: "underline" }} onClick={(e) => e.stopPropagation()} draggable={false}>{broj}</a>;
+}
 // Izradi PDF, pošalji ga na Z: i javi korisniku (uvod = poruka koja prethodi, npr. "Otpremnica kreirana.").
 const spremiDokumentNaZ = async ({ vrsta, id, broj, izradiPdf, showToast, revizija = false, uvod = "", poSpremanju }) => {
   try {
@@ -4045,6 +4060,8 @@ function StanjeServeraTab({ db, showToast, mozeMijenjati }) {
 
       <ArhivaMapaKartica arhiva={st.arhiva} sada={sada} mozeMijenjati={mozeMijenjati} showToast={showToast} ucitaj={ucitaj} />
 
+      <MapePonudaKartica sada={sada} mozeMijenjati={mozeMijenjati} showToast={showToast} />
+
       <div className="card" style={{ padding: 14 }}>
         {naslov("Tko prima upozorenja")}
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
@@ -4186,6 +4203,110 @@ function ArhivaMapaKartica({ arhiva, sada, mozeMijenjati, showToast, ucitaj }) {
             {!mozeMijenjati && <span style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>Nemate ovlaštenje za izmjenu.</span>}
           </div>
           <div style={sitno}>Ako je neka datoteka u mapi otvorena (ili most nema prava na mapu te godine), Windows ne da premjestiti mapu: ona ostaje pod "Čeka" i most pokušava ponovno. Prečaci na radnoj površini i veze s punom putanjom (npr. Excel, AutoCAD xref) na premještenu mapu prestaju raditi.</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// Mape ponuda (most/lib/mape-ponuda.js, backend/mape-ponuda.js): svaka nova ponuda dobiva mapu "PON-…_Naziv" u mapi kupca i statusa, a most
+// je premješta kad se status promijeni. Dok nije uključeno, most samo javlja popis — pregleda se ovdje.
+const krajPutanje = (p, n = 3) => dijeloviPutanje(p).slice(-n).join("\\");
+function MapePonudaKartica({ sada, mozeMijenjati, showToast }) {
+  const [a, setA] = useState(null);
+  const [greska, setGreska] = useState("");
+  const [otvoreno, setOtvoreno] = useState({});
+  const [sprema, setSprema] = useState(false);
+  const zaglavlja = () => ({ "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("erp_token")}` });
+  const ucitaj = async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/server/mape-ponuda`, { headers: zaglavlja() });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { setGreska(data.error || "Učitavanje nije uspjelo."); return; }
+      setA(data); setGreska("");
+    } catch { setGreska("Nema veze s poslužiteljem."); }
+  };
+  useEffect(() => { ucitaj(); }, []);
+  const spremi = async (ukljuceno, poruka) => {
+    setSprema(true);
+    try {
+      const res = await fetch(`${API_URL}/api/server/mape-ponuda`, { method: "PUT", headers: zaglavlja(), body: JSON.stringify({ ukljuceno }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { showToast(data.error || "Spremanje nije uspjelo."); return; }
+      showToast(poruka);
+      await ucitaj();
+    } catch { showToast("Nema veze s poslužiteljem."); } finally { setSprema(false); }
+  };
+  const sitno = { fontSize: 11.5, color: "var(--ink-faint)", marginTop: 6 };
+  const podnaslov = (t) => <div style={{ fontSize: 12, fontWeight: 600, margin: "10px 0 4px" }}>{t}</div>;
+  if (!a) return <div className="card" style={{ padding: 14, marginBottom: 14 }}><h3 className="f-display" style={{ fontSize: 14.5, fontWeight: 600, marginBottom: 8 }}>Mape ponuda</h3><div style={{ fontSize: 12.5, color: greska ? "var(--rust)" : "var(--ink-soft)" }}>{greska || "Učitavam…"}</div></div>;
+  const post = a.postavke || {};
+  const ukljuceno = !!post.ukljuceno;
+  const plan = Array.isArray(a.plan) ? a.plan : [];
+  const ceka = Array.isArray(a.ceka) ? a.ceka : [];
+  const redak = (s, i) => (
+    <div key={`${s.od || s.do || s.mapa}-${i}`} title={s.od ? `${s.od} → ${s.do}` : s.do || s.mapa || ""} style={{ fontSize: 12.5, padding: "3px 0", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>
+      {s.broj && <span className="f-mono" style={{ fontWeight: 600, whiteSpace: "nowrap" }}>{s.broj}</span>}
+      <span className="f-mono" style={{ fontSize: 11.5, wordBreak: "break-all", flex: 1, minWidth: 180 }}>
+        {s.vrsta === "statusna" ? <>{roditeljMape(s.od)}: {imeMape(s.od)} → <strong>{imeMape(s.do)}</strong></>
+          : s.vrsta === "nova" ? krajPutanje(s.do)
+          : s.vrsta === "premjesti" ? <>{krajPutanje(s.od)} → <strong>{krajPutanje(s.do)}</strong></>
+          : s.mapa ? krajPutanje(s.mapa) : ""}
+      </span>
+      <span style={{ color: "var(--ink-faint)", fontSize: 11.5 }}>{[s.status, s.novaMapaKupca ? "nova mapa kupca" : "", s.vrijeme ? vrijemeStanja(s.vrijeme) : ""].filter(Boolean).join(" · ")}</span>
+      {(s.greska || s.razlog) && <div style={{ flexBasis: "100%", fontSize: 11.5, overflowWrap: "anywhere", color: s.greska ? "var(--rust)" : "var(--ink-soft)" }}>{s.greska || s.razlog}</div>}
+    </div>
+  );
+  const popis = (kljuc, stavke, n = 6) => {
+    const sve = otvoreno[kljuc];
+    return (
+      <>
+        {(sve ? stavke : stavke.slice(0, n)).map(redak)}
+        {stavke.length > n && <Btn size="sm" variant="ghost" onClick={() => setOtvoreno({ ...otvoreno, [kljuc]: !sve })}>{sve ? "Prikaži manje" : `Prikaži sve (${stavke.length})`}</Btn>}
+      </>
+    );
+  };
+  const skupine = [
+    { kljuc: "statusna", naslov: "Statusne mape: stara imena → nova (AKTIVNO → U izradi, POSLANO → Poslano, NISMO PONUDILI → Nismo nudili)", stavke: plan.filter((s) => s.vrsta === "statusna") },
+    { kljuc: "nova", naslov: "Nove mape ponuda", stavke: plan.filter((s) => s.vrsta === "nova") },
+    { kljuc: "premjesti", naslov: "Premještanje i preimenovanje mapa ponuda", stavke: plan.filter((s) => s.vrsta === "premjesti") },
+  ].filter((x) => x.stavke.length);
+  const ukljuci = () => {
+    if (!window.confirm(`Uključiti mape ponuda na serveru?\n\nMost će u idućih 5 minuta napraviti ${plan.length} ${mnozinaHr(plan.length, "promjenu", "promjene", "promjena")} prema ovom popisu, a ubuduće napraviti mapu svakoj novoj ponudi i premjestiti je kad promijenite status.\n\nNišta se ne kopira ni briše; PDF ponuda ostaje gdje je.`)) return;
+    spremi(true, "Uključeno — most radi mape ponuda u idućih 5 minuta.");
+  };
+  const iskljuci = () => {
+    if (!window.confirm("Isključiti mape ponuda? Mape ostaju gdje jesu; most samo javlja što bi napravio.")) return;
+    spremi(false, "Isključeno — mape ponuda se više ne mijenjaju.");
+  };
+  return (
+    <div className="card" style={{ padding: 14, marginBottom: 14 }}>
+      <h3 className="f-display" style={{ fontSize: 14.5, fontWeight: 600, marginBottom: 8 }}>Mape ponuda</h3>
+      <div style={{ fontSize: 12.5, marginBottom: 6 }}>
+        Svaka nova ponuda (i ponuda za laser) dobiva mapu <strong>„PON-{GODINA_MAPA}-047_Naziv”</strong> u mapi kupca, u statusnoj mapi <strong>U izradi</strong>, <strong>Poslano</strong>, <strong>Prihvaćeno</strong>, <strong>Odbijeno</strong> ili <strong>Nismo nudili</strong> (Econ_{GODINA_MAPA}_Ponude\ECON_Ponude_{GODINA_MAPA}_HR, _INO, _LASER). Kad u ERP-u promijenite status, kupca, HR/INO ili naziv, most mapu premjesti; prihvaćena dobiva i šifru projekta u imenu. Revizije dijele mapu, a ona prati najnoviju verziju. PDF ponude ostaje gdje je. Ništa se ne briše ni ne kopira.
+      </div>
+      <div style={{ fontSize: 12.5 }}>
+        {ukljuceno ? <><Badge status="Aktivan" label="Uključeno" /> od {vrijemeStanja(post.ukljucenoOd)} · napravljeno/premješteno ukupno: <strong>{a.brojProvedenih || 0}</strong></> : <><Badge status="Planiran" label="Isključeno" /> most samo javlja što bi napravio</>}
+        {a.od && <span style={{ color: "var(--ink-faint)" }}> · mape dobivaju ponude otvorene od {vrijemeStanja(a.od)}</span>}
+        {a.javljeno && <span style={{ color: "var(--ink-faint)" }}> · zadnje javljanje mosta {prijeKoliko(a.javljeno, sada)}</span>}
+      </div>
+      {!a.javljeno ? (
+        <div style={sitno}>Most još nije javio popis. Kad se most na serveru ažurira i ponovno pokrene, popis se pojavi u 5 minuta.</div>
+      ) : (
+        <>
+          {!ukljuceno && plan.length > 0 && <div style={{ fontSize: 12.5, marginTop: 10, padding: "8px 10px", background: "var(--surface-alt)", borderRadius: 6 }}>Pregledajte popis ispod. Kad kliknete <strong>Uključi</strong>, most napravi ove promjene i od tada radi sam.</div>}
+          {ceka.length > 0 && <>{podnaslov(`Čeka (${ceka.length}) — most pokušava ponovno svakih 5 minuta`)}{popis("ceka", ceka)}</>}
+          {skupine.map((x) => <div key={x.kljuc}>{podnaslov(`${x.naslov} (${x.stavke.length})`)}{popis(x.kljuc, x.stavke)}</div>)}
+          {!plan.length && !ceka.length && <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 8 }}>Sve mape ponuda su na pravom mjestu.</div>}
+          {(a.preskoceno || []).length > 0 && <div>{podnaslov(`Ne radi se (${a.preskoceno.length}) — razlog uz svaku`)}{popis("preskoceno", a.preskoceno, 4)}</div>}
+          {(a.povijest || []).length > 0 && <div>{podnaslov("Zadnje promjene")}{popis("povijest", a.povijest, 5)}</div>}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12, alignItems: "center" }}>
+            {!ukljuceno && <Btn size="sm" variant="primary" icon={CheckCircle2} disabled={!mozeMijenjati || sprema} onClick={ukljuci}>Uključi ({plan.length} {mnozinaHr(plan.length, "promjena", "promjene", "promjena")})</Btn>}
+            {ukljuceno && <Btn size="sm" variant="ghost" disabled={!mozeMijenjati || sprema} onClick={iskljuci}>Isključi</Btn>}
+            <Btn size="sm" variant="ghost" disabled={sprema} onClick={ucitaj}>Osvježi</Btn>
+            {!mozeMijenjati && <span style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>Nemate ovlaštenje za izmjenu.</span>}
+          </div>
+          <div style={sitno}>Mapa kupca: ako kod kupca (Kupci i dobavljači) nije upisana „Mapa ponuda”, most traži mapu sa sličnim imenom (npr. sve B&O tvrtke → „B&O”) ili napravi novu s nazivom kupca. Starije ponude bez mape ne dobivaju novu mapu; postojeća mapa čije ime počinje brojem ponude se poveže.</div>
         </>
       )}
     </div>
@@ -16515,7 +16636,10 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   const [stanjeZ, setStanjeZ] = useState({}); // { ponuda: { <id>: stanje }, ponudaLaser: {…} }
   const [trzisteUpit, setTrzisteUpit] = useState(null); // { ponuda, status } — ponuda bez HR/INO prelazi u "Poslana"
   const osvjeziStanjeZ = (vrsta) => ucitajStanjeZ(vrsta).then((st) => { if (st) setStanjeZ((p) => ({ ...p, [vrsta]: st })); });
+  // Mape ponuda na Z: (most): broj ponude u popisu je poveznica na njezinu mapu.
+  const [mapePonuda, setMapePonuda] = useState(null);
   useEffect(() => {
+    if (tab === "ponude" || tab === "laser") ucitajMapePonuda().then((r) => { if (r) setMapePonuda(r.mape || {}); });
     if (tab === "ponude") osvjeziStanjeZ("ponuda");
     if (tab === "laser") osvjeziStanjeZ("ponudaLaser");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -16993,7 +17117,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
           onDelete={(r) => setDel({ type: "pon", row: r })}
           addLabel="Nova ponuda" searchKeys={["broj", "naziv"]} readOnly={!mozePonude} filter={filterPoKupcu(db.ponude)}
           columns={[
-            { key: "broj", label: "Broj", render: (r) => <><span className="f-mono">{r.broj}</span>{imaNovijuReviziju(db.ponude, r) && <div style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>zamijenjena revizijom</div>}</> },
+            { key: "broj", label: "Broj", render: (r) => <><BrojPonudeMapa broj={r.broj} putanja={mapaPonudeZa(mapePonuda, r.broj)} />{imaNovijuReviziju(db.ponude, r) && <div style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>zamijenjena revizijom</div>}</> },
             { key: "naziv", label: "Naziv posla" },
             { key: "kupac", label: "Kupac", render: (r) => kupacNaziv(r.kupacId) },
             { key: "sati", label: "Sati", render: (r) => <span className="f-mono">{fmtSatiPonude(izracunPonude(r, db.materijali, db.cjenikRada, db.katalogProfila, db.kvaliteteMaterijala).ukupnoSati)} h</span> },
@@ -17022,7 +17146,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
           onDelete={(r) => setDel({ type: "laser", row: r })}
           addLabel="Nova ponuda za laser" searchKeys={["broj", "naziv"]} readOnly={!mozeLaser} filter={filterPoKupcu(db.ponudeLasera)}
           columns={[
-            { key: "broj", label: "Broj", render: (r) => <><span className="f-mono">{r.broj}</span>{imaNovijuReviziju(db.ponudeLasera, r) && <div style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>zamijenjena revizijom</div>}</> },
+            { key: "broj", label: "Broj", render: (r) => <><BrojPonudeMapa broj={r.broj} putanja={mapaPonudeZa(mapePonuda, r.broj)} />{imaNovijuReviziju(db.ponudeLasera, r) && <div style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>zamijenjena revizijom</div>}</> },
             { key: "naziv", label: "Naziv posla" },
             { key: "kupac", label: "Kupac", render: (r) => kupacNaziv(r.kupacId) },
             { key: "ukupno", label: "Vrijednost", render: (r) => <span className="f-mono">{fmtCurDec(izracunPonudeLasera(r, db.kvaliteteMaterijala).cijenaKonacna)}</span> },
@@ -22757,6 +22881,9 @@ function PartneriPage({ db, update, showToast, mojaPozicija }) {
 
   const key = tab === "kupci" ? "kupci" : "dobavljaci";
   const empty = tab === "kupci" ? emptyKupac : emptyDobav;
+  // Mape kupaca koje most koristi za ponude (prazno polje = most sam nađe sličnu mapu ili napravi novu).
+  const [mapeKupaca, setMapeKupaca] = useState([]);
+  useEffect(() => { if (modal && tab === "kupci") ucitajMapePonuda().then((r) => { if (r) setMapeKupaca(r.mapeKupaca || []); }); }, [modal, tab]);
 
   // Popis vrsta za odabir — zadane + sve koje su ljudi već upisali na dobavljačima (npr. ako
   // netko upiše novu vrstu "Elektromaterijal", ona se od tog trenutka nudi svima).
@@ -22782,6 +22909,10 @@ function PartneriPage({ db, update, showToast, mojaPozicija }) {
       if (modal === "add" || (String(form.oib || "").trim() && form.oib !== prije)) {
         const greska = provjeriPorezniBroj(form.oib, form.drzava);
         if (greska) { showToast(greska, 7000); return; }
+      }
+      for (const [polje, opis] of [["mapaPonuda", "Mapa ponuda"], ["mapaPonudaLaser", "Mapa laser ponuda"]]) {
+        const v = String(form[polje] || "").trim();
+        if (v && (/[\\/:*?"<>|]/.test(v) || /[. ]$/.test(v) || /^\.+$/.test(v) || v.length > 100)) { showToast(`${opis}: upišite samo ime mape kupca (npr. B&O), bez \\ / : * ? " < > | i bez točke na kraju.`, 7000); return; }
       }
     }
     if (modal === "add") update(key, [...db[key], { ...form, id: uid(tab === "kupci" ? "kup" : "dob") }]);
@@ -22861,6 +22992,23 @@ function PartneriPage({ db, update, showToast, mojaPozicija }) {
               <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>Za Statistiku isporuka: kupac sa stranom državom računa se kao inozemstvo i kad otpremnica nije u CMR-u (smjer se može ručno promijeniti na pojedinoj otpremnici).</div>
             </Field>
           )}
+          {tab === "kupci" && (() => {
+            const koristi = (vrste) => mapeKupaca.filter((m) => m.kupacId === form.id && vrste.includes(m.vrsta));
+            const opisIzvora = { rucno: "upisano", postojeca: "postojeća mapa", nova: "nova mapa" };
+            const sada = (vrste) => koristi(vrste).map((m) => `${m.vrsta}: ${m.mapa} (${opisIzvora[m.izvor] || m.izvor})`).join(" · ");
+            return (
+              <>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                  <Field label="Mapa ponuda na serveru (HR / INO)"><input className="input" value={form.mapaPonuda || ""} placeholder={koristi(["HR", "INO"])[0]?.mapa || "prazno = automatski"} onChange={(e) => setForm({ ...form, mapaPonuda: e.target.value })} /></Field>
+                  <Field label="Mapa laser ponuda"><input className="input" value={form.mapaPonudaLaser || ""} placeholder={koristi(["LASER"])[0]?.mapa || "prazno = automatski"} onChange={(e) => setForm({ ...form, mapaPonudaLaser: e.target.value })} /></Field>
+                </div>
+                <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: -8, marginBottom: 12 }}>
+                  Ime mape kupca u Econ_{GODINA_MAPA}_Ponude\ECON_Ponude_{GODINA_MAPA}_HR / _INO / _LASER, npr. „B&O” za sve B&O tvrtke ili „6_Steelmont” za laser. Prazno = most sam pronađe mapu sa sličnim imenom ili napravi novu s nazivom kupca. Promjena seli mape ponuda tog kupca u novu mapu.
+                  {(sada(["HR", "INO"]) || sada(["LASER"])) && <div style={{ marginTop: 3 }}>Most sada koristi: {[sada(["HR", "INO"]), sada(["LASER"])].filter(Boolean).join(" · ")}</div>}
+                </div>
+              </>
+            );
+          })()}
           {tab === "dobavljaci" && (
             <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13, marginBottom: 8 }}>
               <input type="checkbox" checked={!!form.prijevoznik} onChange={(e) => setForm({ ...form, prijevoznik: e.target.checked })} />
