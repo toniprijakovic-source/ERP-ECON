@@ -167,7 +167,7 @@ function registrirajMost(app, d) {
   const xrDozvola = async (req) => izracunajDozvoljeneKljuceve(await ucitajPozicijuZaposlenika(req.zaposlenikId));
   const izRetka = (r) => {
     const p = r.podaci || {};
-    return { id: r.id, vrsta: r.vrsta, racunBroj: p.racunBroj || "", projektId: r.projekt_id, sifra: p.sifra || "", naziv: p.naziv || "", eAdresa: p.eAdresa || "", referenca: p.referenca || "", status: r.status, kreiraoIme: r.kreirao_ime || "", kreirano: iso(r.kreirano), zavrseno: iso(r.zavrseno), rezultat: r.rezultat || null };
+    return { id: r.id, vrsta: r.vrsta, racunBroj: p.racunBroj || "", projektId: r.projekt_id, sifra: p.sifra || "", naziv: p.naziv || "", eAdresa: p.eAdresa || "", referenca: p.referenca || "", schluss: !!p.schluss, status: r.status, kreiraoIme: r.kreirao_ime || "", kreirano: iso(r.kreirano), zavrseno: iso(r.zavrseno), rezultat: r.rezultat || null };
   };
   let zadnjeIstekanje = 0;
   const istekni = async () => {
@@ -207,6 +207,7 @@ function registrirajMost(app, d) {
     const podaci = {
       sifra: tekst(projekt.sifra, 60), naziv: tekst(projekt.naziv, 160), mapa: tekst(projekt.mapa, 400),
       eAdresa: vrsta === "xrechnung" ? email : "", referenca: tekst(referenca, 100).trim(), racunBroj: tekst(racunBroj, 40).trim(), kumulativ,
+      ...(vrsta === "xrechnung" && req.body?.schluss === true ? { schluss: true } : {}),
     };
     // Popis izrađenih XRechnunga samo čita pa ne blokira (i ne blokira ga) druge zadatke istog projekta; ostali zadaci istog projekta idu jedan po jedan.
     const r = await pool.query(
@@ -241,7 +242,7 @@ function registrirajMost(app, d) {
     const r = await pool.query("UPDATE most_zadaci SET status = 'Obrada', preuzeto = now() WHERE status = 'Čeka' RETURNING id, vrsta, podaci, kreirano");
     const zadaci = r.rows.sort((a, b) => new Date(a.kreirano) - new Date(b.kreirano)).map((z) => {
       const p = z.podaci || {};
-      return { id: z.id, vrsta: z.vrsta, sifra: p.sifra || "", naziv: p.naziv || "", mapa: p.mapa || "", eAdresa: p.eAdresa || "", referenca: p.referenca || "", racunBroj: p.racunBroj || "", kumulativ: p.kumulativ || null };
+      return { id: z.id, vrsta: z.vrsta, sifra: p.sifra || "", naziv: p.naziv || "", mapa: p.mapa || "", eAdresa: p.eAdresa || "", referenca: p.referenca || "", racunBroj: p.racunBroj || "", kumulativ: p.kumulativ || null, schluss: !!p.schluss };
     });
     res.json({ zadaci });
   }));

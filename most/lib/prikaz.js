@@ -40,7 +40,11 @@ export async function napraviPrikazPdf(xmlTekst) {
   const ukupno = inv.LegalMonetaryTotal || {};
   const porez = niz(inv.TaxTotal?.TaxSubtotal)[0] || {};
   const prilozi = niz(inv.AdditionalDocumentReference).map((r) => ({ naziv: tekst(r.Attachment?.EmbeddedDocumentBinaryObject?.["@_filename"]), opis: tekst(r.DocumentDescription) })).filter((r) => r.naziv);
-  const raniji = niz(inv.BillingReference).map((b) => ({ broj: tekst(b.InvoiceDocumentReference?.ID), datum: tekst(b.InvoiceDocumentReference?.IssueDate) })).filter((r) => r.broj);
+  // Napomena (BT-22): redak "BV: ..." ide pod Rechnungsdaten, "N. Abschlagsrechnung" u zaglavlje uz broj, ostalo pod Bemerkung (korekcije 14.12.2026).
+  const reciNapomene = niz(inv.Note).map(tekst).flatMap((n) => n.split(/\r?\n/)).map((r) => r.trim()).filter(Boolean);
+  const bvRedovi = reciNapomene.filter((r) => /^BV\s*:/i.test(r));
+  const oznakaVrste = reciNapomene.find((r) => /^(\d+\.\s*Abschlagsrechnung|Schlussrechnung)$/i.test(r)) || "";
+  const napomene = reciNapomene.filter((r) => !bvRedovi.includes(r) && r !== oznakaVrste);
   const linije = niz(inv.InvoiceLine).map((l) => ({
     id: tekst(l.ID), naziv: tekst(l.Item?.Name), opis: tekst(l.Item?.Description), kolicina: tekst(l.InvoicedQuantity), jedinica: l.InvoicedQuantity?.["@_unitCode"] || "",
     cijena: tekst(l.Price?.PriceAmount), iznos: tekst(l.LineExtensionAmount), pdv: tekst(l.Item?.ClassifiedTaxCategory?.ID),
@@ -76,7 +80,9 @@ export async function napraviPrikazPdf(xmlTekst) {
 
   // --- Zaglavlje
   pisi(VRSTE[tekst(inv.InvoiceTypeCode)] || "Rechnung", L, y, { size: 17, bold: true });
-  desno(`Nr. ${tekst(inv.ID)}`, R, y, { size: 13, bold: true });
+  const brojTekst = `Nr. ${tekst(inv.ID)}`;
+  desno(brojTekst, R, y, { size: 13, bold: true });
+  if (oznakaVrste) desno(oznakaVrste, R - sirinaTeksta(brojTekst, { size: 13, bold: true }) - 12, y, { size: 11 });
   y -= 15;
   pisi("Lesbare Darstellung der XRechnung (EN 16931 / XRechnung 3.0). Maßgeblich ist die XML-Datei; dieses PDF dient nur der Ansicht.", L, y, { size: 7.5, boja: tamna });
   y -= 22;
@@ -97,6 +103,7 @@ export async function napraviPrikazPdf(xmlTekst) {
 
   // --- Podaci računa
   naslovOdjeljka("Rechnungsdaten");
+  if (bvRedovi.length) { for (const r of bvRedovi) blok(r, L + 3, SIRINA - 6, { bold: true }); y -= 3; }
   const podaci = [
     ["Rechnungsdatum", datumDe(tekst(inv.IssueDate))], ["Zahlungsziel", datumDe(tekst(inv.DueDate))], ["Lieferdatum", datumDe(tekst(inv.Delivery?.ActualDeliveryDate))],
     ["Käuferreferenz", tekst(inv.BuyerReference)], ["Projekt-/Auftragsnummer", tekst(inv.ProjectReference?.ID)],
@@ -131,9 +138,9 @@ export async function napraviPrikazPdf(xmlTekst) {
   red(`Steuerbemessungsgrundlage (${tekst(porez.TaxCategory?.ID) || "-"}, ${tekst(porez.TaxCategory?.Percent) || "0"} %)`, iznosIz(porez.TaxableAmount));
   red("Umsatzsteuer", iznosIz(Array.isArray(inv.TaxTotal) ? inv.TaxTotal[0]?.TaxAmount : inv.TaxTotal?.TaxAmount));
   red("Gesamtbetrag (brutto)", iznosIz(ukupno.TaxInclusiveAmount), { bold: true });
-  if (Number(tekst(ukupno.PrepaidAmount) || 0) > 0) red("abzüglich Vorauszahlung / bereits gezahlt", `- ${iznosIz(ukupno.PrepaidAmount)}`);
+  if (Number(tekst(ukupno.PrepaidAmount) || 0) > 0) red("bis jetzt abgerechnet", `- ${iznosIz(ukupno.PrepaidAmount)}`);
   crta(y + 8, 1.2); y -= 4;
-  red("Zahlbetrag", iznosIz(ukupno.PayableAmount), { bold: true, size: 12 });
+  red("Endbetrag", iznosIz(ukupno.PayableAmount), { bold: true, size: 12 });
   crta(y + 6, 1.2);
   y -= 6;
   const razlogPoreza = tekst(porez.TaxCategory?.TaxExemptionReason);
@@ -146,25 +153,30 @@ export async function napraviPrikazPdf(xmlTekst) {
     trebaMjesta(14); pisi(k, L + 3, y, { boja: tamna }); pisi(v, L + 170, y, { bold: true }); y -= 13;
   }
 
-  // --- Vorangegangene Rechnungen i napomena
-  if (raniji.length) {
-    naslovOdjeljka("Vorangegangene Rechnungen (Bezug)");
-    for (const r of raniji) { trebaMjesta(13); pisi(`Rechnung Nr. ${r.broj}${r.datum ? ` vom ${datumDe(r.datum)}` : ""}`, L + 3, y); y -= 13; }
-  }
-  const napomene = niz(inv.Note).map(tekst).filter(Boolean);
+  // --- Napomena (raniji računi iz BillingReference se u prikazu ne ispisuju — korekcije 14.12.2026; u XML-u ostaju)
   if (napomene.length) { naslovOdjeljka("Bemerkung"); for (const n of napomene) blok(n, L + 3, SIRINA - 6); }
   if (prilozi.length) {
     naslovOdjeljka("Anlagen (in der XML-Datei enthalten; im Anschluss abgebildet)");
     for (const p of prilozi) blok(`${p.naziv}${p.opis ? ` — ${p.opis}` : ""}`, L + 3, SIRINA - 6);
   }
 
-  // Priloženi PDF-ovi (npr. Zahlungsspezifikation s tablicom kumulativa) dodaju se kao sljedeće stranice, da se vidi sve što primatelj dobiva.
+  // Priloženi PDF-ovi (npr. Zahlungsspezifikation, skenirane otpremnice i CMR) dodaju se kao sljedeće stranice, a slike (JPG/PNG)
+  // svaka na svoju A4 stranicu — da se vidi sve što primatelj dobiva.
   for (const r of niz(inv.AdditionalDocumentReference)) {
     const objekt = r.Attachment?.EmbeddedDocumentBinaryObject;
-    if (!objekt || !/pdf/i.test(objekt["@_mimeCode"] || "")) continue;
+    const mime = String(objekt?.["@_mimeCode"] || "");
+    if (!objekt) continue;
     try {
-      const prilog = await PDFDocument.load(Buffer.from(tekst(objekt).replace(/\s+/g, ""), "base64"));
-      (await pdf.copyPages(prilog, prilog.getPageIndices())).forEach((p) => pdf.addPage(p));
+      const bajtovi = Buffer.from(tekst(objekt).replace(/\s+/g, ""), "base64");
+      if (/pdf/i.test(mime)) {
+        const prilog = await PDFDocument.load(bajtovi, { ignoreEncryption: true });
+        (await pdf.copyPages(prilog, prilog.getPageIndices())).forEach((p) => pdf.addPage(p));
+      } else if (/image\/(jpeg|png)/i.test(mime)) {
+        const slika = /png/i.test(mime) ? await pdf.embedPng(bajtovi) : await pdf.embedJpg(bajtovi);
+        const str = pdf.addPage([595, 842]);
+        const m = Math.min(555 / slika.width, 802 / slika.height, 1);
+        str.drawImage(slika, { x: (595 - slika.width * m) / 2, y: (842 - slika.height * m) / 2, width: slika.width * m, height: slika.height * m });
+      }
     } catch { /* neispravan prilog se u prikazu preskače; XML ostaje mjerodavan */ }
   }
   return pdf.save();

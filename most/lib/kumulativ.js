@@ -45,13 +45,14 @@ export function provjeriKumulativ(ulaz) {
 
 // cfg.racuni: prijašnji računi, svaki s "vrsta" ("aconto" | "racun"), "iznos" (što je kupac platio) i, za "racun",
 // "kumulativ" (Summe Netto tog računa). razdoblje = izvedba novog računa (zbroj njegovih stavki).
-export function izracunaj(cfg, razdoblje) {
+// opcije.schluss: Schlussrechnung — odbija se SAV preostali avans (i kad konačna izvedba ne dosegne ugovorenu vrijednost).
+export function izracunaj(cfg, razdoblje, { schluss = false } = {}) {
   const G = cfg.gesamtauftrag, V = cfg.vorauszahlung;
   const prijasnji = cfg.racuni.filter((r) => r.vrsta === "racun");
   const prethodniKum = prijasnji.length ? prijasnji.at(-1).kumulativ : 0;
   const kumulativ = r2(prethodniKum + razdoblje);
   const avansDo = (S) => r2(Math.min(V, (V * S) / G));
-  const avansUkupno = avansDo(kumulativ);
+  const avansUkupno = schluss ? r2(V) : avansDo(kumulativ);
   const avansOvajRacun = r2(avansUkupno - avansDo(prethodniKum));
   const zaPlatiti = r2(razdoblje - avansOvajRacun);
   const neto = r2(kumulativ - avansUkupno);                    // priznata izvedba umanjena za odbijeni avans
@@ -59,5 +60,5 @@ export function izracunaj(cfg, razdoblje) {
   const B = r2(cfg.racuni.reduce((s, r) => s + r.iznos, 0));   // "B: Geleistete Zahlungen"
   const rest = r2(A - B);
   if (Math.abs(rest - zaPlatiti) > 0.005) throw new Error(`Nesklad u kumulativu: A-B=${rest}, a razdoblje-avans=${zaPlatiti}`);
-  return { G, V, prethodniKum, kumulativ, avansUkupno, avansOvajRacun, zaPlatiti, neto, A, B, rest };
+  return { G, V, prethodniKum, kumulativ, avansUkupno, avansOvajRacun, zaPlatiti, neto, A, B, rest, schluss: !!schluss };
 }

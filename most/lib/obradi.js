@@ -7,6 +7,7 @@ import { nadjiMapuProjekta, nadjiMapeRacuna, nadjiRacune } from "./mapa.js";
 import { validirajXml } from "./validator.js";
 import { napraviPrikazPdf } from "./prikaz.js";
 import { provjeriKumulativ } from "./kumulativ.js";
+import { nadjiAnlagen } from "./anlagen.js";
 
 // Avansni račun (A-Konto, Konplast vrsta IP, broj "9/1/3") obično nije kopiran u mapu računa projekta: traži se u Konplastu, samo čitanjem —
 // <korijen Konplasta>\<godina>\Dokumenti_IFA\IP\<redni broj, 6 znamenki>\*.xml, ove i prošle godine; XML mora nositi baš taj broj.
@@ -89,7 +90,11 @@ export async function obradi(zadatak, okolina) {
       if (!obracun) poruke.push(`U obračunu ERP-a nema fakturiranog lista s računom ${racun.broj} — XRechnung je bez Aufmaß/Abrechnung priloga.`);
     } catch (e) { poruke.push(`Obračun iz ERP-a nije dohvaćen (${e.message}) — XRechnung je bez Aufmaß/Abrechnung priloga.`); }
   }
-  const ishod = await izradi(racun, { prodavatelj: okolina.postavke.prodavatelj, eAdresa: zadatak.eAdresa, referenca: zadatak.referenca, sifra: zadatak.sifra, kumulativ: cfg, obracun });
+  // Skenirani prilozi (otpremnice, CMR, Aufmaß) iz mape "Anlagen <broj>" uz račune.
+  const anl = nadjiAnlagen([odabran.mapaRacuna, ...mapeRacuna.filter((m) => m !== odabran.mapaRacuna)].filter(Boolean), racun.broj);
+  poruke.push(...anl.poruke);
+  if (zadatak.schluss) poruke.push("Označeno kao Schlussrechnung — odbija se sav preostali avans.");
+  const ishod = await izradi(racun, { prodavatelj: okolina.postavke.prodavatelj, eAdresa: zadatak.eAdresa, referenca: zadatak.referenca, sifra: zadatak.sifra, kumulativ: cfg, obracun, anlagen: anl.datoteke, schluss: !!zadatak.schluss });
   poruke.push(...ishod.poruke);
 
   // Provjera se radi u privremenoj mapi; u mapu računa ide samo gotov rezultat.

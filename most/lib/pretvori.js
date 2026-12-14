@@ -145,12 +145,9 @@ async function napraviPdf({ k, cfg, racun, razdoblje, projektBr }) {
   y -= 17;
   const aconto = cfg.racuni.find((q) => q.vrsta === "aconto");
   tk("Leistung dieses Abrechnungszeitraums", L + 3, y); desno(iznosDe(razdoblje), cI, y); y -= 14;
-  tk(`Anrechnung Vorauszahlung (anteilig${aconto ? `, A-Konto Nr. ${aconto.broj}` : ""})`, L + 3, y); desno(`- ${iznosDe(k.avansOvajRacun)}`, cI, y); y -= 5;
+  tk(`Anrechnung Vorauszahlung (${k.schluss ? "Restbetrag" : "anteilig"}${aconto ? `, A-Konto Nr. ${aconto.broj}` : ""})`, L + 3, y); desno(`- ${iznosDe(k.avansOvajRacun)}`, cI, y); y -= 5;
   crta(y); y -= 13;
   tk("Zahlbetrag dieser Rechnung", L + 3, y, { bold: true }); desno(iznosDe(k.zaPlatiti), cI, y, { bold: true });
-  y -= 30;
-  tk("Die Vorauszahlung wird anteilig nach Leistungsfortschritt verrechnet:", L, y, { size: 8 }); y -= 11;
-  tk(`Vorauszahlung x kumulierte Leistung / Gesamtauftrag (max. ${iznosDe(k.V)}).`, L, y, { size: 8 });
   return pdf.save();
 }
 
@@ -192,16 +189,13 @@ export async function izradi(racun, ctx) {
 
   if (abschlag) {
     cfg = ctx.kumulativ;
-    k = izracunaj(cfg, razdoblje);
+    k = izracunaj(cfg, razdoblje, { schluss: !!ctx.schluss });
     pdfBytes = await napraviPdf({ k, cfg, racun, razdoblje, projektBr });
     pdfNaziv = `Zahlungsspezifikation_${racun.broj.replace(/\//g, "-")}.pdf`;
-    const aconto = cfg.racuni.find((q) => q.vrsta === "aconto");
     napomena = [
       racun.napomena.split("\n").map((s) => s.trim()).filter(Boolean).join("; "),
-      `${cfg.racuni.filter((q) => q.vrsta === "racun").length + 1}. Abschlagsrechnung`,
+      ctx.schluss ? "Schlussrechnung" : `${cfg.racuni.filter((q) => q.vrsta === "racun").length + 1}. Abschlagsrechnung`,
       `Leistungsstand kumuliert: ${iznosDe(k.kumulativ)}; bisher abgerechnet: ${iznosDe(k.prethodniKum)}`,
-      `Anrechnung der Vorauszahlung${aconto ? ` (A-Konto-Rechnung Nr. ${aconto.broj} vom ${datumDe(aconto.datum)})` : ""} anteilig: ${iznosDe(k.avansOvajRacun)}`,
-      "Details siehe Anlage Zahlungsspezifikation.",
     ].join("\n");
   } else if (jeAkonto && (ctx.obracun?.prilozi || []).some((p) => p.vrsta === "akonto" && p.bajtovi?.length)) {
     // Njemački A-Konto Rechnung iz ERP-a umjesto Konplastovog hrvatskog ispisa.
@@ -211,6 +205,10 @@ export async function izradi(racun, ctx) {
   } else if (racun.pdfPrilog) {
     pdfBytes = Buffer.from(racun.pdfPrilog.bazaPodataka, "base64");
     pdfNaziv = racun.pdfPrilog.naziv;
+  }
+  if (ctx.schluss && !abschlag) {
+    if (jeAkonto) poruke.push("A-Konto račun ne može biti Schlussrechnung — oznaka je zanemarena.");
+    else napomena = [napomena, "Schlussrechnung"].filter(Boolean).join("\n");
   }
   // Vrsta priloženog PDF-a: tablica kumulativa i ERP-ov A-Konto su PDF; inače ono što je Konplast ugradio u XML.
   const akontoIzErpa = jeAkonto && (ctx.obracun?.prilozi || []).some((p) => p.vrsta === "akonto" && p.bajtovi?.length);
@@ -255,6 +253,18 @@ export async function izradi(racun, ctx) {
     <cac:Attachment><cbc:EmbeddedDocumentBinaryObject mimeCode="${x(p.mime)}" filename="${x(naziv)}">${Buffer.from(p.bajtovi).toString("base64")}</cbc:EmbeddedDocumentBinaryObject></cac:Attachment>
   </cac:AdditionalDocumentReference>`;
   }).join("");
+  // Skenirani prilozi iz mape "Anlagen <broj>" (lib/anlagen.js): otpremnice, CMR, potpisani Aufmaß…
+  const anlagenXml = (ctx.anlagen || []).filter((p) => p?.bajtovi?.length && MIME_PRILOGA.includes(p.mime)).map((p, i) => {
+    let naziv = String(p.naziv || `Anlage-${i + 1}`).replace(/[\\/:*?"<>|]+/g, "-");
+    while (nazivi.has(naziv)) naziv = `${i + 1}-${naziv}`;
+    nazivi.add(naziv);
+    return `
+  <cac:AdditionalDocumentReference>
+    <cbc:ID>${x(`Anlage-${i + 1}`)}</cbc:ID>
+    <cbc:DocumentDescription>${x(`Anlage zur Rechnung ${racun.broj}`)}</cbc:DocumentDescription>
+    <cac:Attachment><cbc:EmbeddedDocumentBinaryObject mimeCode="${x(p.mime)}" filename="${x(naziv)}">${Buffer.from(p.bajtovi).toString("base64")}</cbc:EmbeddedDocumentBinaryObject></cac:Attachment>
+  </cac:AdditionalDocumentReference>`;
+  }).join("");
   const narudzbaXml = ob?.auftragsNr ? `
   <cac:OrderReference><cbc:ID>${x(ob.auftragsNr)}</cbc:ID></cac:OrderReference>` : "";
   const linijeXml = racun.linije.map((l, i) => `
@@ -281,7 +291,7 @@ export async function izradi(racun, ctx) {
   <cbc:InvoiceTypeCode>${racun.tip}</cbc:InvoiceTypeCode>${napomena ? `
   <cbc:Note>${x(napomena)}</cbc:Note>` : ""}
   <cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>
-  <cbc:BuyerReference>${x(referenca)}</cbc:BuyerReference>${narudzbaXml}${refs}${prilogXml}${priloziObracunaXml}
+  <cbc:BuyerReference>${x(referenca)}</cbc:BuyerReference>${narudzbaXml}${refs}${prilogXml}${priloziObracunaXml}${anlagenXml}
   <cac:ProjectReference><cbc:ID>${x(projektBr)}</cbc:ID></cac:ProjectReference>
   <cac:AccountingSupplierParty><cac:Party>
     <cbc:EndpointID schemeID="EM">${x(pr.email)}</cbc:EndpointID>
@@ -307,7 +317,7 @@ export async function izradi(racun, ctx) {
     <cbc:PaymentID>${x(racun.broj)}</cbc:PaymentID>
     <cac:PayeeFinancialAccount><cbc:ID>${x(racun.iban)}</cbc:ID><cbc:Name>${x(pr.naziv)}</cbc:Name>${ctx.prodavatelj.bic ? `<cac:FinancialInstitutionBranch><cbc:ID>${x(ctx.prodavatelj.bic)}</cbc:ID></cac:FinancialInstitutionBranch>` : ""}</cac:PayeeFinancialAccount>
   </cac:PaymentMeans>
-  <cac:PaymentTerms><cbc:Note>${x(racun.dospijece ? `Zahlungsziel: ${datumDe(racun.dospijece)}, ohne Abzug.` : "Zahlbar ohne Abzug.")}</cbc:Note></cac:PaymentTerms>
+  <cac:PaymentTerms><cbc:Note>${x(racun.dospijece ? `Zahlungsziel: ${datumDe(racun.dospijece)}` : "Zahlbar nach Rechnungserhalt.")}</cbc:Note></cac:PaymentTerms>
   <cac:TaxTotal>
     <cbc:TaxAmount currencyID="EUR">0.00</cbc:TaxAmount>
     <cac:TaxSubtotal>
