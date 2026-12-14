@@ -3205,6 +3205,25 @@ export default function App() {
     }).catch(() => showToast("Greška pri spremanju — provjeri internetsku vezu."));
   };
 
+  // Novi zadatak na projektu s nadzorne ploče: poslužitelj dodaje JEDAN zadatak na aktualni zapis projekta
+  // (POST /api/projekti/:id/zadatak) i sam upisuje tko ga je zadao. Vraća true ako je spremljeno.
+  const dodajZadatakNaProjekt = async (projektId, zadatak) => {
+    try {
+      const res = await fetch(`${API_URL}/api/projekti/${projektId}/zadatak`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("erp_token")}` },
+        body: JSON.stringify(zadatak),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { showToast(data.error || "Greška pri spremanju zadatka."); return false; }
+      setDb((prev) => ({ ...prev, projekti: data.projekti }));
+      return true;
+    } catch {
+      showToast("Greška pri spremanju — provjeri internetsku vezu.");
+      return false;
+    }
+  };
+
   // Ciljana izmjena upitiNabave — isti razlog i isti oblik (upsert/remove po id-u) kao
   // patchEvidencija, uz OPTIMISTIČNO lokalno ažuriranje kao patchProjekt (ponuda dobavljača se
   // uređuje polje po polje, pa se ne smije čekati mreža za svaki unos). upsert prima CIJELI
@@ -3497,7 +3516,7 @@ export default function App() {
 
         <div className="erp-sadrzaj" style={{ padding: 24, flex: 1, overflowY: "auto", minWidth: 0 }}>
           <PracenjeAktivnosti modul={aktivnaStranica} />
-          {aktivnaStranica === "dashboard" && <Dashboard db={db} update={update} showToast={showToast} setPage={setPage} otvoriProjekt={(id) => { if (dopusteniKljucevi.includes("projekti")) setOtvoriProjektId(id); setPage("projekti"); }} mojId={zaposlenik?.id} mojaPozicija={mojaPozicija} patchZadatakIzvrseno={patchZadatakIzvrseno} patchZadatakNapomena={patchZadatakNapomena} potvrdiObavijesti={potvrdiObavijesti} otvoriTransporte={() => { setTransportiTab("narudzbe"); setPage("transporti"); }} otvoriUskladenost={(grupa) => { setEvidencijaSatiPocetak({ tab: "satinalozi", prikaz: "uskladenost", grupa: grupa || "radiona" }); setPage("evidencijasati"); }} refetchKljuc={refetchKljuc} osvjeziTroskoveRacuna={osvjeziTroskoveRacuna} />}
+          {aktivnaStranica === "dashboard" && <Dashboard db={db} update={update} showToast={showToast} setPage={setPage} otvoriProjekt={(id) => { if (dopusteniKljucevi.includes("projekti")) setOtvoriProjektId(id); setPage("projekti"); }} mojId={zaposlenik?.id} mojaPozicija={mojaPozicija} patchZadatakIzvrseno={patchZadatakIzvrseno} patchZadatakNapomena={patchZadatakNapomena} dodajZadatakNaProjekt={dodajZadatakNaProjekt} potvrdiObavijesti={potvrdiObavijesti} otvoriTransporte={() => { setTransportiTab("narudzbe"); setPage("transporti"); }} otvoriUskladenost={(grupa) => { setEvidencijaSatiPocetak({ tab: "satinalozi", prikaz: "uskladenost", grupa: grupa || "radiona" }); setPage("evidencijasati"); }} refetchKljuc={refetchKljuc} osvjeziTroskoveRacuna={osvjeziTroskoveRacuna} />}
           {aktivnaStranica === "direktor" && <DirektorskiPregledPage db={db} mojId={zaposlenik?.id} showToast={showToast} mojaPozicija={mojaPozicija} otvoriProjekt={(id) => { if (dopusteniKljucevi.includes("projekti")) { setOtvoriProjektId(id); setPage("projekti"); } else showToast("Nemate pristup modulu Projekti."); }} />}
           {aktivnaStranica === "skladiste" && <SkladistePage db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} dodajMaticne={dodajMaticne} refetchKljuc={refetchKljuc} mojId={zaposlenik?.id} />}
           {aktivnaStranica === "kontrola" && <KontrolaKvalitetePage db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} projektId={kkProjektId} ocistiProjekt={() => setKkProjektId(null)} />}
@@ -4314,11 +4333,13 @@ function MapePonudaKartica({ sada, mozeMijenjati, showToast }) {
   );
 }
 
-function Dashboard({ db, update, showToast, setPage, otvoriProjekt, mojId, mojaPozicija, patchZadatakIzvrseno, patchZadatakNapomena, potvrdiObavijesti, otvoriTransporte, otvoriUskladenost, refetchKljuc, osvjeziTroskoveRacuna }) {
+function Dashboard({ db, update, showToast, setPage, otvoriProjekt, mojId, mojaPozicija, patchZadatakIzvrseno, patchZadatakNapomena, dodajZadatakNaProjekt, potvrdiObavijesti, otvoriTransporte, otvoriUskladenost, refetchKljuc, osvjeziTroskoveRacuna }) {
   const [zadaciZa, setZadaciZa] = useState("moji"); // "moji" | "svi" | id zaposlenika
   const [skupinaZadataka, setSkupinaZadataka] = useState("aktualni"); // "aktualni" | "zavrseni"
   const [dodajZadatakOtvoreno, setDodajZadatakOtvoreno] = useState(false);
-  const [noviSlobodni, setNoviSlobodni] = useState({ naziv: "", datum: "", kome: "", napomena: "" });
+  const PRAZAN_NOVI_ZADATAK = { naziv: "", datum: "", kome: "", napomena: "", projektId: "" };
+  const [noviSlobodni, setNoviSlobodni] = useState(PRAZAN_NOVI_ZADATAK);
+  const [spremaZadatak, setSpremaZadatak] = useState(false);
   const aktivniProjekti = db.projekti.filter((p) => ["U izradi", "Montaža"].includes(p.status));
   const radniNaloziUTijeku = db.radniNalozi.filter((r) => r.status === "U tijeku");
   const efektivniProjekti = db.projekti.map((p) => projektSEfektivnimRokom(p, db.narudzbe, db.otpremnice, todayISO(), { bezPodatakaOIsporuci: !(db.narudzbe || []).length }));
@@ -4348,14 +4369,26 @@ function Dashboard({ db, update, showToast, setPage, otvoriProjekt, mojId, mojaP
   slobodniZadaci.forEach((z) => {
     if (z.dodijeljenoId && !z.izvrseno) sviOtvoreniZadaci.push({ ...z, projektId: null, projektNaziv: "", projektSifra: "", slobodan: true });
   });
-  const dodajSlobodniZadatak = () => {
+  const dodajSlobodniZadatak = async () => {
     const naziv = noviSlobodni.naziv.trim();
-    if (!naziv) return;
+    if (!naziv || spremaZadatak) return;
     const kome = noviSlobodni.kome || mojId;
+    // Odabran radni nalog → zadatak ide na projekt (isti kao u detalju projekta, kartica Zadaci).
+    if (noviSlobodni.projektId && mozeMijenjatiProjekte) {
+      setSpremaZadatak(true);
+      const ok = await dodajZadatakNaProjekt(noviSlobodni.projektId, { naziv, dodijeljenoId: kome, planiraniDatum: noviSlobodni.datum || null, napomena: noviSlobodni.napomena });
+      setSpremaZadatak(false);
+      if (ok) { setNoviSlobodni({ ...PRAZAN_NOVI_ZADATAK, projektId: noviSlobodni.projektId }); showToast("Zadatak dodan na radni nalog."); }
+      return;
+    }
     update("slobodniZadaci", [...slobodniZadaci, { id: uid("sz"), naziv, dodijeljenoId: kome, planiraniDatum: noviSlobodni.datum || null, izvrseno: false, izvrsioId: null, datumIzvrsenja: null, kreiraoId: mojId, zadaoId: mojId, zadanoDatum: sadaISO(), dodjelaVidjena: kome === mojId, ...napomenaNovogZadatka(noviSlobodni.napomena, mojId) }]);
-    setNoviSlobodni({ naziv: "", datum: "", kome: "", napomena: "" });
+    setNoviSlobodni(PRAZAN_NOVI_ZADATAK);
   };
   const mozeMijenjatiProjekte = (mojaPozicija?.moduli || []).includes("projekti") && dozvolaZaKarticu(mojaPozicija, "projekti", "projekti").izmjene;
+  // Izbornik "Radni nalog" pri dodavanju zadatka: aktivni projekti, najnoviji broj prvi.
+  const naloziZaZadatak = mozeMijenjatiProjekte
+    ? db.projekti.filter(projektAktivan).sort((a, b) => String(b.sifra || "").localeCompare(String(a.sifra || ""), "hr", { numeric: true }))
+    : [];
   // Transporti koji još nisu obavljeni (narudžba za transport bez isporučenog CMR-a), po datumu utovara.
   // Upozorenje o neusklađenim satima radione (evidencija rada vs razdužene sate): zadnjih 14 dana do prekjučer (jučer još ima rok).
   const vidiUskladenost = (mojaPozicija?.moduli || []).includes("evidencijasati") && dozvolaZaKarticu(mojaPozicija, "evidencijasati", "satinalozi").pristup;
@@ -4445,13 +4478,19 @@ function Dashboard({ db, update, showToast, setPage, otvoriProjekt, mojId, mojaP
           </div>
           {dodajZadatakOtvoreno && (
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10, padding: 8, background: "var(--surface-alt)", borderRadius: 3 }}>
-              <input className="input" style={{ flex: "1 1 200px" }} autoFocus placeholder="Zadatak (nije vezan uz projekt)…" value={noviSlobodni.naziv} onChange={(e) => setNoviSlobodni({ ...noviSlobodni, naziv: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") dodajSlobodniZadatak(); }} />
+              <input className="input" style={{ flex: "1 1 200px" }} autoFocus placeholder={noviSlobodni.projektId ? "Zadatak za odabrani radni nalog…" : "Zadatak (nije vezan uz projekt)…"} value={noviSlobodni.naziv} onChange={(e) => setNoviSlobodni({ ...noviSlobodni, naziv: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") dodajSlobodniZadatak(); }} />
+              {naloziZaZadatak.length > 0 && (
+                <select className="select" style={{ width: 260 }} aria-label="Radni nalog zadatka" title="Radni nalog (projekt) na koji ide zadatak" value={noviSlobodni.projektId} onChange={(e) => setNoviSlobodni({ ...noviSlobodni, projektId: e.target.value })}>
+                  <option value="">Bez radnog naloga</option>
+                  {naloziZaZadatak.map((p) => <option key={p.id} value={p.id}>{p.sifra} — {String(p.naziv || "").slice(0, 45)}</option>)}
+                </select>
+              )}
               <select className="select" style={{ width: 170 }} aria-label="Kome se zadatak dodjeljuje" value={noviSlobodni.kome} onChange={(e) => setNoviSlobodni({ ...noviSlobodni, kome: e.target.value })}>
                 <option value="">Meni</option>
                 {izborZaposlenika(db).filter((z) => z.id !== mojId).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")).map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
               </select>
               <input type="date" className="input" style={{ width: 150 }} value={noviSlobodni.datum} onChange={(e) => setNoviSlobodni({ ...noviSlobodni, datum: e.target.value })} title="Rok izvršenja (nije obavezan)" />
-              <Btn variant="primary" size="sm" icon={Plus} onClick={dodajSlobodniZadatak}>Dodaj</Btn>
+              <Btn variant="primary" size="sm" icon={Plus} disabled={spremaZadatak} onClick={dodajSlobodniZadatak}>Dodaj</Btn>
               <textarea className="textarea" rows={2} aria-label="Napomena uz novi zadatak" placeholder="Napomena (nije obavezna)…" value={noviSlobodni.napomena} onChange={(e) => setNoviSlobodni({ ...noviSlobodni, napomena: e.target.value })} style={{ flex: "1 1 100%", fontSize: 12.5 }} />
             </div>
           )}
