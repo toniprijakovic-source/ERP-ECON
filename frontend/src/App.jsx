@@ -22179,6 +22179,7 @@ function XRechnungTab({ db, update, showToast, mozeMijenjati }) {
   // Kod odabira projekta: zapamćene postavke tog projekta, inače postavke drugog projekta istog kupca.
   const odaberiProjekt = (id) => {
     setProjektId(id);
+    setSchlussXr(false);
     setKum(PRAZAN_KUM);
     setKumInfo("");
     setKumCekanje(null);
@@ -22212,17 +22213,19 @@ function XRechnungTab({ db, update, showToast, mozeMijenjati }) {
     : aktivan ? "Za ovaj projekt već postoji zadatak koji čeka ili se obrađuje."
     : "";
   const [racunBrojXr, setRacunBrojXr] = useState("");
+  const [schlussXr, setSchlussXr] = useState(false); // Schlussrechnung: završni račun (odbija se sav preostali avans)
   const kreiraj = async () => {
     if (razlog) { showToast(razlog); return; }
     setSalje(true);
     try {
-      const res = await fetch(`${API_URL}/api/xrechnung/zadaci`, { method: "POST", headers: zaglavlje(), body: JSON.stringify({ projektId, eAdresa: eAdresa.trim(), referenca: referenca.trim(), ...(racunBrojXr.trim() ? { racunBroj: racunBrojXr.trim() } : {}) }) });
+      const res = await fetch(`${API_URL}/api/xrechnung/zadaci`, { method: "POST", headers: zaglavlje(), body: JSON.stringify({ projektId, eAdresa: eAdresa.trim(), referenca: referenca.trim(), ...(racunBrojXr.trim() ? { racunBroj: racunBrojXr.trim() } : {}), ...(schlussXr ? { schluss: true } : {}) }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { showToast(data.error || "Greška pri izradi zadatka."); return; }
       if (zapamti && (postavke[projektId]?.eAdresa !== eAdresa.trim() || (postavke[projektId]?.referenca || "") !== referenca.trim())) {
         update("xrechnungPostavke", { ...postavke, [projektId]: { eAdresa: eAdresa.trim(), referenca: referenca.trim() } });
       }
       setOtvoren(data.zadatak.id);
+      setSchlussXr(false);
       osvjezi();
       showToast(most.povezan ? "Zadatak je poslan mostu." : "Zadatak čeka — most trenutno nije povezan.");
     } catch { showToast("Greška pri izradi zadatka — provjeri internetsku vezu."); } finally { setSalje(false); }
@@ -22352,11 +22355,13 @@ function XRechnungTab({ db, update, showToast, mozeMijenjati }) {
           <Field label="Broj računa (neobavezno)">
             <input className="input f-mono" placeholder="npr. 9/1/3 (A-Konto)" value={racunBrojXr} onChange={(e) => setRacunBrojXr(e.target.value)} />
             <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Prazno = najnoviji račun u mapi računa. Za avansni račun (A-Konto) upiši njegov broj iz Konplasta — most ga uzme iz Konplasta, priloži A-Konto Rechnung iz obračuna i upiše avans u kumulativ.</div>
+            <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Prilozi: skenove (otpremnice, CMR, potpisani Aufmaß) stavite u mapu <span className="f-mono">Anlagen 107-1-8</span> (broj računa s crticama) uz račune projekta — most ih ugradi u XRechnung redom po nazivu.</div>
           </Field>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", marginTop: 12 }}>
           <Btn variant="primary" icon={FileText} onClick={kreiraj} disabled={salje}>{salje ? "Šaljem…" : "Kreiraj XRechnung"}</Btn>
           <label style={{ fontSize: 12.5, display: "flex", alignItems: "center", gap: 6 }}><input type="checkbox" checked={zapamti} onChange={(e) => setZapamti(e.target.checked)} /> Zapamti e-adresu i referencu za ovaj projekt</label>
+          <label style={{ fontSize: 12.5, display: "flex", alignItems: "center", gap: 6 }} title="Završni račun: u zaglavlju piše Schlussrechnung umjesto „N. Abschlagsrechnung” i odbija se sav preostali avans."><input type="checkbox" checked={schlussXr} onChange={(e) => setSchlussXr(e.target.checked)} /> Schlussrechnung (završni račun)</label>
           {razlog && <span style={{ fontSize: 12.5, color: "var(--rust)" }}>{razlog}</span>}
         </div>
       </div>
