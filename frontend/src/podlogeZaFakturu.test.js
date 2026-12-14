@@ -81,3 +81,13 @@ test("ručno upisani pod pronađe stavku narudžbe 'Pod Typ X (…)' — samo je
   const r = redoviPodloge([{ otpremnica: { id: "o", stavke: [{ naziv: "Pod — Q7", kolicina: 2, jm: "kom" }] }, indeksi: [0] }], { stavke: nar }, {});
   assert.deepEqual([r[0].cijena, r[0].ukupno, r[0].nemaVezeSNarudzbom], [700, 1400, false]);
 });
+
+test("izdana otpremnica se smije mijenjati dok nije fakturirana", async () => {
+  const { razlogZakljucaneOtpremnice } = await import("./podlogeZaFakturu.js");
+  const podloge = [{ id: "p1", broj: "PZF-7", otpremniceIds: ["o2"] }];
+  assert.equal(razlogZakljucaneOtpremnice({ id: "o1", stavke: [] }, podloge), "");
+  assert.match(razlogZakljucaneOtpremnice({ id: "o2", stavke: [] }, podloge), /podloga PZF-7/);
+  assert.match(razlogZakljucaneOtpremnice({ id: "o3", fakturiranoRucno: true }, podloge), /izvan aplikacije/);
+  assert.match(razlogZakljucaneOtpremnice({ id: "o4", vrsta: "kooperant" }, podloge), /Kooperantska/);
+  assert.equal(razlogZakljucaneOtpremnice({ id: "o5", vrsta: "evidencijska" }, podloge), "");
+});

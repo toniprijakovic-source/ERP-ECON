@@ -138,3 +138,22 @@ test("višak stavke: komadi koji ne stanu do naručenog, spremni za zatvaranje b
   assert.deepEqual(visakStavke(s, projekt, []), { ids: [], komada: 0 }); // sve stane
   assert.deepEqual(visakStavke(s, projekt, [otp("o1", ["i1", "i2", "i6", "i7"])]).ids, ["i3", "i4", "i5"]); // preostaje 0 → svi spremni su višak
 });
+
+test("obični projekti: otpremljeno po stavci, stavke za otpremu bez potpuno otpremljenih, uređivanje bez vlastite otpremnice", async () => {
+  const { otpremljenoPoStavciNarudzbe, stavkeNarudzbeZaOtpremu } = await import("./otpremniceKontrola.js");
+  const narudzba = { id: "n", stavke: [{ id: "a", naziv: "A", kolicina: 3 }, { id: "b", naziv: "B", kolicina: "2" }, { id: "c", naziv: "C", kolicina: "" }] };
+  const otp = [
+    { id: "o1", projektId: "p", stavke: [{ narudzbaStavkaId: "a", kolicina: 1 }, { narudzbaStavkaId: "b", kolicina: 2 }] },
+    { id: "o2", projektId: "p", stavke: [{ narudzbaStavkaId: "a", kolicina: 1 }] },
+    { id: "k", projektId: "p", vrsta: "kooperant", stavke: [{ narudzbaStavkaId: "a", kolicina: 9 }] },
+    { id: "x", projektId: "drugi", stavke: [{ narudzbaStavkaId: "a", kolicina: 9 }] },
+  ];
+  assert.equal(otpremljenoPoStavciNarudzbe(otp, "p").get("a"), 2);
+  assert.equal(otpremljenoPoStavciNarudzbe(otp, "p", "o2").get("a"), 1);
+  const ponuda = stavkeNarudzbeZaOtpremu(narudzba, "p", otp);
+  assert.deepEqual(ponuda.map((x) => `${x.stavka.id}:${x.ostalo}`), ["a:1", "c:null"]); // b je potpuno otpremljena → ne nudi se
+  assert.deepEqual(stavkeNarudzbeZaOtpremu(narudzba, "p", otp, "o1").map((x) => `${x.stavka.id}:${x.ostalo}`), ["a:2", "b:2", "c:null"]);
+  const u = prekoNarucenogPoNarudzbi([{ id: "r", narudzbaStavkaId: "a", narucena: 3, kolicina: 2, naziv: "A" }], "p", otp, "o2");
+  assert.equal(u.length, 0); // uređivanje o2: 1 (o1) + 2 = 3 ≤ 3
+  assert.match(prekoNarucenogPoNarudzbi([{ id: "r", narudzbaStavkaId: "a", narucena: 3, kolicina: 2, naziv: "A" }], "p", otp)[0].poruka, /Najviše se može otpremiti 1/);
+});

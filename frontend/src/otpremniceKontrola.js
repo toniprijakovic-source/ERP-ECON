@@ -145,17 +145,38 @@ export function pocetnaKolicina(stavka, projekt, otpremnice = []) {
   return Math.max(0, k);
 }
 
-// Obični projekti (stavke iz narudžbe kupca): upozorenje kad količina premašuje naručeno minus već otpremljeno. Vraća [{ stavkaId, poruka }].
-// Preko naručenog je ponekad opravdano (rezervni komadi), pa je ovo upozorenje uz potvrdu, a ne zabrana.
-export function prekoNarucenogPoNarudzbi(stavke = [], projektId, otpremnice = []) {
+// Već otpremljeno po stavci narudžbe kupca (zbroj na otpremnicama projekta, bez kooperantskih; osimOtpremniceId = otpremnica koja se uređuje).
+export function otpremljenoPoStavciNarudzbe(otpremnice = [], projektId, osimOtpremniceId = null) {
+  const m = new Map();
+  for (const o of otpremnice) {
+    if (!o || o.projektId !== projektId || o.vrsta === "kooperant" || o.id === osimOtpremniceId) continue;
+    for (const x of o.stavke || []) if (x?.narudzbaStavkaId) m.set(x.narudzbaStavkaId, (m.get(x.narudzbaStavkaId) || 0) + (Number(x.kolicina) || 0));
+  }
+  return m;
+}
+
+// Obični projekti (stavke iz narudžbe kupca): količina veća od naručenog minus već otpremljeno. Vraća [{ stavkaId, poruka }].
+// Od 14.12.2026. to je ZABRANA (odluka vlasnika; poslužitelj isto odbija — backend/otpremnice-izmjene.js). osimOtpremniceId = otpremnica koja se uređuje.
+export function prekoNarucenogPoNarudzbi(stavke = [], projektId, otpremnice = [], osimOtpremniceId = null) {
   const upozorenja = [];
+  const vecPo = otpremljenoPoStavciNarudzbe(otpremnice, projektId, osimOtpremniceId);
   stavke.forEach((s) => {
     const k = Number(s.kolicina) || 0;
     const naruceno = Number(s.narucena);
     if (!s.narudzbaStavkaId || !(k > 0) || !(naruceno > 0)) return;
-    const vec = otpremnice.filter((o) => o.projektId === projektId && o.vrsta !== "kooperant")
-      .reduce((a, o) => a + (o.stavke || []).filter((x) => x.narudzbaStavkaId === s.narudzbaStavkaId).reduce((b, x) => b + (Number(x.kolicina) || 0), 0), 0);
-    if (vec + k > naruceno) upozorenja.push({ stavkaId: s.id, poruka: `${s.naziv}: naručeno ${naruceno}, već otpremljeno ${vec}, na ovoj otpremnici ${k} — ukupno ${vec + k}.` });
+    const vec = vecPo.get(s.narudzbaStavkaId) || 0;
+    if (vec + k > naruceno) upozorenja.push({ stavkaId: s.id, poruka: `${s.naziv}: naručeno ${naruceno}, već otpremljeno ${vec}, na ovoj otpremnici ${k} — ukupno ${vec + k}. Najviše se može otpremiti ${Math.max(0, naruceno - vec)}.` });
   });
   return upozorenja;
+}
+
+// Stavke narudžbe koje se još nude za otpremu: ostalo = naručeno − već otpremljeno > 0 (stavka bez upisane naručene količine uvijek se nudi).
+// Vraća [{ stavka, naruceno, vec, ostalo }].
+export function stavkeNarudzbeZaOtpremu(narudzba, projektId, otpremnice = [], osimOtpremniceId = null) {
+  const vecPo = otpremljenoPoStavciNarudzbe(otpremnice, projektId, osimOtpremniceId);
+  return (narudzba?.stavke || []).map((stavka) => {
+    const naruceno = Number(String(stavka.kolicina ?? "").replace(",", ".")) || 0;
+    const vec = vecPo.get(stavka.id) || 0;
+    return { stavka, naruceno, vec, ostalo: naruceno > 0 ? Math.max(0, naruceno - vec) : null };
+  }).filter((x) => x.ostalo === null || x.ostalo > 0);
 }

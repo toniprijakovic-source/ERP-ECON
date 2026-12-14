@@ -29,7 +29,7 @@ import { parsirajOznake, sazetakPozicija, rasporediNaljepnice, adresaMontaze, to
 import { ZAVRSNI_NS, IZVORI_NS, MJERE_NS, BOJA_STATUSA_NS, prazniPodaciNs, novaAktivnost, kasneAktivnosti, sljedeciRok, nedostajeZaOcjenu, filtrirajNs, sazetakNs, zadaniNositelj, vrijemeHr } from "./nesukladnosti";
 import { napraviPdfNesukladnosti } from "./pdfNesukladnosti";
 import { imaTermine, sortiraniTermini, rokIzTermina, stanjaTermina, projektSEfektivnimRokom, rokoviDijelova, posloviPoTerminima, redoviKalendara, grupirajPoTjednima, pocetakTjedna, dodajDane as dodajDaneISO } from "./terminiIsporuke";
-import { fakturiranjeOtpremnice, otpremniceZaObracun, redoviPodloge, obuhvatPodloge, fakturiraSeOtpremnica } from "./podlogeZaFakturu";
+import { fakturiranjeOtpremnice, otpremniceZaObracun, redoviPodloge, obuhvatPodloge, fakturiraSeOtpremnica, razlogZakljucaneOtpremnice } from "./podlogeZaFakturu";
 import { izvuciSpojneIzPdfa, prijedlogUvoza, spojiUvoz, citajTekstPdfa } from "./spojniPdf";
 import { izracunSpojnih, trebaObavijestSpojnih, patchObavijestiSpojnih, prijedlogNarudzbeViska, narudzbeViska, provjeriOtpremuSpojnih, stavkeOtpremniceSpojnih, jeEvidencijska, VRSTA_EVIDENCIJSKA, PRAG_SPOJNIH, napraviExcelSpojnih, nazivDatotekeSpojnih } from "./spojniProfili";
 import { porukaZaStatus } from "./porukaSpremanja";
@@ -175,7 +175,7 @@ function StanjeZ({ stanje, onPonovi }) {
     </div>
   );
 }
-import { slobodneIsporuke, dvostrukeIsporuke, pripremiStavkeNormativa, prekoNarucenogPoNarudzbi, ogranicenjeStavke, pocetnaKolicina, visakStavke, zatvoriIsporuke, vratiZatvoreneIsporuke } from "./otpremniceKontrola";
+import { slobodneIsporuke, dvostrukeIsporuke, pripremiStavkeNormativa, prekoNarucenogPoNarudzbi, stavkeNarudzbeZaOtpremu, ogranicenjeStavke, pocetnaKolicina, visakStavke, zatvoriIsporuke, vratiZatvoreneIsporuke } from "./otpremniceKontrola";
 import { VRSTE_PREGLEDA, SKOLSKE_SPREME, KUCICE, TERETI, OCJENA_ZADANO, prazniTereti, prazanPredlozak, predlosciIzProcjene, nazivVrste, ocistiOib, provjeriOib, parsirajTocke, formatirajTocke, godineUGodineMjesece, zadnjiPregled, sljedeciPregled, statusRoka, sljedeciRedniBroj, trebaPocetniBroj, nazivDatotekeUputnice, nedostajuciPodaci, izradiPoljaUputnice, provjeriUputnicu, imePrezime } from "./zastitaNaRadu";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3001";
@@ -11777,8 +11777,11 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
   );
 }
 
-function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, showToast, onClose }) {
+// otpremnica = izdana otpremnica koja se uređuje (smije dok nije fakturirana — razlogZakljucaneOtpremnice; poslužitelj provjerava isto).
+// Obični projekti: nude se samo stavke narudžbe koje još nisu potpuno otpremljene, a više od naručenog se ne može otpremiti (odluka 14.12.2026.).
+function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, showToast, onClose, otpremnica = null }) {
   const koristiNormativ = !!projekt.koristiNormativ;
+  const uredjivanje = !!otpremnica;
   // Za tipske projekte (kupaonice po normativu) stavke otpremnice dolaze iz rasporeda isporuka,
   // ne iz narudžbe — smiju se otpremiti samo isporuke koje je proizvodnja označila kao spremne
   // za otpremu (isporuceno) i koje još nisu uključene ni u jednu drugu otpremnicu.
@@ -11813,12 +11816,33 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
     });
     return Array.from(poKljucu.values());
   };
-  const emptyForm = () => ({
+  // Stavke narudžbe za obrazac: ostalo = naručeno − otpremljeno na DRUGIM otpremnicama; kod uređivanja količina s ove otpremnice.
+  const stavkeIzNarudzbe = () => {
+    const ponuda = stavkeNarudzbeZaOtpremu(narudzba, projekt.id, db.otpremnice, otpremnica?.id || null);
+    const postojece = new Map((otpremnica?.stavke || []).filter((x) => x.narudzbaStavkaId).map((x) => [x.narudzbaStavkaId, x]));
+    const redovi = ponuda.map(({ stavka: st, vec, ostalo }) => {
+      const p = postojece.get(st.id);
+      return p ? { ...p, narucena: st.kolicina, vec, ostalo, kolicina: String(p.kolicina) } : { id: uid("ost"), narudzbaStavkaId: st.id, naziv: st.naziv, jm: st.jm, narucena: st.kolicina, vec, ostalo, kolicina: "" };
+    });
+    const uPonudi = new Set(ponuda.map((x) => x.stavka.id));
+    // Stavke ove otpremnice iz druge narudžbe ili već potpuno otpremljene drugdje: ostaju, količina se smije samo smanjiti (provjera pri spremanju).
+    const ostale = (otpremnica?.stavke || []).filter((x) => !x.slobodna && x.narudzbaStavkaId && !uPonudi.has(x.narudzbaStavkaId)).map((x) => ({ ...x, kolicina: String(x.kolicina) }));
+    return [...redovi, ...ostale];
+  };
+  const slobodneIzOtpremnice = () => (otpremnica?.stavke || []).filter((x) => x.slobodna || (!x.narudzbaStavkaId && !(x.isporukaIds || []).length)).map((x) => ({ ...x, slobodna: true, kolicina: String(x.kolicina) }));
+  const emptyForm = () => (otpremnica ? {
+    broj: otpremnica.broj, datum: otpremnica.datum, mjesto: otpremnica.mjesto || "",
+    projektId: otpremnica.projektId, kupacId: otpremnica.kupacId || "", narudzbaId: otpremnica.narudzbaId || null, izdaoId: otpremnica.izdaoId || "", napomena: otpremnica.napomena || "", evidencijska: otpremnica.vrsta === VRSTA_EVIDENCIJSKA,
+    // Tipski projekt: komadi (isporuke) se ne mijenjaju uređivanjem — samo zaglavlje i stavke izvan narudžbe.
+    stavke: koristiNormativ
+      ? [...(otpremnica.stavke || []).filter((x) => (x.isporukaIds || []).length).map((x) => ({ ...x, kolicina: String(x.kolicina), zakljucano: true })), ...slobodneIzOtpremnice()]
+      : [...stavkeIzNarudzbe(), ...slobodneIzOtpremnice()],
+  } : {
     broj: sljedeciBrojOtpremnice(db.otpremnice, todayISO()), datum: todayISO(), mjesto: "Prelog",
     projektId: projekt.id, kupacId: projekt?.kupacId || "", narudzbaId: narudzba?.id || null, izdaoId: "", napomena: "", evidencijska: false,
     stavke: koristiNormativ
       ? grupirajIsporuke().map((s) => ({ ...s, kolicina: String(pocetnaKolicina(s, projekt, db.otpremnice)) }))
-      : (narudzba?.stavke || []).map((s) => ({ id: uid("ost"), narudzbaStavkaId: s.id, naziv: s.naziv, jm: s.jm, narucena: s.kolicina, kolicina: "" })),
+      : stavkeIzNarudzbe(),
   });
   const [form, setForm] = useState(emptyForm());
 
@@ -11837,7 +11861,7 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
   const [greskaServera, setGreskaServera] = useState(""); // poslužitelj je odbio otpremnicu (komad već na drugoj otpremnici, preveliko…)
   const [sprema, setSprema] = useState(false);
   // Tipski projekti: količina ne smije biti veća od komada spremnih za otpremu ni od naručenog (zbroj po tipu); komad ne smije biti na drugoj otpremnici.
-  const provjeraNormativa = koristiNormativ && !sprema ? pripremiStavkeNormativa(form.stavke.filter((s) => !s.slobodna), projekt, db.otpremnice) : null;
+  const provjeraNormativa = koristiNormativ && !sprema && !uredjivanje ? pripremiStavkeNormativa(form.stavke.filter((s) => !s.slobodna), projekt, db.otpremnice) : null;
   const imaGresaka = !!provjeraNormativa && Object.keys(provjeraNormativa.greske).length > 0;
   // Tipski projekt s više narudžbi: uz svaki redak broj narudžbe iz koje je tip; napomena kad su odabrani komadi iz više narudžbi.
   const narudzbeProjektaForm = db.narudzbe.filter((n) => n.projektId === projekt.id);
@@ -11848,21 +11872,41 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
     if (sprema) return;
     setGreskaServera("");
     let stavke = form.stavke.filter((s) => Number(s.kolicina) > 0);
-    if (stavke.length === 0) { showToast("Unesi količinu za barem jednu stavku."); return; }
+    if (stavke.length === 0) { showToast(uredjivanje ? "Otpremnica mora imati barem jednu stavku — ako ništa nije otpremljeno, obrišite je." : "Unesi količinu za barem jednu stavku."); return; }
     if (form.stavke.some((s) => s.slobodna && Number(s.kolicina) > 0 && !String(s.naziv || "").trim())) { showToast("Upiši naziv stavke izvan narudžbe."); return; }
     const slobodne = form.stavke.filter((s) => s.slobodna && Number(s.kolicina) > 0).map((s) => ({ ...s, naziv: s.naziv.trim(), jm: String(s.jm || "").trim() || "kom" }));
-    if (koristiNormativ) {
+    if (koristiNormativ && uredjivanje) {
+      stavke = [...form.stavke.filter((s) => !s.slobodna && Number(s.kolicina) > 0), ...slobodne];
+    } else if (koristiNormativ) {
       const p = pripremiStavkeNormativa(form.stavke.filter((s) => !s.slobodna), projekt, db.otpremnice);
       if (Object.keys(p.greske).length > 0) { showToast("Količine nisu ispravne — vidi crvene napomene uz stavke."); return; }
       stavke = [...p.stavke.filter((s) => Number(s.kolicina) > 0), ...slobodne]; // isporukaIds skraćeni na upisanu količinu
-    } else if (!preskociNaruceno) {
-      const upozorenja = prekoNarucenogPoNarudzbi(stavke, projekt.id, db.otpremnice);
+    } else {
+      // Više od naručenog se ne može otpremiti (bez "Ipak kreiraj"); kod uređivanja se ne broji ova ista otpremnica.
+      const upozorenja = prekoNarucenogPoNarudzbi(stavke, projekt.id, db.otpremnice, otpremnica?.id || null);
       if (upozorenja.length > 0) { setPrekoNaruceno(upozorenja.map((u) => u.poruka)); return; }
     }
-    stavke = stavke.map(({ pbBrojevi, ...s }) => ({ ...s, kolicina: Number(s.kolicina) }));
+    stavke = stavke.map(({ pbBrojevi, vec, ostalo, zakljucano, ...s }) => ({ ...s, kolicina: Number(s.kolicina) }));
     // Tipski projekt: narudžba se ne bira — određuje se iz komada (otpremnica smije imati komade iz više narudžbi, npr. dopunske).
     const izKomada = koristiNormativ ? narudzbeOtpremnice({ stavke }, projekt, narudzbeProjektaForm) : [];
     const { evidencijska, ...zaglavlje } = form;
+    if (uredjivanje) {
+      const { vrsta: _staraVrsta, ...bezVrste } = otpremnica;
+      const izmijenjena = { ...bezVrste, mjesto: form.mjesto, izdaoId: form.izdaoId, napomena: form.napomena, stavke, ...(evidencijska ? { vrsta: VRSTA_EVIDENCIJSKA } : otpremnica.vrsta && otpremnica.vrsta !== VRSTA_EVIDENCIJSKA ? { vrsta: otpremnica.vrsta } : {}) };
+      if (!preskociProvjeruTezine) {
+        const t = tezinaOtpremnice(izmijenjena, db);
+        if (t.nedostaje > 0) { setBezTezine(t.nedostaje); return; }
+      }
+      setSprema(true);
+      const rezultat = await update("otpremnice", db.otpremnice.map((x) => (x.id === otpremnica.id ? izmijenjena : x)));
+      setSprema(false);
+      if (rezultat && rezultat.ok === false) { setGreskaServera(rezultat.greska); return; }
+      showToast(`Otpremnica ${otpremnica.broj} izmijenjena.`);
+      onClose();
+      // Izmijenjena otpremnica ide na Z: kao nova revizija (_rev1, _rev2…); stari PDF se ne prepisuje.
+      spremiDokumentNaZ({ vrsta: "otpremnica", id: izmijenjena.id, broj: izmijenjena.broj, izradiPdf: () => napraviPdfOtpremniceErp(izmijenjena, db), showToast, revizija: true, uvod: `Otpremnica ${otpremnica.broj} izmijenjena.` });
+      return;
+    }
     const novaOtpremnica = { ...zaglavlje, id: uid("otp"), stavke, ...(evidencijska ? { vrsta: VRSTA_EVIDENCIJSKA } : {}), ...(izKomada.length ? { narudzbaId: izKomada[0].id, narudzbaIds: izKomada.map((x) => x.id) } : {}) };
     // Težina ide u Statistiku isporuka (DZS): upozori ako za neku stavku nije poznata ni na otpremnici, ni u narudžbi, ni u projektu.
     if (!preskociProvjeruTezine) {
@@ -11890,7 +11934,8 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
   };
 
   return (
-    <Modal wide title="Nova otpremnica" onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={sprema || imaGresaka} onClick={() => spremi(false)}>{sprema ? "Spremam…" : "Kreiraj otpremnicu"}</Btn></>}>
+    <Modal wide title={uredjivanje ? `Uredi otpremnicu ${otpremnica.broj}` : "Nova otpremnica"} onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={sprema || (imaGresaka && !uredjivanje)} onClick={() => spremi(false)}>{sprema ? "Spremam…" : uredjivanje ? "Spremi izmjene" : "Kreiraj otpremnicu"}</Btn></>}>
+      {uredjivanje && <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 10 }}>Otpremnica još nije fakturirana, pa se smije mijenjati. Nakon spremanja PDF ide na Z: kao nova revizija (_rev1); stari PDF ostaje.{koristiNormativ ? " Komadi tipskog projekta se ovdje ne mijenjaju (obrišite otpremnicu i izdajte novu); mijenjaju se zaglavlje i stavke izvan narudžbe." : ""}</div>}
       {greskaServera && (
         <div className="card" style={{ padding: "10px 12px", marginBottom: 12, background: "#FDECEA", borderColor: "#F0B4AE", fontSize: 12.5 }}>
           <strong>Otpremnica nije spremljena.</strong> {greskaServera}
@@ -11899,10 +11944,9 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
       )}
       {prekoNaruceno.length > 0 && (
         <div className="card" style={{ padding: "10px 12px", marginBottom: 12, background: "#FFF6DE", borderColor: "#F5D98A", fontSize: 12.5 }}>
-          <strong>Količina premašuje naručeno:</strong>
+          <strong>Ne može se otpremiti više od naručenog:</strong>
           <ul style={{ margin: "4px 0 6px 18px", padding: 0 }}>{prekoNaruceno.map((p) => <li key={p}>{p}</li>)}</ul>
-          <Btn size="sm" onClick={() => setPrekoNaruceno([])}>Vrati se i ispravi</Btn>{" "}
-          <Btn size="sm" variant="primary" onClick={() => { setPrekoNaruceno([]); spremi(false, true); }}>Ipak kreiraj</Btn>
+          <Btn size="sm" onClick={() => setPrekoNaruceno([])}>Vrati se i ispravi</Btn>
         </div>
       )}
       {bezTezine > 0 && (
@@ -11910,13 +11954,13 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
           Za <strong>{bezTezine}</strong> {bezTezine === 1 ? "stavku" : "stavki"} težina nije poznata (nije upisana u stupcu „Masa (kg)“, a nema je ni u narudžbi ni u projektu), pa neće biti u Statistici isporuka za DZS.
           <span style={{ marginLeft: 10 }}>
             <Btn size="sm" onClick={() => setBezTezine(0)}>Vrati se i upiši</Btn>{" "}
-            <Btn size="sm" variant="primary" onClick={() => { setBezTezine(0); spremi(true, true); }}>Kreiraj bez težine</Btn>
+            <Btn size="sm" variant="primary" onClick={() => { setBezTezine(0); spremi(true, true); }}>{uredjivanje ? "Spremi bez težine" : "Kreiraj bez težine"}</Btn>
           </span>
         </div>
       )}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
         <Field label="Broj otpremnice"><input className="input f-mono" value={form.broj} disabled /></Field>
-        <Field label="Datum"><input className="input" type="date" value={form.datum} onChange={(e) => setForm({ ...form, datum: e.target.value, broj: sljedeciBrojOtpremnice(db.otpremnice, e.target.value) })} /></Field>
+        <Field label="Datum"><input className="input" type="date" value={form.datum} disabled={uredjivanje} title={uredjivanje ? "Datum je dio broja otpremnice — ne mijenja se" : undefined} onChange={(e) => setForm({ ...form, datum: e.target.value, broj: sljedeciBrojOtpremnice(db.otpremnice, e.target.value) })} /></Field>
         <Field label="Mjesto"><input className="input" value={form.mjesto} onChange={(e) => setForm({ ...form, mjesto: e.target.value })} /></Field>
       </div>
       <Field label="Izdao (zaposlenik)">
@@ -11929,7 +11973,7 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
       {form.stavke.length === 0 && (
         <EmptyState text={koristiNormativ
           ? "Nema kupaonica označenih kao spremne za otpremu. Označi ih u modulu Proizvodnja → Isporuke kupaonica ili u rasporedu isporuka u detaljima projekta. Stavku izvan narudžbe možeš dodati gumbom ispod."
-          : "Narudžba kupca nema stavki — dodaj stavke u narudžbu ili stavku izvan narudžbe gumbom ispod."} />
+          : (narudzba?.stavke || []).length ? "Sve stavke narudžbe su već otpremljene. Stavku izvan narudžbe (npr. povrat materijala) možeš dodati gumbom ispod." : "Narudžba kupca nema stavki — dodaj stavke u narudžbu ili stavku izvan narudžbe gumbom ispod."} />
       )}
       {form.stavke.length > 0 && (
         <>
@@ -11964,14 +12008,14 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
                     </td>
                     {koristiNormativ && <td className="f-mono">{fmtDate(s.datumPlan) || "—"}</td>}
                     <td className="f-mono">{s.slobodna ? <input className="input f-mono" style={{ padding: "5px 8px", width: 64 }} value={s.jm} onChange={(e) => azurirajStavku(i, { jm: e.target.value })} /> : s.jm}</td>
-                    <td className="f-mono">{s.slobodna ? <button className="btn btn-icon btn-ghost" title="Makni stavku" onClick={() => makniSlobodnuStavku(s.id)}><X size={14} /></button> : s.narucena ?? "—"}</td>
-                    <td><input className="input f-mono" type="number" min="0" max={koristiNormativ && !s.slobodna ? s.dostupno : undefined} style={{ padding: "5px 8px", ...(provjeraNormativa?.greske[s.id] ? { borderColor: "var(--rust)" } : {}) }} value={s.kolicina} onChange={(e) => azurirajKolicinu(i, e.target.value)} /></td>
+                    <td className="f-mono">{s.slobodna ? <button className="btn btn-icon btn-ghost" title="Makni stavku" onClick={() => makniSlobodnuStavku(s.id)}><X size={14} /></button> : s.narucena ?? "—"}{!s.slobodna && Number(s.vec) > 0 && <div style={{ fontSize: 10.5, color: "var(--ink-faint)", fontFamily: "inherit" }}>otpremljeno {s.vec}{s.ostalo != null ? ` · ostalo ${s.ostalo}` : ""}</div>}</td>
+                    <td><input className="input f-mono" type="number" min="0" disabled={!!s.zakljucano} max={koristiNormativ && !s.slobodna ? s.dostupno : !s.slobodna && s.ostalo != null ? s.ostalo : undefined} style={{ padding: "5px 8px", ...(provjeraNormativa?.greske[s.id] ? { borderColor: "var(--rust)" } : {}) }} value={s.kolicina} onChange={(e) => azurirajKolicinu(i, e.target.value)} /></td>
                     <td><input className="input f-mono" type="number" min="0" step="0.1" style={{ padding: "5px 8px" }} placeholder={(() => { const nst = narudzba?.stavke?.find((x) => x.id === s.narudzbaStavkaId); const auto = (Number(nst?.masaJed) || 0) * (Number(s.kolicina) || 0); return auto > 0 ? String(Math.round(auto * 10) / 10) : "—"; })()} value={s.masaKg ?? ""} onChange={(e) => setForm({ ...form, stavke: form.stavke.map((st, idx) => (idx === i ? { ...st, masaKg: e.target.value } : st)) })} /></td>
                   </tr>
                   {provjeraNormativa?.greske[s.id] && (
                     <tr><td colSpan={koristiNormativ ? 6 : 5} style={{ fontSize: 12, color: "var(--rust)", padding: "2px 10px 8px" }}>{provjeraNormativa.greske[s.id]}</td></tr>
                   )}
-                  {koristiNormativ && !sprema && !provjeraNormativa?.greske[s.id] && (() => {
+                  {koristiNormativ && !sprema && !uredjivanje && !provjeraNormativa?.greske[s.id] && (() => {
                     const o = ogranicenjeStavke(s, projekt, db.otpremnice);
                     const visak = visakStavke(s, projekt, db.otpremnice);
                     return o && o.preostalo < s.dostupno ? (
@@ -12330,6 +12374,8 @@ function OtpremniceListModal({ projekt, narudzbe = [], db, update, patchProjekt,
   const [otpModal, setOtpModal] = useState(false); // false | { narudzba } — narudžba po kojoj se izdaje (null kod tipskih projekata)
   const [odabirNarudzbe, setOdabirNarudzbe] = useState(false);
   const [printOtp, setPrintOtp] = useState(null);
+  const [urediOtp, setUrediOtp] = useState(null); // izdana otpremnica koja se uređuje (dok nije fakturirana)
+  const mozeUrediti = true; // otpremnice iz detalja projekta (isto kao brisanje u ovom popisu)
   const [delOtp, setDelOtp] = useState(null);
   const koristiNormativ = !!projekt.koristiNormativ;
   const novaOtpremnica = () => (!koristiNormativ && narudzbe.length > 1 ? setOdabirNarudzbe(true) : setOtpModal({ narudzba: narudzbe[0] || null }));
@@ -12352,6 +12398,7 @@ function OtpremniceListModal({ projekt, narudzbe = [], db, update, patchProjekt,
                   <td className="f-mono">{o.stavke.length}</td>
                   <td style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                     <Btn size="sm" icon={Eye} onClick={() => setPrintOtp(o)}>PDF</Btn>
+                    {mozeUrediti && o.vrsta !== "kooperant" && (() => { const razlog = razlogZakljucaneOtpremnice(o, db.podlogeZaFakturu || []); return <Btn size="sm" variant="ghost" icon={Pencil} disabled={!!razlog} title={razlog || "Uredi izdanu otpremnicu (dok nije fakturirana)"} onClick={() => setUrediOtp(o)}>Uredi</Btn>; })()}
                     <button className="btn btn-icon btn-ghost" onClick={() => setDelOtp(o)}><Trash2 size={14} color="var(--rust)" /></button>
                   </td>
                 </tr>
@@ -12363,6 +12410,7 @@ function OtpremniceListModal({ projekt, narudzbe = [], db, update, patchProjekt,
 
       {odabirNarudzbe && <OdaberiNarudzbuModal narudzbe={narudzbe} naslov="Nova otpremnica — odaberi narudžbu" onOdaberi={(n) => { setOdabirNarudzbe(false); setOtpModal({ narudzba: n }); }} onClose={() => setOdabirNarudzbe(false)} />}
       {otpModal && <OtpremnicaFormModal narudzba={otpModal.narudzba} projekt={projekt} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} onClose={() => setOtpModal(false)} />}
+      {urediOtp && <OtpremnicaFormModal otpremnica={urediOtp} narudzba={db.narudzbe.find((n) => n.id === urediOtp.narudzbaId) || narudzbe[0] || null} projekt={projekt} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} onClose={() => setUrediOtp(null)} />}
       {printOtp && <OtpremnicaPrintModal otpremnica={printOtp} db={db} showToast={showToast} onClose={() => setPrintOtp(null)} />}
       {delOtp && <ConfirmDelete label={delOtp.broj} onCancel={() => setDelOtp(null)} onConfirm={() => {
         // Poslužitelj sam oslobađa komade obrisane otpremnice (uOtpremniciId) i vraća ažurirane projekte.
@@ -18350,6 +18398,8 @@ function PotvrdeNarudzbeTab({ db, update, showToast, mozeMijenjati, mojId }) {
 
 function OtpremniceTab({ db, update, patchProjekt, showToast, mozeMijenjati = true }) {
   const [printOtp, setPrintOtp] = useState(null);
+  const [urediOtp, setUrediOtp] = useState(null); // izdana otpremnica koja se uređuje (dok nije fakturirana)
+  const mozeUrediti = mozeMijenjati;
   const [del, setDel] = useState(null);
   const [novaOtvorena, setNovaOtvorena] = useState(false);
   const projektInfo = (id) => db.projekti.find((p) => p.id === id);
@@ -18389,6 +18439,7 @@ function OtpremniceTab({ db, update, patchProjekt, showToast, mozeMijenjati = tr
                   })()}</td>
                   <td style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                     <Btn size="sm" icon={Eye} onClick={() => setPrintOtp(o)}>PDF</Btn>
+                    {mozeUrediti && o.vrsta !== "kooperant" && (() => { const razlog = razlogZakljucaneOtpremnice(o, db.podlogeZaFakturu || []); return <Btn size="sm" variant="ghost" icon={Pencil} disabled={!!razlog} title={razlog || "Uredi izdanu otpremnicu (dok nije fakturirana)"} onClick={() => setUrediOtp(o)}>Uredi</Btn>; })()}
                     {mozeMijenjati && <button className="btn btn-icon btn-ghost" onClick={() => setDel(o)}><Trash2 size={14} color="var(--rust)" /></button>}
                   </td>
                 </tr>
@@ -18398,6 +18449,12 @@ function OtpremniceTab({ db, update, patchProjekt, showToast, mozeMijenjati = tr
         </table>
       )}
       {printOtp && <OtpremnicaPrintModal otpremnica={printOtp} db={db} showToast={showToast} onClose={() => setPrintOtp(null)} />}
+      {urediOtp && (() => {
+        const projektU = projektInfo(urediOtp.projektId);
+        if (!projektU) return null;
+        const narudzbaU = db.narudzbe.find((n) => n.id === urediOtp.narudzbaId) || db.narudzbe.find((n) => n.projektId === projektU.id) || null;
+        return <OtpremnicaFormModal otpremnica={urediOtp} narudzba={narudzbaU} projekt={projektU} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} onClose={() => setUrediOtp(null)} />;
+      })()}
       {del && (
         <ConfirmDelete label={del.broj} onCancel={() => setDel(null)} onConfirm={() => {
           // Brisanje otpremnice mora osloboditi isporuke tipskog projekta koje je "zaključavala" (uOtpremniciId) — to sada radi poslužitelj

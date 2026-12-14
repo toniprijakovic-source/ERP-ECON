@@ -29,6 +29,16 @@ export const fakturiranjeOtpremnice = (otpremnica, podloge) => {
   return { podloge: svePodloge, otvorene, ukupno, rucno, gotovo, djelomicno: svePodloge.length > 0 && nepokrivene.length > 0 };
 };
 
+// Izdana otpremnica kupcu smije se mijenjati dok nije fakturirana (odluka 14.12.2026.): vraća razlog zaključavanja ili "" ako se smije.
+// Fakturirana = barem dio je u podlozi za fakturu ili je ručno označena "Već fakturirano". Poslužitelj provjerava isto (backend/otpremnice-izmjene.js).
+export const razlogZakljucaneOtpremnice = (otpremnica, podloge) => {
+  if (!otpremnica || otpremnica.vrsta === "kooperant") return "Kooperantska otpremnica se ne uređuje ovdje.";
+  const pod = (podloge || []).filter((p) => (p.otpremniceIds || []).includes(otpremnica.id));
+  if (pod.length) return `Fakturirano — podloga ${pod.map((p) => p.broj).filter(Boolean).join(", ")}.`;
+  if (otpremnica.fakturiranoRucno) return "Fakturirano izvan aplikacije (označeno „Već fakturirano”).";
+  return "";
+};
+
 // Otpremnica se fakturira kupcu: nije kooperantska (dorada) ni evidencijska (spojni profili kupaonica — vidi spojniProfili.js).
 export const fakturiraSeOtpremnica = (o) => o?.vrsta !== "kooperant" && o?.vrsta !== "evidencijska";
 
