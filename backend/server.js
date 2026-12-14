@@ -1503,6 +1503,7 @@ const patchPoIdHandler = (kljuc, brojRegex, naziv, prilagodiUpsert = (upsert) =>
 //  1) odbija (409) novu otpremnicu čiji je komad već na drugoj otpremnici, nije spreman za otpremu, čija količina nije jednaka broju
 //     odabranih komada ili bi ukupno otpremljeno po tipu premašilo naručeno;
 //  2) sam postavlja uOtpremniciId na isporuke (i skida ga kad se otpremnica briše) u istoj transakciji.
+const { provjeriIzmjeneOtpremnica } = require("./otpremnice-izmjene");
 const greskaOtpremnice = (poruka) => Object.assign(new Error(poruka), { httpStatus: 409 });
 const nazivTipaIsporuke = (projekt, i) => `${i.grupa === "stavkePod" ? "Pod" : "Stranica"} — ${(projekt[i.grupa] || []).find((s) => s.id === i.stavkaId)?.oznaka || "(bez oznake)"}`;
 function provjeriIsporukeNoveOtpremnice(nova, projekt, ostale) {
@@ -1588,6 +1589,10 @@ app.put("/api/otpremnice/patch", autentikacija, (req, res) => {
   const obrisaniIds = new Set(Array.isArray(req.body.remove) ? req.body.remove : []);
   let nove = []; // nove otpremnice (id još ne postoji u bazi) iz ovog zahtjeva
   return patchPoIdHandler("otpremnice", /^(OTP-\d{2}-\d{2}-)(\d+)(\/\d{2})$/, "otpremnica", async (upsert, trenutno, client) => {
+    // Izdana otpremnica se mijenja samo dok nije fakturirana; po stavci narudžbe ne više od naručenog (otpremnice-izmjene.js).
+    const rp = await client.query("SELECT value FROM app_data WHERE key = 'podlogeZaFakturu'");
+    const rn = await client.query("SELECT value FROM app_data WHERE key = 'narudzbe'");
+    provjeriIzmjeneOtpremnica({ upsert, trenutno, obrisaniIds, podloge: rp.rows[0]?.value || [], narudzbe: rn.rows[0]?.value || [] });
     const postojeci = new Set(trenutno.map((o) => o.id));
     nove = upsert.filter((o) => !postojeci.has(o.id) && o.vrsta !== "kooperant" && (o.stavke || []).some((st) => (st.isporukaIds || []).length > 0));
     if (nove.length > 0) {
