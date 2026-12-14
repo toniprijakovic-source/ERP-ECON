@@ -11530,8 +11530,9 @@ function OdaberiNarudzbuModal({ narudzbe, naslov, onOdaberi, onClose }) {
 // "Narudžba" ovdje = narudžba KOJU ŠALJE KUPAC Econu (s dogovorenim cijenama po stavci), za
 // razliku od postojećih "Narudžbenica" koje su Econova narudžba DOBAVLJAČU.
 function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
-  const emptyForm = () => ({ id: null, projektId: projekt.id, kupacId: projekt?.kupacId || db.kupci[0]?.id || "", broj: "", datum: todayISO(), napomena: "", stavke: [] });
-  const [form, setForm] = useState(narudzba ? JSON.parse(JSON.stringify(narudzba)) : emptyForm());
+  // BV (Bauvorhaben) i Lieferanschrift idu na potvrdu narudžbe (AB) — nova narudžba za BV predlaže mjesto isporuke projekta.
+  const emptyForm = () => ({ id: null, projektId: projekt.id, kupacId: projekt?.kupacId || db.kupci[0]?.id || "", broj: "", datum: todayISO(), napomena: "", bv: jedanRedak(projekt?.mjestoIsporuke), lieferanschrift: "", stavke: [] });
+  const [form, setForm] = useState(narudzba ? { bv: "", lieferanschrift: "", ...JSON.parse(JSON.stringify(narudzba)) } : emptyForm());
 
   const dodajStavku = () => setForm({ ...form, stavke: [...form.stavke, { id: uid("nst"), sifra: "", naziv: "", jm: "Stk", kolicina: 0, masaJed: 0, nacinCijene: "rucno", cijenaKg: 0, cijena: 0 }] });
   // Cijena se ili upisuje ručno po komadu, ili se izvodi iz mase × €/kg (isti princip kao normativ) —
@@ -11588,6 +11589,10 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
         <Field label="Kupac"><select className="select" value={form.kupacId} onChange={(e) => setForm({ ...form, kupacId: e.target.value })}>{db.kupci.map((k) => <option key={k.id} value={k.id}>{k.naziv}</option>)}</select></Field>
       </div>
       <Field label="Napomena"><input className="input" value={form.napomena} onChange={(e) => setForm({ ...form, napomena: e.target.value })} /></Field>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <Field label="Bauvorhaben (BV) — na potvrdi narudžbe"><input className="input" value={form.bv || ""} placeholder="npr. naziv i adresa gradilišta" onChange={(e) => setForm({ ...form, bv: e.target.value })} /></Field>
+        <Field label="Lieferanschrift (adresa isporuke) — na potvrdi narudžbe"><input className="input" value={form.lieferanschrift || ""} placeholder="ako se razlikuje od BV" onChange={(e) => setForm({ ...form, lieferanschrift: e.target.value })} /></Field>
+      </div>
 
       <div className="label" style={{ marginTop: 6, marginBottom: 6 }}>Stavke (cijene se koriste kasnije u podlozi za fakturu; količina i masa mogu se iskoristiti za uvoz u normativ)</div>
       <table className="erp-table">
@@ -11888,6 +11893,10 @@ const AB_NAPOMENE_ZADANO = `- Herstellung nach eingereichten Zeichnungen
 - Liefertermin: 4 Wochen nach Freigabe der Werkstattzeichnungen
 - Zahlung: 14 Tage nach Lieferung`;
 const AB_BROJ_RE = /^0(\d{2})-(\d+)-AB$/;
+// Više redaka (adresa) u jedan redak za zaglavlje AB-a i polja narudžbe.
+const jedanRedak = (t) => String(t || "").split(/\n+/).map((x) => x.trim()).filter(Boolean).join(", ");
+// E-adrese u tekstu kao poveznice mailto: — klik u ispisu/PDF-u otvara e-poštu.
+const sMailto = (tekst) => String(tekst || "").split(/([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/g).map((d, i) => (i % 2 ? <a key={i} href={`mailto:${d}`} style={{ color: "#1F4E9A", textDecoration: "none" }}>{d}</a> : d));
 const sljedeciBrojPotvrde = (narudzbe, postavkeTvrtke, datum) => {
   const gg = (datum || todayISO()).slice(2, 4);
   const brojevi = [...(narudzbe || []).map((n) => n.potvrda?.broj), postavkeTvrtke?.abZadnjiBroj]
@@ -11906,7 +11915,8 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
     kontakt: projekt.kontaktOsoba || kupac?.kontaktOsoba || "",
     titula: "herr",
     kontakt2: "",
-    bv: String(projekt.mjestoIsporuke || "").split(/\n+/).map((x) => x.trim()).filter(Boolean).join(", "),
+    bv: jedanRedak(projekt.mjestoIsporuke),
+    lieferanschrift: "",
     projektNr: narudzba.broj || "",
     napomene: AB_NAPOMENE_ZADANO,
     izradioId: mojId || "",
@@ -11914,7 +11924,12 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
     // kad se voditelj na projektu kasnije promijeni. Starije potvrde bez polja preuzimaju voditelja projekta.
     voditeljId: projekt.voditeljId || "",
     ...(narudzba.potvrda || {}),
+    // BV i Lieferanschrift upisuju se u narudžbi — kad su ondje upisani, potvrda uzima njih (i kod ponovnog ispisa starije potvrde).
+    ...(String(narudzba.bv || "").trim() ? { bv: jedanRedak(narudzba.bv) } : {}),
+    ...(String(narudzba.lieferanschrift || "").trim() ? { lieferanschrift: jedanRedak(narudzba.lieferanschrift) } : {}),
   }));
+  const bvIzNarudzbe = !!String(narudzba.bv || "").trim();
+  const adresaIzNarudzbe = !!String(narudzba.lieferanschrift || "").trim();
   const postavi = (polje, v) => setForm((f) => ({ ...f, [polje]: v }));
   const izradio = db.zaposlenici.find((z) => z.id === form.izradioId);
   const voditelj = db.zaposlenici.find((z) => z.id === form.voditeljId);
@@ -11951,9 +11966,16 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
         <Field label="Kontakt kupca (z.Hd.)"><input className="input" value={form.kontakt} onChange={(e) => postavi("kontakt", e.target.value)} /></Field>
         <Field label="Oslovljavanje"><select className="select" value={form.titula} onChange={(e) => postavi("titula", e.target.value)}><option value="herr">Herr</option><option value="frau">Frau</option></select></Field>
         <Field label="Dodatno „Zu Hd.“ (nije obavezno)"><input className="input" placeholder="npr. Hr. Christian Ludwig" value={form.kontakt2} onChange={(e) => postavi("kontakt2", e.target.value)} /></Field>
-        <Field label="BV (gradilište / mjesto isporuke)"><input className="input" value={form.bv} onChange={(e) => postavi("bv", e.target.value)} /></Field>
-        <Field label="Projekt Nr. kupca"><input className="input f-mono" value={form.projektNr} onChange={(e) => postavi("projektNr", e.target.value)} /></Field>
-        <Field label="Voditelj projekta (Projektleitung)">
+        <Field label={bvIzNarudzbe ? "BV (iz narudžbe)" : "BV (gradilište)"}>
+          <input className="input" value={form.bv || ""} disabled={bvIzNarudzbe} onChange={(e) => postavi("bv", e.target.value)} />
+          {bvIzNarudzbe && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Mijenja se u narudžbi {narudzba.broj}.</div>}
+        </Field>
+        <Field label="Bestell-Nummer (broj narudžbe kupca)"><input className="input f-mono" value={form.projektNr} onChange={(e) => postavi("projektNr", e.target.value)} /></Field>
+        <Field label={adresaIzNarudzbe ? "Lieferanschrift (iz narudžbe)" : "Lieferanschrift (adresa isporuke)"}>
+          <input className="input" value={form.lieferanschrift || ""} disabled={adresaIzNarudzbe} placeholder="nije obavezno" onChange={(e) => postavi("lieferanschrift", e.target.value)} />
+          {adresaIzNarudzbe && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Mijenja se u narudžbi {narudzba.broj}.</div>}
+        </Field>
+        <Field label="Ihr Ansprechpartner bei ECON (voditelj projekta)">
           <select className="select" value={form.voditeljId || ""} onChange={(e) => postavi("voditeljId", e.target.value)}>
             <option value="">— ne ispisuj —</option>
             {voditelj && !zaposleni.some((z) => z.id === voditelj.id) && <option value={voditelj.id}>{voditelj.prezime} {voditelj.ime}</option>}
@@ -11965,6 +11987,7 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
       </div>
       <Field label="Anmerkungen (napomene na potvrdi)"><textarea className="textarea" rows={7} value={form.napomene} onChange={(e) => postavi("napomene", e.target.value)} /></Field>
       <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 12 }}>Stavke, količine i cijene dolaze iz narudžbe {narudzba.broj} — ako ih treba promijeniti, uredi narudžbu.</div>
+      {kupac && adresaKupca.length === 0 && <div style={{ fontSize: 12, color: "var(--rust)", marginBottom: 12 }}>Kupac {kupac.naziv} nema upisanu adresu — upiši je u Kupci i dobavljači da bude na potvrdi ispod naziva kupca.</div>}
 
       <div className="print-doc" style={{ background: "#fff", color: "#111", fontFamily: "Arial, Helvetica, sans-serif", fontSize: 11 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 24, marginBottom: 18 }}>
@@ -11972,7 +11995,6 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
             <img src={logoEcon} alt="Econ" style={{ width: 190, display: "block", marginBottom: 28 }} />
             <div style={{ fontWeight: 700, fontSize: 15 }}>{kupac?.naziv || "—"}</div>
             {adresaKupca.map((r, i) => <div key={i} style={{ fontSize: 14 }}>{r}</div>)}
-            {form.kontakt?.trim() && <div style={{ marginTop: 10, fontSize: 11 }}>z.Hd. {form.titula === "frau" ? "Frau" : "Herr"} {form.kontakt}</div>}
           </div>
           <div style={{ width: 210, fontSize: 9.5, lineHeight: 1.45 }}>
             <div style={{ fontSize: 9, color: "#555", marginBottom: 6 }}>{t.djelatnost}</div>
@@ -11980,8 +12002,8 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
             <div>{t.adresa}</div>
             {t.telefon && <div>Tel. {t.telefon}</div>}
             {t.faks && <div>Fax {t.faks}</div>}
-            {t.email && <div>{t.email}</div>}
-            {t.podruznica && <div style={{ marginTop: 10, whiteSpace: "pre-line" }}>{t.podruznica}</div>}
+            {t.email && <div>{sMailto(t.email)}</div>}
+            {t.podruznica && <div style={{ marginTop: 10, whiteSpace: "pre-line" }}>{sMailto(t.podruznica)}</div>}
             {t.web && <div style={{ marginTop: 6 }}>{t.web}</div>}
           </div>
         </div>
@@ -11991,8 +12013,8 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
           <div style={{ lineHeight: 1.6 }}>
             {form.kontakt2?.trim() && <div style={{ fontWeight: 600 }}>Zu Hd. {form.kontakt2}</div>}
             {form.bv?.trim() && <div>BV: {form.bv}</div>}
-            {form.projektNr?.trim() && <div>Projekt Nr.: {form.projektNr}</div>}
-            {voditelj && <div>Projektleitung: <strong>{voditelj.ime} {voditelj.prezime}</strong>{kontaktiVoditelja.map((k) => <span key={k}> · {k}</span>)}</div>}
+            {form.projektNr?.trim() && <div>Bestell-Nummer: {form.projektNr}</div>}
+            {form.lieferanschrift?.trim() && <div>Lieferanschrift: {form.lieferanschrift}</div>}
           </div>
           <div style={{ whiteSpace: "nowrap" }}>Datum: {form.datum ? `${form.datum.slice(8, 10)}.${form.datum.slice(5, 7)}.${form.datum.slice(0, 4)}` : "—"}</div>
         </div>
@@ -12016,7 +12038,15 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
           </tbody>
         </table>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 24, fontWeight: 700, fontSize: 12, marginBottom: 2 }}><span>Gesamtsumme:</span><span style={{ minWidth: 100, textAlign: "right" }}>{fmtCurDec(ukupno)}</span></div>
-        <div style={{ textAlign: "right", fontSize: 9.5, color: "#555", marginBottom: 18 }}>Preisstellung exkl. MwSt.</div>
+        <div style={{ textAlign: "right", fontSize: 9.5, color: "#555", marginBottom: 14 }}>Preisstellung exkl. MwSt.</div>
+
+        {voditelj && (
+          <div style={{ marginBottom: 16 }}>
+            <strong>Ihr Ansprechpartner bei ECON:</strong> <strong>{voditelj.ime} {voditelj.prezime}</strong>
+            {String(voditelj.telefon || "").trim() && <span> · Mobil: {String(voditelj.telefon).trim()}</span>}
+            {String(voditelj.email || "").trim() && <span> · E-Mail: {sMailto(String(voditelj.email).trim())}</span>}
+          </div>
+        )}
 
         {form.napomene?.trim() && (
           <div style={{ marginBottom: 20 }}>
@@ -12033,9 +12063,9 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
           {izradio && (
             <>
               <div>{izradio.ime} {izradio.prezime}</div>
-              {/* Potpisnik je ujedno voditelj: kontakti su već u retku "Projektleitung" — ne ponavljaju se. */}
+              {/* Potpisnik je ujedno voditelj: kontakti su već u retku "Ihr Ansprechpartner bei ECON" — ne ponavljaju se. */}
               {!potpisnikJeVoditelj && izradio.telefon && <div style={{ fontSize: 10 }}>Mobil: {izradio.telefon}</div>}
-              {!potpisnikJeVoditelj && izradio.email && <div style={{ fontSize: 10 }}>e-Mail: {izradio.email}</div>}
+              {!potpisnikJeVoditelj && izradio.email && <div style={{ fontSize: 10 }}>e-Mail: {sMailto(izradio.email)}</div>}
             </>
           )}
         </div>
