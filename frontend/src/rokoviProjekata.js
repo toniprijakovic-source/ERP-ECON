@@ -55,7 +55,9 @@ function isporukePoProjektu(projekti, otpremnice, cmr) {
 //  kasne     — aktivni projekti s prošlim rokom (najviše dana kasni prvi), svaki s brojkama i prijedlogom
 //  bezRoka   — aktivni projekti bez upisanog roka
 //  cekaObracun — projekti u statusu Završen (posao gotov, čeka konačni obračun), najdulje čekaju prvi
-export function analizaRokova({ projekti, radniNalozi, otpremnice, cmr, danas }) {
+// zavrsetakPoPlanu: Map projektId → datum kad je roba gotova prema Planu proizvodnje (od 15.12.2026. datumi naloga se više ne upisuju
+// ručno nego ih računa plan) — predloženi novi rok. Bez plana (pozicija ga ne vidi) prijedloga nema.
+export function analizaRokova({ projekti, radniNalozi, otpremnice, cmr, danas, zavrsetakPoPlanu = null }) {
   const isporuke = isporukePoProjektu(projekti, otpremnice, cmr);
   const naloziPoProjektu = new Map();
   (radniNalozi || []).forEach((r) => { if (!naloziPoProjektu.has(r.projektId)) naloziPoProjektu.set(r.projektId, []); naloziPoProjektu.get(r.projektId).push(r); });
@@ -76,8 +78,8 @@ export function analizaRokova({ projekti, radniNalozi, otpremnice, cmr, danas })
     } else {
       napomena = `Završeno ${zavrseno} od ${nalozi.length} radnih naloga.`;
     }
-    // Najkasniji datum završetka OTVORENIH naloga u budućnosti — razuman prijedlog novog roka.
-    const buduci = nalozi.filter((r) => r.status !== "Završen" && r.datumZavrsetka && r.datumZavrsetka >= danas).map((r) => r.datumZavrsetka).sort();
+    // Prijedlog novog roka = kad je roba gotova prema planu proizvodnje (samo ako je u budućnosti).
+    const poPlanu = zavrsetakPoPlanu?.get(p.id) || null;
     return {
       projekt: p,
       danaKasni: imaRok(p) ? Math.max(0, danaIzmedu(p.rokZavrsetka, danas)) : null,
@@ -85,7 +87,7 @@ export function analizaRokova({ projekti, radniNalozi, otpremnice, cmr, danas })
       isporuka: isp,
       prijedlog,
       napomena,
-      predlozeniRok: buduci.length ? buduci[buduci.length - 1] : null,
+      predlozeniRok: poPlanu && poPlanu >= danas ? poPlanu : null,
     };
   };
 

@@ -115,12 +115,14 @@ test("Analiza: prijedlog Završen kad su svi nalozi završeni i isporuka kupcu p
   assert.match(a.prijedlog.tekst, /06\.11\./);
 });
 
-test("Analiza: djelomično gotov projekt nema prijedlog, ima napomenu i predloženi rok iz otvorenih naloga u budućnosti", () => {
-  const { kasne } = analizaRokova({ projekti, radniNalozi, otpremnice, cmr, danas: DANAS });
+test("Analiza: djelomično gotov projekt nema prijedlog, ima napomenu i predloženi rok iz plana proizvodnje", () => {
+  assert.equal(analizaRokova({ projekti, radniNalozi, otpremnice, cmr, danas: DANAS }).kasne.find((r) => r.projekt.id === "b").predlozeniRok, null, "bez plana nema prijedloga (datumi naloga se ne koriste)");
+  assert.equal(analizaRokova({ projekti, radniNalozi, otpremnice, cmr, danas: DANAS, zavrsetakPoPlanu: new Map([["b", "2026-10-01"]]) }).kasne.find((r) => r.projekt.id === "b").predlozeniRok, null, "datum iz plana u prošlosti se ne predlaže");
+  const { kasne } = analizaRokova({ projekti, radniNalozi, otpremnice, cmr, danas: DANAS, zavrsetakPoPlanu: new Map([["b", "2026-12-20"]]) });
   const b = kasne.find((r) => r.projekt.id === "b");
   assert.equal(b.prijedlog, null);
   assert.equal(b.napomena, "Završeno 1 od 4 radnih naloga.");
-  assert.equal(b.predlozeniRok, "2026-12-20", "najkasniji otvoreni nalog u budućnosti (10.10. u prošlosti se ne računa)");
+  assert.equal(b.predlozeniRok, "2026-12-20", "kad je roba gotova prema planu");
   assert.equal(b.isporuka.broj, 1, "CMR prema kooperantu se ne broji, otpremnica kupcu da");
 });
 

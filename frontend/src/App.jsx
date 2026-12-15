@@ -19,6 +19,7 @@ import { prefiksGodine, sljedeciBroj, sljedeciBrojUpita, jePocetnaLaserPonuda } 
 import { praznikaZaDodati, praznikaIzvanZakona, imaPraznikeGodine } from "./praznici";
 import { STATUSI_PROJEKTA, projektDovrsen, projektAktivan, projektPrimaDokumente, prijelazStatusa } from "./statusProjekta";
 import { RAZLOZI_POMAKA_ROKA, analizaRokova, kasneProjekti, zapisPromjeneRoka, dodajPromjenuRoka } from "./rokoviProjekata";
+import { stvarniKapacitetStrojeva, osnovniSatiStroja, rasporediOdradjeno, datumBezTermina, imaFaze, dijeloviFaza, trebaNalogeIzFaza, naloziIzFaza, naloziPriKrajuSati, DANA_ZA_KAPACITET, STATUSI_ZA_NALOGE as STATUSI_ZA_NALOGE_PLANA } from "./planDorade";
 import { direktorskiPregled, PRAGOVI as PRAGOVI_PREGLEDA, OPIS_SEMAFORA as OPIS_SEMAFORA_PREGLEDA } from "./direktorskiPregled";
 import { stavkeIzRezervacija, pregledZaIzdavanje, ukloniRezervacije, rasporediSPrvim } from "./izdavanjeRezervirano";
 import { ODREDISTE_SKLADISTE, odredisteStavke, postaviOdrediste, prepoznajProjekt, odredisteIzUpita, stavkeBezOdredista, jedinicnaCijena, izdatniceZaprimanja, troskoviRucnihStavki, namjenskoRaspolozivo, planProgramaMaterijala, finalizacijaPrograma, RAZLOZI_SMANJENJA, zapisKorekcije, jeKomadnaStavka, narucenoStavke, primljenoStavke, preostaloStavke, imaZaprimanja, raspodjelaIsporuke, statusNakonZaprimanja, uzmiIzLotova, udioNaProjektu } from "./namjenskiMaterijal";
@@ -4349,6 +4350,11 @@ function Dashboard({ db, update, showToast, setPage, otvoriProjekt, mojId, mojaP
   // Projekti koji već kasne (rok prošao, a nisu Završen/Arhiviran) i oni koji čekaju konačni obračun — ranije se nisu vidjeli nigdje.
   const kasniProjekti = kasneProjekti(efektivniProjekti, todayISO());
   const cekaObracunProjekata = db.projekti.filter((p) => p.status === "Završen");
+  // P1 (15.12.2026., samo upozorenje): nalozi koji su potrošili 80 % / 100 % planiranih sati — voditelj projekta vidi svoje,
+  // uprava i voditelj proizvodnje sve.
+  const vidiSveNaloge = ["poz-direktor", "poz-administrator", "poz-voditelj-proizvodnje"].includes(mojaPozicija?.id);
+  const naloziPriKraju = naloziPriKrajuSati(db.radniNalozi || [], db.projekti || [], { aktivan: projektAktivan }).filter((x) => vidiSveNaloge || x.projekt.voditeljId === mojId);
+  const [sviPriKraju, setSviPriKraju] = useState(false);
 
   // Zadaci dodijeljeni MENI, na bilo kojem projektu, koji još nisu izvršeni — čim ih netko
   // označi izvršenima, nestaju odavde (nema arhive na nadzornoj ploči).
@@ -4591,6 +4597,30 @@ function Dashboard({ db, update, showToast, setPage, otvoriProjekt, mojId, mojaP
             </div>
           )}
         </div>
+
+        {naloziPriKraju.length > 0 && (
+          <div className="card" style={{ padding: 16, borderLeft: `3px solid ${naloziPriKraju.some((x) => x.razina === "100") ? "var(--rust)" : "#D4A017"}` }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 4 }}>
+              <AlertTriangle size={15} color={naloziPriKraju.some((x) => x.razina === "100") ? "var(--rust)" : "#A07800"} />
+              <h3 className="f-display" style={{ fontSize: 14.5, fontWeight: 600 }}>Nalozi pri kraju planiranih sati ({naloziPriKraju.length})</h3>
+            </div>
+            <p style={{ fontSize: 11.5, color: "var(--ink-soft)", margin: "0 0 8px" }}>Otvoreni nalozi koji su potrošili 80 % ili više planiranih sati{vidiSveNaloge ? "" : " (vaši projekti)"}. Plan nalog s potrošenim satima računa kao gotov — ako posla još ima, dogovorite dodatne sate.</p>
+            <table className="erp-table">
+              <thead><tr><th>Nalog</th><th>Faza</th><th style={{ textAlign: "right" }}>Sati</th><th style={{ textAlign: "right" }}>%</th></tr></thead>
+              <tbody>
+                {(sviPriKraju ? naloziPriKraju : naloziPriKraju.slice(0, 8)).map((x) => (
+                  <tr key={x.nalog.id} onClick={() => otvoriProjekt(x.projekt.id)} style={{ cursor: "pointer" }} title={`Otvori projekt ${x.projekt.sifra}`}>
+                    <td><span className="f-mono">{x.nalog.broj}</span><div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{x.projekt.naziv}</div></td>
+                    <td style={{ fontSize: 12.5 }}>{nazivFaze(x.nalog.faza)}</td>
+                    <td className="f-mono" style={{ textAlign: "right", whiteSpace: "nowrap" }}>{fmtSati0(x.utroseno)} / {fmtSati0(x.plan)} h</td>
+                    <td className="f-mono" style={{ textAlign: "right", fontWeight: 700, color: x.razina === "100" ? "var(--rust)" : "#A07800" }}>{Math.round(x.udio * 100)} %</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {naloziPriKraju.length > 8 && <Btn size="sm" variant="ghost" onClick={() => setSviPriKraju(!sviPriKraju)} style={{ marginTop: 6 }}>{sviPriKraju ? "Prikaži manje" : `Prikaži sve (${naloziPriKraju.length})`}</Btn>}
+          </div>
+        )}
 
         {uskladenost && (
           <div className="card" style={{ padding: 16, borderLeft: "3px solid var(--rust)" }}>
@@ -9818,10 +9848,14 @@ function izracunajPlanProizvodnje({ db, normativ, poProjektima, odsutnosti, dana
   const POCETAK = kal.sljedeciRadni(danas);
   const odsutni = new Set((odsutnosti || []).map((o) => `${o.zaposlenikId}|${o.datum}`));
   const iznimkeStroja = new Map((db.kapacitetiDana || []).filter((k) => PLAN_STROJEVI.includes(k.stroj)).map((k) => [`${k.stroj}|${k.datum}`, Number(k.sati) || 0]));
+  // K1 (15.12.2026.): stroj radi onoliko koliko se na njemu stvarno radi — prosjek sati upisanih na naloge te faze u zadnjih
+  // 20 radnih dana (najmanje 8 h); ručna iznimka za dan (2. smjena, kvar) ima prednost.
+  const stvarniStroj = stvarniKapacitetStrojeva({ satiPoNalogu: db.satiPoNalogu || [], radniNalozi: db.radniNalozi || [], strojevi: PLAN_STROJEVI, danas, radni: kal.radni, minusDana: (iso, n) => plusDanaPlana(iso, -n) });
   const satiStroja = (stroj, dan) => {
-    if (drugaSmjenaSvuda && post.drugaSmjena[stroj]) return 16;
+    const osnovno = osnovniSatiStroja(stvarniStroj[stroj]);
+    if (drugaSmjenaSvuda && post.drugaSmjena[stroj]) return Math.max(16, osnovno);
     const iz = iznimkeStroja.get(`${stroj}|${dan}`);
-    return iz != null ? iz : 8;
+    return iz != null ? iz : osnovno;
   };
 
   const radnici = (db.zaposlenici || []).filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danasMjesno()) && (z.kompetencije || []).length)
@@ -9837,14 +9871,20 @@ function izracunajPlanProizvodnje({ db, normativ, poProjektima, odsutnosti, dana
   const uPlanu = aktivni.filter((p) => p.planStatus !== "cekanje");
   const poslovi = [];
   uPlanu.filter((p) => !p.koristiNormativ).forEach((p) => {
-    const nn = (db.radniNalozi || []).filter((n) => n.projektId === p.id && n.status !== "Završen" && !PLAN_IZVAN_KAPACITETA.has(n.faza) && (Number(n.planiranoSati) || 0) > 0);
+    // P2 (15.12.2026.): odobren projekt bez ijednog radnog naloga planira se iz faza projekta (sati po fazi, dodaci zasebno),
+    // da posao nije skriven dok se nalozi ne naprave (gumb "Kreiraj naloge iz faza" u Tjednom planu).
+    const imaNaloga = (db.radniNalozi || []).some((n) => n.projektId === p.id);
+    const izFaza = !imaNaloga && STATUSI_ZA_NALOGE_PLANA.includes(p.status) && imaFaze(p);
+    const nn = izFaza
+      ? dijeloviFaza(p).flatMap((dio) => Object.entries(dio.faze).filter(([f]) => !PLAN_IZVAN_KAPACITETA.has(f)).map(([faza, h]) => ({ id: `faza:${p.id}:${dio.dodatakId}:${faza}`, broj: "faza projekta", projektId: p.id, faza, planiranoSati: h, utrosenoSati: 0, status: "Planiran", ...(dio.dodatakId ? { dodatakId: dio.dodatakId } : {}) })))
+      : (db.radniNalozi || []).filter((n) => n.projektId === p.id && n.status !== "Završen" && !PLAN_IZVAN_KAPACITETA.has(n.faza) && (Number(n.planiranoSati) || 0) > 0);
     if (!nn.length) return;
     const dodaci = p.dodaci || [];
     // Termini isporuke (projekt bez dodataka): svaki otvoreni termin je zaseban posao sa svojim rokom; nalozi se dijele razmjerno masi stavki termina (terminiIsporuke.js)
     if (imaTermine(p) && !dodaci.length) {
       posloviPoTerminima({ stanja: stanjaTermina({ projekt: p, narudzbe: db.narudzbe, otpremnice: db.otpremnice, danas }), nalozi: nn }).forEach((po) => {
         const rokT = po.datum || plusDanaPlana(danas, 365);
-        poslovi.push({ id: `${p.id}#t${po.terminId}`, tip: "projekt", projekt: { ...p, sifra: `${p.sifra} · ${po.naziv || "isporuka"}` }, rok: rokT, bezRoka: !po.datum, cilj: kal.minusRadnih(rokT, post.rezervaProjektDana), hitno: p.planStatus === "hitno", zavrsna: zavrsnaObradaProjekta(p, db.radniNalozi), nalozi: po.nalozi });
+        poslovi.push({ id: `${p.id}#t${po.terminId}`, tip: "projekt", bezNaloga: izFaza, projekt: { ...p, sifra: `${p.sifra} · ${po.naziv || "isporuka"}` }, rok: rokT, bezRoka: !po.datum, cilj: kal.minusRadnih(rokT, post.rezervaProjektDana), hitno: p.planStatus === "hitno", zavrsna: zavrsnaObradaProjekta(p, db.radniNalozi), nalozi: po.nalozi });
       });
       return;
     }
@@ -9856,7 +9896,7 @@ function izracunajPlanProizvodnje({ db, normativ, poProjektima, odsutnosti, dana
       if (!nd.length) return;
       const rok = dio.rokDijela || plusDanaPlana(danas, 365);
       poslovi.push({
-        id: dio.id ? `${p.id}#${dio.id}` : p.id, tip: "projekt", projekt: dio.id ? { ...p, sifra: `${p.sifra} · ${dio.naziv}` } : p, rok, bezRoka: !dio.rokDijela, cilj: kal.minusRadnih(rok, post.rezervaProjektDana),
+        id: dio.id ? `${p.id}#${dio.id}` : p.id, tip: "projekt", bezNaloga: izFaza, projekt: dio.id ? { ...p, sifra: `${p.sifra} · ${dio.naziv}` } : p, rok, bezRoka: !dio.rokDijela, cilj: kal.minusRadnih(rok, post.rezervaProjektDana),
         hitno: p.planStatus === "hitno", zavrsna: zavrsnaObradaProjekta(p, db.radniNalozi),
         nalozi: nd.map((n) => ({ id: n.id, broj: n.broj, faza: n.faza, operacija: n.operacija, plan: Number(n.planiranoSati) || 0, utroseno: Number(n.utrosenoSati) || 0, status: n.status })),
       });
@@ -9870,38 +9910,63 @@ function izracunajPlanProizvodnje({ db, normativ, poProjektima, odsutnosti, dana
     const sve = [...(p.stavkePod || []).map((s) => ({ ...s, grupa: "stavkePod" })), ...(p.stavkeKomplet || []).map((s) => ({ ...s, grupa: "stavkeKomplet" }))];
     const isp = p.isporuke || [];
     const satiKomada = (s, kom) => { const g = grupaNorm(p, s.grupa === "stavkePod" ? "pod" : "komplet"); return Number(g?.ucinakKgH) > 0 ? ((Number(s.masaJed) || 0) * kom) / Number(g.ucinakKgH) : 0; };
+    // sati po fazi (oznaka faze) za zadani broj komada stavke, prema normativu projekta
+    const fazeKomada = (s, kom, cilj) => {
+      const g = grupaNorm(p, s.grupa === "stavkePod" ? "pod" : "komplet");
+      const sati = satiKomada(s, kom);
+      OPERACIJE.forEach((o) => {
+        const h = sati * ((Number(g?.raspodjela?.[o.key]) || 0) / 100);
+        if (h > 0) cilj[o.label] = (cilj[o.label] || 0) + h;
+      });
+    };
     let bezDatumaKom = 0, bezDatumaSati = 0;
+    const bezTermina = { pod: 0, stranica: 0, faze: {}, bezTermina: true };
     sve.forEach((s) => {
       const zakazano = isp.filter((i) => i.stavkaId === s.id && i.grupa === s.grupa && i.datum).reduce((a, i) => a + (Number(i.komada) || 0), 0);
       const ostalo = Math.max(0, (Number(s.komada) || 0) - zakazano);
       bezDatumaKom += ostalo; bezDatumaSati += satiKomada(s, ostalo);
+      if (ostalo > 0) { if (s.grupa === "stavkePod") bezTermina.pod += ostalo; else bezTermina.stranica += ostalo; fazeKomada(s, ostalo, bezTermina.faze); }
     });
     const poDatumu = new Map();
     isp.filter((i) => !i.isporuceno && i.datum).forEach((i) => {
       const s = sve.find((x) => x.id === i.stavkaId && x.grupa === i.grupa);
       if (!s) return;
-      const g = grupaNorm(p, i.grupa === "stavkePod" ? "pod" : "komplet");
-      const sati = satiKomada(s, Number(i.komada) || 0);
       const serija = poDatumu.get(i.datum) || { pod: 0, stranica: 0, faze: {} };
       if (i.grupa === "stavkePod") serija.pod += Number(i.komada) || 0; else serija.stranica += Number(i.komada) || 0;
-      OPERACIJE.forEach((o) => {
-        const h = sati * ((Number(g?.raspodjela?.[o.key]) || 0) / 100);
-        if (h > 0) serija.faze[o.label] = (serija.faze[o.label] || 0) + h;
-      });
+      fazeKomada(s, Number(i.komada) || 0, serija.faze);
       poDatumu.set(i.datum, serija);
     });
-    const serije = [...poDatumu.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    // P2: kupaonice bez datuma isporuke ulaze u plan iza zadnje zakazane isporuke (ne prije roka projekta ni prije 10 radnih dana od danas)
+    let datumBezTerminaProjekta = "";
+    if (bezDatumaKom > 0) {
+      const zadnja = isp.filter((i) => i.datum).map((i) => i.datum).sort().pop() || "";
+      datumBezTerminaProjekta = datumBezTermina({ rok: p.rokZavrsetka || "", zadnjaIsporuka: zadnja, najranije: kal.plusRadnih(POCETAK, 10) });
+      const postojeca = poDatumu.get(datumBezTerminaProjekta);
+      if (postojeca) {
+        postojeca.pod += bezTermina.pod; postojeca.stranica += bezTermina.stranica; postojeca.bezTermina = true;
+        Object.entries(bezTermina.faze).forEach(([f, h]) => { postojeca.faze[f] = (postojeca.faze[f] || 0) + h; });
+      } else poDatumu.set(datumBezTerminaProjekta, bezTermina);
+    }
+    // K2 (15.12.2026.): sati već upisani na naloge kupaonica (po fazi), umanjeni za normativ komada koji su već spremni, troše se na
+    // isporuke redom po datumu — plan tako zna da su laser i savijanje za bliske isporuke već odrađeni.
+    const odradjeno = {};
+    (db.radniNalozi || []).filter((n) => n.projektId === p.id).forEach((n) => { odradjeno[n.faza] = (odradjeno[n.faza] || 0) + (Number(n.utrosenoSati) || 0); });
+    const spremnoSati = {};
+    isp.filter((i) => i.isporuceno).forEach((i) => { const s = sve.find((x) => x.id === i.stavkaId && x.grupa === i.grupa); if (s) fazeKomada(s, Number(i.komada) || 0, spremnoSati); });
+    const serije = rasporediOdradjeno([...poDatumu.entries()].map(([datum, x]) => ({ datum, ...x })), odradjeno, spremnoSati);
     kupaonice.push({
-      projekt: p, bezDatumaKom, bezDatumaSati, brojSerija: serije.length,
+      projekt: p, bezDatumaKom, bezDatumaSati, brojSerija: serije.length, datumBezTermina: datumBezTerminaProjekta,
       ukupnoKom: sve.reduce((a, s) => a + (Number(s.komada) || 0), 0),
       spremno: isp.filter((i) => i.isporuceno).reduce((a, i) => a + (Number(i.komada) || 0), 0),
+      odradjenoSati: serije.reduce((a, x) => a + Object.values(x.utroseno).reduce((b, h) => b + h, 0), 0),
     });
-    serije.forEach(([datum, s]) => {
+    serije.forEach((s) => {
+      const datum = s.datum;
       const id = `${p.id}|${datum}`;
       poslovi.push({
         id, tip: "kupaonice", projekt: p, rok: datum, cilj: kal.minusRadnih(datum, post.rezervaKupaoniceDana), hitno: p.planStatus === "hitno",
-        zavrsna: "bez", pod: s.pod, stranica: s.stranica,
-        nalozi: Object.entries(s.faze).map(([faza, h]) => ({ id: `${id}|${faza}`, broj: `isporuka ${kratkiDatum(datum)}`, faza, plan: h, utroseno: 0, status: "Planiran" })),
+        zavrsna: "bez", pod: s.pod, stranica: s.stranica, bezTermina: !!s.bezTermina,
+        nalozi: Object.entries(s.faze).map(([faza, h]) => { const u = s.utroseno[faza] || 0; return { id: `${id}|${faza}`, broj: `isporuka ${kratkiDatum(datum)}${s.bezTermina ? " (bez termina)" : ""}`, faza, plan: h, utroseno: u, status: u > 0 ? "U tijeku" : "Planiran" }; }),
       });
     });
   });
@@ -10009,10 +10074,12 @@ function izracunajPlanProizvodnje({ db, normativ, poProjektima, odsutnosti, dana
   });
 
   const imaNaloge = new Set((db.radniNalozi || []).map((n) => n.projektId));
-  const bezFaza = aktivni.filter((p) => !p.koristiNormativ && !imaNaloge.has(p.id));
+  // projekti bez naloga: s fazama (status za proizvodnju) plan računa iz faza — bezNaloga; bez faza — bezFaza (brzi unos sati)
+  const bezNaloga = aktivni.filter((p) => !p.koristiNormativ && !imaNaloge.has(p.id) && STATUSI_ZA_NALOGE_PLANA.includes(p.status) && imaFaze(p) && p.planStatus !== "cekanje");
+  const bezFaza = aktivni.filter((p) => !p.koristiNormativ && !imaNaloge.has(p.id) && !bezNaloga.includes(p));
   const kompetentnih = Object.fromEntries([...new Set(PLAN_RAZINE.flat())].map((f) => [f, radnici.filter((r) => r.komp.has(f)).length]));
   const fazeBezLjudi = [...new Set(rezultat.flatMap((p) => p.faze.filter((f) => f.faza !== "Ostalo" && !kompetentnih[f.faza]).map((f) => f.faza)))];
-  return { post, kal, danas, pocetak: POCETAK, poslovi: rezultat, kupaonice, naCekanju, bezFaza, iskoristenostPoDanu, strojPoDanu, satiStroja, radnika: radnici.length, timKupaonica: radnici.filter((r) => r.tim).length, kompetentnih, fazeBezLjudi };
+  return { post, kal, danas, pocetak: POCETAK, poslovi: rezultat, kupaonice, naCekanju, bezFaza, bezNaloga, stvarniStroj, iskoristenostPoDanu, strojPoDanu, satiStroja, radnika: radnici.length, timKupaonica: radnici.filter((r) => r.tim).length, kompetentnih, fazeBezLjudi };
 }
 
 const statusPosla = (r) => (r < 0 ? "kasni" : r <= 2 ? "rizik" : "ok");
@@ -10028,31 +10095,47 @@ const PlanChip = ({ ton = "muted", children }) => (
   <span className="f-mono" style={{ display: "inline-flex", padding: "2px 7px", fontSize: 10.5, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", borderRadius: 2, border: "1px solid", whiteSpace: "nowrap", ...PLAN_CHIP[ton] }}>{children}</span>
 );
 
-function PlanProizvodnjeView({ db, update, patchProjekt, showToast, mozeMijenjati, otvoriProjekt }) {
-  const [podTab, setPodTab] = useState("projekt");
-  const [podaci, setPodaci] = useState(null);
+// Podaci plana s poslužitelja (normativ bez cijena, odsutnosti) — jedna predmemorija (60 s) za Plan proizvodnje, radni nalog i rokove.
+let planPodaciPredmemorija = null;
+function usePlanProizvodnje(db, ukljuceno = true) {
+  const svjeze = () => (planPodaciPredmemorija && Date.now() - planPodaciPredmemorija.vrijeme < 60_000 ? planPodaciPredmemorija.podaci : null);
+  const [podaci, setPodaci] = useState(() => (ukljuceno ? svjeze() : null));
   useEffect(() => {
+    if (!ukljuceno) return undefined;
+    const p = svjeze();
+    if (p) { setPodaci(p); return undefined; }
     let aktivan = true;
     fetch(`${API_URL}/api/plan/podaci`, { headers: { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } })
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-      .then((d) => { if (aktivan) setPodaci(d); })
+      .then((d) => { planPodaciPredmemorija = { vrijeme: Date.now(), podaci: d }; if (aktivan) setPodaci(d); })
       .catch(() => { if (aktivan) setPodaci({ normativ: null, odsutnosti: [], greska: true }); });
     return () => { aktivan = false; };
-  }, []);
+  }, [ukljuceno]); // eslint-disable-line react-hooks/exhaustive-deps
   const danas = todayISO();
   const plan = useMemo(
-    () => (podaci ? izracunajPlanProizvodnje({ db, normativ: podaci.normativ, poProjektima: podaci.poProjektima, odsutnosti: podaci.odsutnosti, danas }) : null),
+    () => (ukljuceno && podaci ? izracunajPlanProizvodnje({ db, normativ: podaci.normativ, poProjektima: podaci.poProjektima, odsutnosti: podaci.odsutnosti, danas }) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [db.radniNalozi, db.projekti, db.zaposlenici, db.praznici, db.kapacitetiDana, db.planProizvodnje, podaci, danas]
+    [ukljuceno, db.radniNalozi, db.projekti, db.zaposlenici, db.praznici, db.kapacitetiDana, db.planProizvodnje, db.satiPoNalogu, podaci, danas]
   );
+  return { plan, podaci };
+}
+// P3 (15.12.2026.): termin radnog naloga = ono što je izračunao plan (od–do po nalogu), ne ručno upisani datumi.
+const terminiNalogaIzPlana = (plan) => {
+  const m = new Map();
+  (plan?.poslovi || []).forEach((p) => p.faze.forEach((f) => { if (f.nalogId) m.set(f.nalogId, { od: f.od, do: f.do, nedovrseno: f.nedovrseno, projektGotov: p.gotovo }); }));
+  return m;
+};
+
+// Plan proizvodnje u tri dijela (P5, 15.12.2026.): Tjedni plan (gantogram + sve što traži pažnju), Opterećenje i smjene (+ postavke),
+// Danas – unos. Popis aktivnih projekata je u modulu Projekti; projekti bez faza/naloga su u Tjednom planu.
+function PlanProizvodnjeView({ db, update, patchProjekt, showToast, mozeMijenjati, otvoriProjekt }) {
+  const [podTab, setPodTab] = useState("projekt");
+  const { plan, podaci } = usePlanProizvodnje(db, true);
   if (!plan) return <EmptyState text="Računam plan proizvodnje…" />;
   const tabovi = [
-    { key: "projekt", naziv: "Po projektu" },
-    { key: "aktivni", naziv: `Aktivni projekti (${db.projekti.filter((p) => projektAktivan(p)).length})` },
+    { key: "projekt", naziv: "Tjedni plan" },
     { key: "opterecenje", naziv: "Opterećenje i smjene" },
     { key: "danas", naziv: "Danas – unos" },
-    { key: "bezFaza", naziv: `Projekti bez faza (${plan.bezFaza.length})` },
-    { key: "postavke", naziv: "Postavke plana" },
   ];
   return (
     <div>
@@ -10060,43 +10143,74 @@ function PlanProizvodnjeView({ db, update, patchProjekt, showToast, mozeMijenjat
         {tabovi.map((t) => <Btn key={t.key} variant={podTab === t.key ? "primary" : "ghost"} size="sm" onClick={() => setPodTab(t.key)}>{t.naziv}</Btn>)}
       </div>
       {podaci?.greska && <div style={{ fontSize: 12.5, color: "var(--rust)", marginBottom: 10 }}>Normativ i odsutnosti nisu učitani — kupaonice i godišnji odmori nisu u planu. Osvježi stranicu.</div>}
-      {podTab === "projekt" && <PlanPoProjektu plan={plan} patchProjekt={patchProjekt} mozeMijenjati={mozeMijenjati} otvoriProjekt={otvoriProjekt} />}
-      {podTab === "aktivni" && <PlanAktivniProjekti db={db} podaci={podaci} otvoriProjekt={otvoriProjekt} />}
-      {podTab === "opterecenje" && <PlanOpterecenje plan={plan} db={db} podaci={podaci} update={update} showToast={showToast} mozeMijenjati={mozeMijenjati} />}
+      {podTab === "projekt" && <>
+        <PlanPoProjektu plan={plan} db={db} patchProjekt={patchProjekt} mozeMijenjati={mozeMijenjati} otvoriProjekt={otvoriProjekt} />
+        {plan.bezNaloga.length > 0 && <div style={{ marginTop: 16 }}><PlanBezNaloga plan={plan} db={db} update={update} showToast={showToast} mozeMijenjati={mozeMijenjati} otvoriProjekt={otvoriProjekt} /></div>}
+        {plan.bezFaza.length > 0 && <div style={{ marginTop: 16 }}><PlanBezFaza plan={plan} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozeMijenjati} /></div>}
+      </>}
+      {podTab === "opterecenje" && <>
+        <PlanOpterecenje plan={plan} db={db} podaci={podaci} update={update} showToast={showToast} mozeMijenjati={mozeMijenjati} />
+        <div style={{ marginTop: 16 }}><PlanPostavke plan={plan} db={db} update={update} showToast={showToast} mozeMijenjati={mozeMijenjati} /></div>
+      </>}
       {podTab === "danas" && <PlanDanasUnos plan={plan} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozeMijenjati} />}
-      {podTab === "bezFaza" && <PlanBezFaza plan={plan} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozeMijenjati} />}
-      {podTab === "postavke" && <PlanPostavke plan={plan} db={db} update={update} showToast={showToast} mozeMijenjati={mozeMijenjati} />}
     </div>
   );
 }
 
-/* ---------- Aktivni projekti: pregled (šifra, naziv, voditelj, kupac, broj narudžbe, rok) ---------- */
-// Isti popis kao u Projektima (bez završenih i otkazanih), samo za čitanje. Kupac i broj narudžbe dolaze s poslužitelja
-// (/api/plan/podaci) bez cijena, pa popis vide i pozicije koje ne smiju čitati narudžbe kupaca.
-function PlanAktivniProjekti({ db, podaci, otvoriProjekt }) {
-  const pregled = podaci?.projektiPregled || {};
-  const lista = useMemo(() => {
-    const aktivni = db.projekti.filter((p) => projektAktivan(p));
-    const imaRucniPoredak = db.projekti.some((p) => p.poredak != null);
-    return aktivni.sort(imaRucniPoredak ? (a, b) => (a.poredak ?? Infinity) - (b.poredak ?? Infinity) : (a, b) => usporediPrirodno(a.sifra, b.sifra));
-  }, [db.projekti]);
+// P2: odobreni projekti koji imaju sate u fazama, a nemaju nijedan radni nalog — plan ih već računa iz faza; jednim klikom nastaju nalozi
+// (isti broj i sati), da se na njih mogu upisivati sati.
+const kreirajNalogeIzFaza = (projekti, radniNalozi) => {
+  let nalozi = [...radniNalozi];
+  let kreirano = 0;
+  projekti.forEach((p) => {
+    if (!trebaNalogeIzFaza(p, nalozi)) return;
+    const pocetniBroj = parseInt(sljedeciBrojRadnogNaloga(nalozi, p.sifra).split("/").pop(), 10) || 1;
+    const novi = naloziIzFaza(p, { uid, danas: todayISO(), pocetniBroj, redoslijedFaza: FAZE });
+    nalozi = [...nalozi, ...novi];
+    kreirano += novi.length;
+  });
+  return { nalozi, kreirano };
+};
+function PlanBezNaloga({ plan, db, update, showToast, mozeMijenjati, otvoriProjekt }) {
+  const kreiraj = (projekti) => {
+    const { nalozi, kreirano } = kreirajNalogeIzFaza(projekti, db.radniNalozi);
+    if (!kreirano) { showToast("Nema što kreirati — projekti već imaju naloge."); return; }
+    update("radniNalozi", nalozi);
+    showToast(`Kreirano ${kreirano} radnih naloga iz faza za ${projekti.length} ${projekti.length === 1 ? "projekt" : "projekta"}.`);
+  };
+  const sortirani = [...plan.bezNaloga].sort((a, b) => (a.rokZavrsetka || "9999").localeCompare(b.rokZavrsetka || "9999"));
   return (
-    <EntityPage
-      title="" data={lista} readOnly searchKeys={["sifra", "naziv"]}
-      columns={[
-        { key: "sifra", label: "Šifra", render: (r) => (otvoriProjekt ? <a href="#" className="f-mono" onClick={(e) => { e.preventDefault(); otvoriProjekt(r.id); }}>{r.sifra}</a> : <span className="f-mono">{r.sifra}</span>) },
-        { key: "naziv", label: "Naziv" },
-        { key: "voditelj", label: "Voditelj", render: (r) => { const v = db.zaposlenici.find((z) => z.id === r.voditeljId); return v ? `${v.prezime} ${v.ime}` : <span style={{ color: "var(--ink-faint)" }}>—</span>; } },
-        { key: "kupac", label: "Kupac", render: (r) => pregled[r.id]?.kupac || "—" },
-        { key: "brojNarudzbe", label: "Broj narudžbe", render: (r) => { const brojevi = pregled[r.id]?.narudzbe || []; return brojevi.length ? <span className="f-mono">{brojevi.join(", ")}</span> : <span style={{ color: "var(--ink-faint)" }}>—</span>; } },
-        { key: "rokZavrsetka", label: "Rok završetka", render: (r) => fmtDate(r.rokZavrsetka) },
-      ]}
-    />
+    <div className="card" style={{ padding: 0 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12, padding: "12px 16px", borderBottom: "1px solid var(--line)" }}>
+        <div style={{ maxWidth: 900 }}>
+          <h3 className="f-display" style={{ fontSize: 16, fontWeight: 600 }}>Projekti bez radnih naloga ({plan.bezNaloga.length})</h3>
+          <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2 }}>Projekt je odobren i ima sate po fazama, ali nema radnih naloga — plan ga već računa iz faza, a sati se ne mogu upisivati dok nalozi ne postoje. „Kreiraj naloge iz faza“ napravi po jedan nalog za svaku fazu (dodaci zasebno).</p>
+        </div>
+        {mozeMijenjati && plan.bezNaloga.length > 1 && <Btn variant="primary" icon={Plus} onClick={() => kreiraj(plan.bezNaloga)}>Kreiraj naloge za sve</Btn>}
+      </div>
+      <table className="erp-table">
+        <thead><tr><th>Projekt</th><th>Status</th><th>Rok</th><th>Sati u fazama (bez montaže)</th><th /></tr></thead>
+        <tbody>
+          {sortirani.map((p) => {
+            const sati = dijeloviFaza(p).reduce((a, d) => a + Object.entries(d.faze).filter(([f]) => !PLAN_IZVAN_KAPACITETA.has(f)).reduce((b, [, h]) => b + h, 0), 0);
+            return (
+              <tr key={p.id}>
+                <td><span className="f-mono" style={{ fontSize: 12, fontWeight: 600 }}>{otvoriProjekt ? <a href="#" onClick={(e) => { e.preventDefault(); otvoriProjekt(p.id); }}>{p.sifra}</a> : p.sifra}</span><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{p.naziv}</div></td>
+                <td>{p.status}</td>
+                <td className="f-mono" style={{ color: p.rokZavrsetka && p.rokZavrsetka < plan.danas ? "var(--rust)" : "inherit" }}>{p.rokZavrsetka ? kratkiDatum(p.rokZavrsetka) : "—"}</td>
+                <td className="f-mono">{fmtSati0(sati)} h</td>
+                <td>{mozeMijenjati && <Btn size="sm" variant="primary" onClick={() => kreiraj([p])}>Kreiraj naloge iz faza</Btn>}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
 /* ---------- Po projektu: pokazatelji, upozorenja, gantogram ---------- */
-function PlanPoProjektu({ plan, patchProjekt, mozeMijenjati, otvoriProjekt }) {
+function PlanPoProjektu({ plan, db, patchProjekt, mozeMijenjati, otvoriProjekt }) {
   const [otvoreni, setOtvoreni] = useState(() => new Set());
   const { kal, danas } = plan;
   const projekti = plan.poslovi.filter((p) => p.tip === "projekt");
@@ -10117,8 +10231,8 @@ function PlanPoProjektu({ plan, patchProjekt, mozeMijenjati, otvoriProjekt }) {
     { broj: projekti.length, oznaka: "Projekata u planu", pod: `${fmtSati0(projekti.reduce((s, p) => s + p.plan, 0))} h · kasni ${kasneP.length}`, boja: "var(--ink)" },
     { broj: serije.length, oznaka: "Isporuka kupaonica u planu", pod: `${fmtSati0(serije.reduce((s, p) => s + p.plan, 0))} h · kasni ${kasneS.length}`, boja: "var(--ink)" },
     { broj: kasneP.length + kasneS.length, oznaka: "Kasni ukupno", pod: "projekti i isporuke izvan roka", boja: kasneP.length + kasneS.length ? "var(--rust)" : "var(--green)" },
-    { broj: bezDatumaKom, oznaka: "Kupaonica bez datuma", pod: bezDatumaKom ? `${fmtSati0(bezDatumaSati)} h — plan ih ne vidi` : "sve imaju datum isporuke", boja: bezDatumaKom ? "var(--rust)" : "var(--ink)" },
-    { broj: plan.bezFaza.length, oznaka: "Projekata bez faza", pod: plan.bezFaza.length ? "plan ih ne vidi — dopuniti" : "svi imaju naloge", boja: plan.bezFaza.length ? "var(--rust)" : "var(--ink)" },
+    { broj: bezDatumaKom, oznaka: "Kupaonica bez datuma", pod: bezDatumaKom ? `${fmtSati0(bezDatumaSati)} h — u planu iza zadnje isporuke` : "sve imaju datum isporuke", boja: bezDatumaKom ? "var(--rust)" : "var(--ink)" },
+    { broj: plan.bezNaloga.length + plan.bezFaza.length, oznaka: "Projekata bez naloga", pod: plan.bezNaloga.length + plan.bezFaza.length ? `${plan.bezNaloga.length} iz faza · ${plan.bezFaza.length} bez faza (dolje)` : "svi imaju naloge", boja: plan.bezNaloga.length + plan.bezFaza.length ? "var(--rust)" : "var(--ink)" },
     { broj: `${tjRas ? Math.round((tjIsk / tjRas) * 100) : 0} %`, oznaka: "Zauzetost ljudi ovaj tjedan", pod: puniStrojevi.length ? `puni strojevi: ${puniStrojevi.map(nazivStroja).join(", ")}` : `${plan.radnika} ljudi · 8 h/dan`, boja: "var(--ink)" },
   ];
 
@@ -10138,8 +10252,15 @@ function PlanPoProjektu({ plan, patchProjekt, mozeMijenjati, otvoriProjekt }) {
   if (puniStrojevi.length) upozorenja.push(<><strong>{puniStrojevi.map((s) => (s === "Kutno savijanje" ? "Preša" : s)).join(", ")}</strong> rade punim kapacitetom — vidi prijedloge u „Opterećenje i smjene“.</>);
   plan.fazeBezLjudi.forEach((f) => upozorenja.push(<>Fazu <strong>{nazivFaze(f)}</strong> nitko nema u kompetencijama — nalozi te faze se ne mogu isplanirati. Dodaj kompetenciju zaposleniku.</>));
   plan.poslovi.filter((p) => p.nedovrseno && !p.faze.some((f) => plan.fazeBezLjudi.includes(f.faza))).slice(0, 3).forEach((p) => upozorenja.push(<><strong>{p.projekt.sifra}</strong>: plan ne može završiti sve faze u sljedećih godinu dana.</>));
-  if (bezDatumaKom) upozorenja.push(<><strong>{bezDatumaKom} kupaonica nema datum isporuke</strong> ({plan.kupaonice.filter((k) => k.bezDatumaKom).map((k) => `${k.projekt.sifra}: ${k.bezDatumaKom} kom.`).join(", ")}; {fmtSati0(bezDatumaSati)} h) — plan ih ne vidi dok se ne upiše raspored isporuka.</>);
-  if (plan.bezFaza.length) upozorenja.push(<><strong>{plan.bezFaza.length} aktivnih projekata nema faza</strong> — dok se ne upišu sati (kartica „Projekti bez faza“), plan za taj posao ne zna.</>);
+  if (bezDatumaKom) upozorenja.push(<><strong>{bezDatumaKom} kupaonica nema datum isporuke</strong> ({plan.kupaonice.filter((k) => k.bezDatumaKom).map((k) => `${k.projekt.sifra}: ${k.bezDatumaKom} kom.`).join(", ")}; {fmtSati0(bezDatumaSati)} h) — u planu su iza zadnje zakazane isporuke ({plan.kupaonice.filter((k) => k.bezDatumaKom).map((k) => `${k.projekt.sifra} ${kratkiDatum(k.datumBezTermina)}`).join(", ")}). Upiši raspored isporuka.</>);
+  if (plan.bezNaloga.length) upozorenja.push(<><strong>{plan.bezNaloga.map((p) => p.sifra).join(", ")}</strong> {plan.bezNaloga.length === 1 ? "nema" : "nemaju"} radnih naloga — plan računa iz faza projekta, a sati se ne mogu upisivati. Kreiraj naloge dolje („Projekti bez radnih naloga“).</>);
+  if (plan.bezFaza.length) upozorenja.push(<><strong>{plan.bezFaza.length} aktivnih projekata nema ni naloga ni faza</strong> — dok se ne upišu sati (dolje, „Projekti bez faza“), plan za taj posao ne zna.</>);
+  // P1 (samo upozorenje): nalozi koji su potrošili 80 % / 100 % planiranih sati — plan ih računa kao gotove kad dođu do 100 %
+  const priKraju = naloziPriKrajuSati(db?.radniNalozi || [], db?.projekti || [], { aktivan: projektAktivan });
+  const preko = priKraju.filter((x) => x.razina === "100");
+  if (preko.length) upozorenja.push(<><strong>{preko.length} {preko.length === 1 ? "nalog je potrošio" : "naloga je potrošilo"} sve planirane sate</strong>, a nisu završeni — plan ih računa kao gotove: {preko.slice(0, 5).map((x) => `${x.nalog.broj} ${nazivFaze(x.nalog.faza)} ${fmtSati0(x.utroseno)}/${fmtSati0(x.plan)} h`).join(", ")}{preko.length > 5 ? ` i još ${preko.length - 5}` : ""}. Ako posla još ima, završi nalog ili dogovori dodatne sate.</>);
+  const blizu = priKraju.filter((x) => x.razina === "80");
+  if (blizu.length) upozorenja.push(<><strong>{blizu.length} {blizu.length === 1 ? "nalog je" : "naloga je"} na 80–100 % planiranih sati</strong>: {blizu.slice(0, 5).map((x) => `${x.nalog.broj} ${nazivFaze(x.nalog.faza)} ${Math.round(x.udio * 100)} %`).join(", ")}{blizu.length > 5 ? ` i još ${blizu.length - 5}` : ""}.</>);
   projekti.filter((p) => p.bezRoka).forEach((p) => upozorenja.push(<><strong>{p.projekt.sifra}</strong> nema upisan rok završetka — planira se kao da nije hitan.</>));
 
   // vremenska os: od ponedjeljka prije 2 tjedna do zadnjeg roka/završetka (+1 tjedan), 10–30 tjedana
@@ -10362,7 +10483,7 @@ function PlanOpterecenje({ plan, db, podaci, update, showToast, mozeMijenjati })
   const planS2 = useMemo(
     () => izracunajPlanProizvodnje({ db, normativ: podaci?.normativ, poProjektima: podaci?.poProjektima, odsutnosti: podaci?.odsutnosti, danas, drugaSmjenaSvuda: true }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [db.radniNalozi, db.projekti, db.zaposlenici, db.praznici, db.kapacitetiDana, db.planProizvodnje, podaci, danas]
+    [db.radniNalozi, db.projekti, db.zaposlenici, db.praznici, db.kapacitetiDana, db.planProizvodnje, db.satiPoNalogu, podaci, danas]
   );
   const ponTjedna = plusDanaPlana(danas, -((danUTjednuPlana(danas) + 6) % 7));
   const TJEDNI = Array.from({ length: 6 }, (_, i) => plusDanaPlana(ponTjedna, i * 7));
@@ -10385,7 +10506,7 @@ function PlanOpterecenje({ plan, db, podaci, update, showToast, mozeMijenjati })
   // predloženi dani 2. smjene: u varijanti s 2 smjene stroj radi preko 8 h, a 2. smjena još nije uključena
   const prijedlogS2 = PLAN_STROJEVI.filter((s) => post.drugaSmjena[s]).map((s) => ({
     stroj: s,
-    dani: Object.entries(planS2.strojPoDanu[s] || {}).filter(([d, h]) => h > 8.01 && plan.satiStroja(s, d) <= 8).map(([d]) => d).sort(),
+    dani: Object.entries(planS2.strojPoDanu[s] || {}).filter(([d, h]) => h > plan.satiStroja(s, d) + 0.01).map(([d]) => d).sort(),
   })).filter((x) => x.dani.length);
   const ukljucene = (db.kapacitetiDana || []).filter((k) => PLAN_STROJEVI.includes(k.stroj) && Number(k.sati) > 8 && k.datum >= danas).sort((a, b) => a.datum.localeCompare(b.datum));
   const ranije = (p) => { const p2 = planS2.poslovi.find((x) => x.id === p.id); return p2 ? kal.radnihIzmedu(p2.gotovo, p.gotovo) : 0; };
@@ -10423,6 +10544,19 @@ function PlanOpterecenje({ plan, db, podaci, update, showToast, mozeMijenjati })
   const TH = { textAlign: "center", whiteSpace: "nowrap" };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div className="card" style={{ padding: 14 }}>
+        <h3 className="f-display" style={{ fontSize: 16, fontWeight: 600 }}>Kapacitet strojeva u planu</h3>
+        <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2, marginBottom: 10 }}>Prosjek sati stvarno upisanih na naloge te faze u zadnjih {DANA_ZA_KAPACITET} radnih dana{plan.stvarniStroj?.[PLAN_STROJEVI[0]]?.od ? ` (${kratkiDatum(plan.stvarniStroj[PLAN_STROJEVI[0]].od)}–${kratkiDatum(plan.stvarniStroj[PLAN_STROJEVI[0]].do)})` : ""}. Plan računa toliko sati na dan (najmanje 8 h); ručno uključena 2. smjena za pojedini dan ima prednost.</p>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          {PLAN_STROJEVI.map((st) => { const k = plan.stvarniStroj?.[st]; return (
+            <div key={st} style={{ padding: "8px 12px", border: "1px solid var(--line)", borderRadius: 3, background: "var(--surface-alt)", minWidth: 150 }}>
+              <div style={{ fontSize: 12, fontWeight: 600 }}>{st}</div>
+              <div className="f-mono" style={{ fontSize: 15, fontWeight: 700 }}>{fmtSati(osnovniSatiStroja(k))} h/dan</div>
+              <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>stvarno {fmtSati(k?.satiDan || 0)} h/dan · {fmtSati0(k?.ukupno || 0)} h</div>
+            </div>
+          ); })}
+        </div>
+      </div>
       <div className="card" style={{ padding: 14 }}>
         <h3 className="f-display" style={{ fontSize: 16, fontWeight: 600 }}>Prijedlozi plana</h3>
         <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2, marginBottom: 10 }}>Plan ih računa sam; ništa se ne mijenja dok se ne potvrdi.</p>
@@ -13312,8 +13446,12 @@ function ProizvodnjaPage({ db, update, patchProjekt, showToast, mojaPozicija, mo
   const mozeIzdatnice = dozvolaZaKarticu(mojaPozicija, "skladiste", "izdatnice").izmjene;
   const mozeIsporuke = dozvolaZaKarticu(mojaPozicija, "proizvodnja", "isporuke").izmjene;
   const mozePlan = dozvolaZaKarticu(mojaPozicija, "proizvodnja", "gantogram").izmjene;
+  const vidiPlan = dozvolaZaKarticu(mojaPozicija, "proizvodnja", "gantogram").pristup;
   const mozeObavijesti = dozvolaZaKarticu(mojaPozicija, "proizvodnja", "obavijesti").izmjene;
   const [modal, setModal] = useState(null);
+  // P3: termin naloga računa plan proizvodnje (samo kad je obrazac naloga otvoren i pozicija vidi plan)
+  const { plan: planZaNalog } = usePlanProizvodnje(db, modal === "edit" && vidiPlan);
+  const terminiNaloga = useMemo(() => terminiNalogaIzPlana(planZaNalog), [planZaNalog]);
   const [del, setDel] = useState(null);
   const [izdatnicaModal, setIzdatnicaModal] = useState(false);
   const [printIzdatnica, setPrintIzdatnica] = useState(null);
@@ -13484,8 +13622,18 @@ function ProizvodnjaPage({ db, update, patchProjekt, showToast, mojaPozicija, mo
             {form.ovisiONalogId && form.ovisnostTip === "odmak" && (
               <Field label="Odmak (sati nakon početka)"><input className="input f-mono" type="number" min="0" step="1" value={form.ovisnostSati ?? 8} onChange={(e) => setForm({ ...form, ovisnostSati: e.target.value })} /></Field>
             )}
-            <Field label="Datum početka"><input className="input" type="date" value={form.datumPocetka} onChange={(e) => setForm({ ...form, datumPocetka: e.target.value })} /></Field>
-            <Field label="Datum završetka"><input className="input" type="date" value={form.datumZavrsetka} onChange={(e) => setForm({ ...form, datumZavrsetka: e.target.value })} /></Field>
+            <Field label="Termin prema planu proizvodnje">
+              {(() => {
+                const t = form.id ? terminiNaloga.get(form.id) : null;
+                const stil = { fontSize: 12.5, color: "var(--ink-soft)", padding: "7px 0" };
+                if (!vidiPlan) return <div style={stil}>Termin računa Plan proizvodnje (vaša pozicija ga ne vidi).</div>;
+                if (!form.id) return <div style={stil}>Plan izračuna početak i završetak nakon spremanja.</div>;
+                if (form.status === "Završen") return <div style={stil}>Nalog je završen.</div>;
+                if (!planZaNalog) return <div style={stil}>Računam plan…</div>;
+                if (!t || !t.od) return <div style={stil}>Nije u planu (nema preostalih planiranih sati, faza je izvan kapaciteta ili je projekt na čekanju).</div>;
+                return <div className="f-mono" style={{ fontSize: 13, padding: "7px 0" }}>{kratkiDatum(t.od)} – {kratkiDatum(t.do)}{t.nedovrseno ? <span style={{ color: "var(--rust)", fontFamily: "var(--font-body)", fontSize: 12 }}> (plan ga ne stigne završiti)</span> : null}</div>;
+              })()}
+            </Field>
           </div>
           <Field label="Potreban materijal (skladište)">
             <LineItemsEditor mode="materijal" rows={form.stavke} setRows={(rows) => setForm({ ...form, stavke: rows })} materijali={db.materijali} katalog={db.katalogProfila} narudzbenice={db.narudzbenice} kvalitete={db.kvaliteteMaterijala} />
@@ -16726,9 +16874,19 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   // Arhivirani projekti imaju isti redoslijed kao aktualni: ručni poredak ako postoji, inače po šifri.
   const projektiZavrseni = useMemo(() => [...db.projekti].filter((p) => p.status === "Arhiviran").sort(imaRucniPoredak ? (a, b) => (a.poredak ?? Infinity) - (b.poredak ?? Infinity) || usporediPrirodno(a.sifra, b.sifra) : (a, b) => usporediPrirodno(a.sifra, b.sifra)), [db.projekti, imaRucniPoredak]);
   // Rokovi i statusi: tko kasni (uz prijedlog statusa iz naloga i isporuka), što čeka konačni obračun, tko nema rok.
+  const efektivniZaRokove = useMemo(() => db.projekti.map((p) => projektSEfektivnimRokom(p, db.narudzbe, db.otpremnice, todayISO())), [db.projekti, db.narudzbe, db.otpremnice]);
+  // P3: predloženi novi rok = kad je roba gotova prema Planu proizvodnje (plan se računa samo kad neki projekt kasni i pozicija vidi plan)
+  const imaKasnih = useMemo(() => kasneProjekti(efektivniZaRokove, todayISO()).length > 0, [efektivniZaRokove]);
+  const { plan: planZaRokove } = usePlanProizvodnje(db, tab === "projekti" && imaKasnih && dozvolaZaKarticu(mojaPozicija, "proizvodnja", "gantogram").pristup);
+  const zavrsetakPoPlanu = useMemo(() => {
+    if (!planZaRokove) return null;
+    const m = new Map();
+    planZaRokove.poslovi.filter((p) => p.tip === "projekt" || p.tip === "kupaonice").forEach((p) => { const id = p.projekt.id; if (!m.has(id) || p.gotovo > m.get(id)) m.set(id, p.gotovo); });
+    return m;
+  }, [planZaRokove]);
   const analizaRokovaProjekata = useMemo(
-    () => analizaRokova({ projekti: db.projekti.map((p) => projektSEfektivnimRokom(p, db.narudzbe, db.otpremnice, todayISO())), radniNalozi: db.radniNalozi, otpremnice: db.otpremnice, cmr: db.cmr, danas: todayISO() }),
-    [db.projekti, db.radniNalozi, db.otpremnice, db.cmr, db.narudzbe]
+    () => analizaRokova({ projekti: efektivniZaRokove, radniNalozi: db.radniNalozi, otpremnice: db.otpremnice, cmr: db.cmr, danas: todayISO(), zavrsetakPoPlanu }),
+    [efektivniZaRokove, db.radniNalozi, db.otpremnice, db.cmr, zavrsetakPoPlanu]
   );
   const ispisiTablicu = (naslov, zaglavlja, redovi) => ispisiTablicuPdf({ naslov, zaglavlja, redovi, nazivTvrtke: db.postavkeTvrtke?.naziv, showToast });
   const ispisiProjekte = (lista, naslov) => {
@@ -16833,8 +16991,11 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     if (stariProjekt && payload.rokZavrsetka && stariProjekt.rokZavrsetka !== payload.rokZavrsetka) {
       payload.promjeneRoka = dodajPromjenuRoka(stariProjekt, zapisPromjeneRoka({ id: uid("rok"), stariRok: stariProjekt.rokZavrsetka, noviRok: payload.rokZavrsetka, razlog: "", izmijenioId: mojId, danas: todayISO() }));
     }
-    if (projForm.id) patchProjekti([payload], []);
-    else patchProjekti([{ ...payload, id: uid("proj") }], []);
+    const spremljeni = projForm.id ? payload : { ...payload, id: uid("proj") };
+    patchProjekti([spremljeni], []);
+    // P2: projekt koji ovim spremanjem postaje Odobren / U izradi / Montaža, ima sate u fazama i nema naloga → nalozi iz faza
+    const postajeAktivan = !stariProjekt || !STATUSI_ZA_NALOGE_PLANA.includes(stariProjekt.status);
+    const izFaza = postajeAktivan ? kreirajNalogeIzFaza([spremljeni], db.radniNalozi) : { nalozi: db.radniNalozi, kreirano: 0 };
     // Naziv i oznaka radnog naloga uvijek prate projekt — kad se projekt preimenuje ili mu se
     // promijeni šifra, to se prepiše na sve njegove radne naloge (oznaka "stara šifra/3" postaje
     // "nova šifra/3"). prethodniNaziv/prethodniBroj javljaju poslužitelju da je promjena namjerna
@@ -16843,9 +17004,9 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     const promijenjenaSifra = projForm.id && stariProjekt && stariProjekt.sifra !== payload.sifra;
     const zavrseniIds = new Set(prijelaz ? prijelaz.zavrsiNaloge : []);
     const vraceniStatusi = new Map(prijelaz ? prijelaz.vratiNaloge.map((n) => [n.id, n.status]) : []);
-    if (promijenjenNaziv || promijenjenaSifra || zavrseniIds.size > 0 || vraceniStatusi.size > 0) {
-      const stariPrefiks = `${stariProjekt.sifra}/`;
-      update("radniNalozi", db.radniNalozi.map((r) => {
+    if (promijenjenNaziv || promijenjenaSifra || zavrseniIds.size > 0 || vraceniStatusi.size > 0 || izFaza.kreirano) {
+      const stariPrefiks = `${stariProjekt?.sifra}/`;
+      update("radniNalozi", izFaza.nalozi.map((r) => {
         let n = r;
         if (r.projektId === projForm.id && promijenjenNaziv) n = { ...n, naziv: payload.naziv, prethodniNaziv: r.naziv };
         if (r.projektId === projForm.id && promijenjenaSifra && (r.broj || "").startsWith(stariPrefiks)) n = { ...n, broj: `${payload.sifra}/${r.broj.slice(stariPrefiks.length)}`, prethodniBroj: r.broj };
@@ -16857,9 +17018,9 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     if (voditeljPromijenjen) {
       const zaposlenik = db.zaposlenici.find((z) => z.id === payload.voditeljId);
       const poslano = posaljiObavijestVoditelju(payload, zaposlenik);
-      showToast(poslano ? `Projekt spremljen. Otvoren e-mail za ${zaposlenik.ime} ${zaposlenik.prezime}.` : "Projekt spremljen. Voditelj nema unesen e-mail — obavijest nije pripremljena.");
+      showToast(`${poslano ? `Projekt spremljen. Otvoren e-mail za ${zaposlenik.ime} ${zaposlenik.prezime}.` : "Projekt spremljen. Voditelj nema unesen e-mail — obavijest nije pripremljena."}${izFaza.kreirano ? ` Kreirano ${izFaza.kreirano} radnih naloga iz faza.` : ""}`);
     } else {
-      showToast("Projekt spremljen.");
+      showToast(`Projekt spremljen.${izFaza.kreirano ? ` Kreirano ${izFaza.kreirano} radnih naloga iz faza.` : ""}`);
     }
     return true;
   };
@@ -16871,12 +17032,14 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     if (noviStatus === projekt.status) return;
     const { patch, zavrsiNaloge, vratiNaloge } = prijelazStatusa(projekt, noviStatus, db.radniNalozi, todayISO());
     patchProjekt(projekt.id, patch);
-    if (zavrsiNaloge.length || vratiNaloge.length) {
+    // P2: odobren projekt sa satima u fazama, a bez naloga → nalozi iz faza (isti kao gumb u Planu proizvodnje)
+    const izFaza = kreirajNalogeIzFaza([{ ...projekt, ...patch, status: noviStatus }], db.radniNalozi);
+    if (zavrsiNaloge.length || vratiNaloge.length || izFaza.kreirano) {
       const zavrsiIds = new Set(zavrsiNaloge);
       const vraceni = new Map(vratiNaloge.map((n) => [n.id, n.status]));
-      update("radniNalozi", db.radniNalozi.map((r) => (zavrsiIds.has(r.id) ? { ...r, status: "Završen" } : vraceni.has(r.id) ? { ...r, status: vraceni.get(r.id) } : r)));
+      update("radniNalozi", izFaza.nalozi.map((r) => (zavrsiIds.has(r.id) ? { ...r, status: "Završen" } : vraceni.has(r.id) ? { ...r, status: vraceni.get(r.id) } : r)));
     }
-    showToast(poruka || `Status projekta ${projekt.sifra}: ${noviStatus}.`);
+    showToast(`${poruka || `Status projekta ${projekt.sifra}: ${noviStatus}.`}${izFaza.kreirano ? ` Kreirano ${izFaza.kreirano} radnih naloga iz faza.` : ""}`);
   };
   // Vraća projekt iz Završen/Arhiviran natrag u aktivne (pogrešan klik ili posao se ipak nastavlja): status ide na onaj koji
   // je imao TOČNO prije, a vraćaju se SAMO oni radni nalozi koje je prijelaz sam završio (svaki na svoj raniji status).
