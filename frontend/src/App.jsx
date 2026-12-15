@@ -22353,8 +22353,8 @@ function XRechnungTab({ db, update, showToast, mozeMijenjati }) {
             <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Ako ostane prazno, uzima se broj projekta s računa.</div>
           </Field>
           <Field label="Broj računa (neobavezno)">
-            <input className="input f-mono" placeholder="npr. 9/1/3 (A-Konto)" value={racunBrojXr} onChange={(e) => setRacunBrojXr(e.target.value)} />
-            <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Prazno = najnoviji račun u mapi računa. Za avansni račun (A-Konto) upiši njegov broj iz Konplasta — most ga uzme iz Konplasta, priloži A-Konto Rechnung iz obračuna i upiše avans u kumulativ.</div>
+            <input className="input f-mono" placeholder="npr. 133/1/8" value={racunBrojXr} onChange={(e) => setRacunBrojXr(e.target.value)} />
+            <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Broj kao u Konplastu (133/1/8; može i 133-1-8). Prazno = najnoviji račun u mapi računa. Ako XML računa nije u mapi računa projekta, most ga uzme iz Konplasta (obični i avansni računi). Za avansni račun (A-Konto) most priloži A-Konto Rechnung iz obračuna i upiše avans u kumulativ.</div>
             <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Prilozi: skenove (otpremnice, CMR, potpisani Aufmaß) stavite u mapu <span className="f-mono">Anlagen 107-1-8</span> (broj računa s crticama) uz račune projekta — most ih ugradi u XRechnung redom po nazivu.</div>
           </Field>
         </div>

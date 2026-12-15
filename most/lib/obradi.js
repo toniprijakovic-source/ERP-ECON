@@ -9,20 +9,27 @@ import { napraviPrikazPdf } from "./prikaz.js";
 import { provjeriKumulativ } from "./kumulativ.js";
 import { nadjiAnlagen } from "./anlagen.js";
 
-// Avansni račun (A-Konto, Konplast vrsta IP, broj "9/1/3") obično nije kopiran u mapu računa projekta: traži se u Konplastu, samo čitanjem —
-// <korijen Konplasta>\<godina>\Dokumenti_IFA\IP\<redni broj, 6 znamenki>\*.xml, ove i prošle godine; XML mora nositi baš taj broj.
+// Broj računa kako ga korisnik upiše: "133-1-8" (kao u nazivu datoteke / mape Anlagen) ili "133 / 1 / 8" znači isto što i Konplastov "133/1/8".
+export const normalizirajBroj = (broj) => String(broj || "").trim().replace(/\s*[-/]\s*/g, "/");
+
+// Račun koji nije kopiran u mapu računa projekta traži se u Konplastu, samo čitanjem —
+// <korijen Konplasta>\<godina>\Dokumenti_IFA\<vrsta>\<redni broj, 6 znamenki>\*.xml, ove i prošle godine; XML mora nositi baš taj broj.
+// Vrste: IP = avansni račun (A-Konto), IFB i IFZ = obični računi (iste mape čita i lib/izlazni-racuni.js).
+const VRSTE_KONPLASTA = [["IP", "avansni račun"], ["IFZ", "račun"], ["IFB", "račun"]];
 function nadjiUKonplastu(broj, okolina) {
   const korijen = okolina.korijenKonplasta;
-  const m = /^(\d{1,6})\//.exec(String(broj || "").trim());
+  const m = /^(\d{1,6})\//.exec(broj);
   if (!korijen || !m) return null;
   const godina = new Date().getFullYear();
   for (const god of [godina, godina - 1]) {
-    const dir = path.join(korijen, String(god), "Dokumenti_IFA", "IP", m[1].padStart(6, "0"));
-    let datoteke = [];
-    try { datoteke = fs.readdirSync(dir).filter((x) => /\.xml$/i.test(x)); } catch { continue; }
-    for (const x of datoteke) {
-      const putanja = path.join(dir, x);
-      try { const r = procitajKonplast(fs.readFileSync(putanja, "utf8")); if (r.broj === broj) return { putanja, broj: r.broj, datum: r.datum }; } catch { /* nije račun */ }
+    for (const [vrsta, opis] of VRSTE_KONPLASTA) {
+      const dir = path.join(korijen, String(god), "Dokumenti_IFA", vrsta, m[1].padStart(6, "0"));
+      let datoteke = [];
+      try { datoteke = fs.readdirSync(dir).filter((x) => /\.xml$/i.test(x)); } catch { continue; }
+      for (const x of datoteke) {
+        const putanja = path.join(dir, x);
+        try { const r = procitajKonplast(fs.readFileSync(putanja, "utf8")); if (normalizirajBroj(r.broj) === broj) return { putanja, broj: r.broj, datum: r.datum, opis }; } catch { /* nije račun */ }
+      }
     }
   }
   return null;
@@ -54,18 +61,20 @@ export async function obradi(zadatak, okolina) {
   const mapaProjekta = nadjiMapuProjekta(okolina.korijen, zadatak.sifra, zadatak.mapa);
   const mapeRacuna = nadjiMapeRacuna(mapaProjekta, okolina.postavke.mapeRacuna || ["Fakture"]);
   const racuni = nadjiRacune(mapeRacuna);
-  // Zadani broj računa koji nije u mapi računa projekta (npr. A-Konto) traži se u Konplastu; rezultat ide u mapu računa projekta.
-  let odabran = zadatak.racunBroj ? racuni.find((r) => r.broj === zadatak.racunBroj) : racuni[0];
-  if (!odabran && zadatak.racunBroj) {
-    const k = nadjiUKonplastu(zadatak.racunBroj, okolina);
+  // Zadani broj računa koji nije u mapi računa projekta (A-Konto ili običan račun čiji XML nije kopiran) traži se u Konplastu;
+  // rezultat ide u mapu računa projekta. "133-1-8" i "133/1/8" su isti broj.
+  const trazeni = normalizirajBroj(zadatak.racunBroj);
+  let odabran = trazeni ? racuni.find((r) => normalizirajBroj(r.broj) === trazeni) : racuni[0];
+  if (!odabran && trazeni) {
+    const k = nadjiUKonplastu(trazeni, okolina);
     if (k) {
       const mapaRacuna = mapeRacuna[0] || path.join(mapaProjekta, (okolina.postavke.mapeRacuna || ["Fakture"])[0]);
       odabran = { ...k, mapaRacuna, izKonplasta: true };
     }
   }
-  if (!odabran && !racuni.length && !zadatak.racunBroj) throw new Greska(`U mapama računa nema XML računa (Konplast izvoz): ${mapeRacuna.map((m) => path.basename(m)).join(", ")}`);
-  if (!odabran) throw new Greska(`Račun ${zadatak.racunBroj} nije pronađen ni u mapama računa (${mapeRacuna.map((m) => path.basename(m)).join(", ") || "nema ih"}) ni među avansnim računima u Konplastu.`);
-  poruke.push(`Račun: ${odabran.broj} od ${odabran.datum} (${odabran.izKonplasta ? `Konplast, avansni račun` : path.relative(mapaProjekta, odabran.putanja)})`);
+  if (!odabran && !racuni.length && !trazeni) throw new Greska(`U mapama računa nema XML računa (Konplast izvoz): ${mapeRacuna.map((m) => path.basename(m)).join(", ")}`);
+  if (!odabran) throw new Greska(`Račun ${trazeni} nije pronađen ni u mapama računa (${mapeRacuna.map((m) => path.basename(m)).join(", ") || "nema ih"}) ni u Konplastu (avansni i obični računi ove i prošle godine).`);
+  poruke.push(`Račun: ${odabran.broj} od ${odabran.datum} (${odabran.izKonplasta ? `Konplast, ${odabran.opis}` : path.relative(mapaProjekta, odabran.putanja)})`);
 
   const racun = procitajKonplast(fs.readFileSync(odabran.putanja, "utf8"));
   const jeAkonto = racun.tip === "386";

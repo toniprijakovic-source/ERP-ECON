@@ -18,7 +18,7 @@ import { uskladiStrukturu, pratiDokumente } from "./lib/dokumenti.js";
 import { uskladiArhivu } from "./lib/arhiva.js";
 import { uskladiMapePonuda } from "./lib/mape-ponuda.js";
 import { obradiDokumenteZ } from "./lib/dokumenti-z.js";
-import { obradiUlazneRacune, obradiOvjereneRacune } from "./lib/ulazni-racuni.js";
+import { obradiUlazneRacune, obradiOvjereneRacune, ZADANI_KORIJEN_KONPLASTA } from "./lib/ulazni-racuni.js";
 import { obradiIzlazneRacune } from "./lib/izlazni-racuni.js";
 import { obradiKupaonice } from "./lib/kupaonice.js";
 import { obradiKonplastDokumente } from "./lib/konplast-primke.js";
@@ -51,7 +51,7 @@ okolina.korijenNesukladnosti = process.env.KORIJEN_NESUKLADNOSTI || okolina.post
 // PDF dokumenti iz ERP-a (ponude, upiti, narudžbenice, otpremnice, CMR): korijen godine (zadano Z:/ECON_{godina}/ECON_{godina}), vidi lib/dokumenti-z.js.
 okolina.korijenDokumenata = process.env.KORIJEN_DOKUMENATA || okolina.postavke.korijenDokumenata || "";
 // Ulazni računi: Konplastova mapa Kipos_dokumenti\1 (SAMO ČITANJE; zadano \\192.168.100.250\Konplast\podaci\Kipos_dokumenti\1) i stanje preuzimanja (lib/ulazni-racuni.js).
-okolina.korijenKonplasta = process.env.KORIJEN_KONPLASTA || okolina.postavke.korijenKonplasta || "";
+okolina.korijenKonplasta = process.env.KORIJEN_KONPLASTA || okolina.postavke.korijenKonplasta || ZADANI_KORIJEN_KONPLASTA; // isti zadani korijen koriste i XRechnung (lib/obradi.js) i preuzimanja
 okolina.datotekaStanjaUlaznih = path.join(mapaMosta, "ulazni-racuni-stanje.json");
 okolina.datotekaStanjaIzlaznih = path.join(mapaMosta, "izlazni-racuni-stanje.json");
 // Konplastove primke (materijal po RN-u) i obavijesti o knjiženju (odobrenja kupcu) → ERP: što je već poslano (lib/konplast-primke.js).
