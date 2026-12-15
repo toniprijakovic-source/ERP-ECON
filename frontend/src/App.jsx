@@ -12838,6 +12838,29 @@ function DetaljPlanaKupcaModal({ id, mozeUredjivati, showToast, onPonisteno, onC
 // Typenaufstellung (tablica kupca: tip uz svaki proizvodni broj) → proizvodni brojevi projekta. Datoteku šalje most iz mape projekta (ili se
 // učita ovdje); za svaki tip predlaže se pod i stranica (oznaka normativa, inače kako su upisani postojeći brojevi istog tipa), datum iz
 // zadnjeg plana kupca. Dodaju se samo brojevi kojih još nema; razlike postojećih brojeva samo se pokazuju.
+// Narudžbe kupca iz PDF-a (most čita podmapu "…Narudžb…" projekta, samo B&O Prelog): što je most poslao i što je ERP napravio.
+const STANJE_NARUDZBE_PDF = { upisana: ["Upisana", "var(--green)"], postoji: ["Već postoji", "var(--ink-soft)"], greska: ["Nije upisana", "var(--red)"] };
+function NarudzbePdfMosta({ projektId, brojNarudzbi }) {
+  const [datoteke, setDatoteke] = useState(null);
+  useEffect(() => {
+    let ziv = true;
+    kupaoniceApi("GET", `/api/kupaonice/narudzbe-pdf/${encodeURIComponent(projektId)}`).then((r) => { if (ziv) setDatoteke(r.status === 200 ? r.podaci.datoteke || [] : []); });
+    return () => { ziv = false; };
+  }, [projektId, brojNarudzbi]);
+  if (!datoteke?.length) return null;
+  // greške uvijek, ostalo zadnjih 5
+  const prikaz = [...datoteke.filter((d) => d.stanje === "greska"), ...datoteke.filter((d) => d.stanje !== "greska").slice(0, 5)];
+  return (
+    <div style={{ fontSize: 12, color: "var(--ink-soft)", display: "flex", flexDirection: "column", gap: 3, maxWidth: 900 }}>
+      <span>Narudžbe iz PDF-a (most čita mapu narudžbe projekta):</span>
+      {prikaz.map((d) => {
+        const [naziv, boja] = STANJE_NARUDZBE_PDF[d.stanje] || [d.stanje, "var(--ink-soft)"];
+        return <span key={d.id}><strong style={{ color: boja }}>{naziv}</strong> · {d.naziv} · {fmtVrijemeKup(d.primljeno)} — {d.poruka}</span>;
+      })}
+    </div>
+  );
+}
+
 const IZVOR_PRIJEDLOGA = { oznaka: "po oznaci", erp: "kao postojeći", slicno: "provjerite", "": "odaberite" };
 function TypenaufstellungModal({ projekt, stavkePod, stavkeKomplet, mozeMijenjati, onDodaj, onClose, showToast }) {
   const [datoteke, setDatoteke] = useState(null);
@@ -15321,12 +15344,14 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
         {narudzbeProjekta.map((n) => (
           <div key={n.id} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <Btn variant="ghost" icon={Pencil} onClick={() => setNarudzbaModal({ narudzba: n })}>Narudžba {n.broj || "(bez broja)"}</Btn>
+            {n.izPdfa && <span title={`Upisao most iz PDF-a ${n.izPdfa.datoteka || ""} (${fmtVrijemeKup(n.izPdfa.vrijeme)}). Masa = cijena ÷ €/kg normativa (pod ${n.izPdfa.masaIzCijene?.pod ?? "?"} €/kg, stranice ${n.izPdfa.masaIzCijene?.komplet ?? "?"} €/kg).`} style={{ alignSelf: "center", fontSize: 11, padding: "2px 6px", borderRadius: 4, background: "var(--surface-alt)", color: "var(--ink-soft)", border: "1px solid var(--line)" }}>iz PDF-a</span>}
             <Btn variant="ghost" icon={FileText} onClick={() => setPotvrdaModal(n)}>{n.potvrda ? `Potvrda ${n.potvrda.broj}` : narudzbeProjekta.length > 1 ? `Potvrda za ${n.broj || "narudžbu"}` : "Potvrda narudžbe"}</Btn>
           </div>
         ))}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Btn variant="ghost" icon={Plus} onClick={() => setNarudzbaModal({ narudzba: null })}>{narudzbeProjekta.length > 0 ? "Nova narudžba" : "Narudžba"}</Btn>
         </div>
+        {projekt.koristiNormativ && <NarudzbePdfMosta projektId={projekt.id} brojNarudzbi={narudzbeProjekta.length} />}
         <div className="label" style={{ marginBottom: 0, marginTop: 8 }}>Isporuka i troškovi</div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <Btn variant="ghost" icon={Truck} onClick={() => setOtpremniceModal(true)}>Otpremnice{brojOtpremnica > 0 ? ` (${brojOtpremnica})` : ""}</Btn>
