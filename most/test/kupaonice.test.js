@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { obradiKupaonice, jePlan, jeTypen, premjestiStarijePlanove, datumPlana } from "../lib/kupaonice.js";
+import { obradiKupaonice, jePlan, jeTypen, premjestiStarijePlanove, datumPlana, datotekeNarudzbi } from "../lib/kupaonice.js";
 
 let neuspjeh = 0;
 const provjeri = (uvjet, opis) => { console.log(`${uvjet ? "OK " : "NE!"} ${opis}`); if (!uvjet) neuspjeh++; };
@@ -99,6 +99,39 @@ try {
   provjeri(fs.readFileSync(path.join(m2, "=OUT=", "Plan_Proizvodnje_20_11_2026_A3.pdf"), "utf8") === "%PDF A3 isti", "isti sadržaj u =OUT= ostaje netaknut");
   const r3 = premjestiStarijePlanove(m2, { log: () => {} });
   provjeri(r3.premjesteno === 0 && r3.uklonjeno === 0, "drugi krug: nema više ništa za premjestiti");
+
+  // ---- narudžba kupca iz PDF-a (samo projekti s oznakom narudzbaIzPdfa)
+  const kn = path.join(baza, "narudzbe");
+  const pisiN = (rel, sadrzaj) => { const f = path.join(kn, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, sadrzaj); };
+  pisiN("RN 180-910_BO_Test (500-91)/01 Narudžba/NA1-1052609991.pdf", "%PDF nar 1");
+  pisiN("RN 180-910_BO_Test (500-91)/01 Narudžba/Thumbs.db", "x");
+  pisiN("RN 180-910_BO_Test (500-91)/01 Narudžba/Narudzba.msg", "poruka");
+  pisiN("RN 180-910_BO_Test (500-91)/01 Narudžba/Stare/NA1-stara.pdf", "%PDF podmapa");
+  pisiN("RN 180-910_BO_Test (500-91)/Narudžbenica/NA1-1052609992.pdf", "%PDF nar 2");
+  pisiN("RN 180-910_BO_Test (500-91)/02 Nacrti/NA1-nacrt.pdf", "%PDF nacrt");
+  pisiN("RN 180-910_BO_Test (500-91)/NA1-u-korijenu.pdf", "%PDF korijen");
+  pisiN("RN 180-911_Drugi (500-92)/01 Narudžba/NA1-1052609993.pdf", "%PDF drugi kupac");
+  const nazivi = datotekeNarudzbi(path.join(kn, "RN 180-910_BO_Test (500-91)")).map((d) => d.naziv).sort();
+  provjeri(JSON.stringify(nazivi) === JSON.stringify(["NA1-1052609991.pdf", "NA1-1052609992.pdf"]), "narudžbe: PDF-ovi iz podmapa \"…Narudžb…\" (bez podmapa, nacrta, korijena, .msg): " + nazivi.join(", "));
+  const poslanoN = [];
+  let stanjeOdg = "greska";
+  const apiN = async () => ({ projekti: [{ id: "pn1", sifra: "RN 180-910", mapa: "", narudzbaIzPdfa: true }, { id: "pn2", sifra: "RN 180-911", mapa: "", narudzbaIzPdfa: false }] });
+  const posaljiN = async (ruta) => { poslanoN.push(ruta); return { id: "n", stanje: /1052609991/.test(decodeURIComponent(ruta)) ? stanjeOdg : "postoji", poruka: "Narudžba nije upisana — test" }; };
+  const okN = { korijen: [kn], postavke: {}, probno: false };
+  const stanjeN = path.join(baza, "kupaonice-stanje-n.json");
+  const zapisN = [];
+  const t0 = Date.now();
+  await obradiKupaonice(apiN, posaljiN, okN, (x) => zapisN.push(x), { datotekaStanja: stanjeN, sada: t0 });
+  provjeri(poslanoN.length === 2 && poslanoN.every((r) => /vrsta=narudzba/.test(r) && /projektId=pn1/.test(r)), "narudžbe se šalju samo za projekt B&O Prelog: " + poslanoN.length);
+  await obradiKupaonice(apiN, posaljiN, okN, (x) => zapisN.push(x), { datotekaStanja: stanjeN, sada: t0 + 60_000 });
+  provjeri(poslanoN.length === 2, "drugi krug odmah: ništa se ne šalje ponovno");
+  await obradiKupaonice(apiN, posaljiN, okN, (x) => zapisN.push(x), { datotekaStanja: stanjeN, sada: t0 + 31 * 60_000 });
+  provjeri(poslanoN.length === 3 && /1052609991/.test(decodeURIComponent(poslanoN[2])), "narudžba s greškom u ERP-u ponovno se šalje nakon 30 min");
+  provjeri(zapisN.filter((x) => /1052609991/.test(x)).length === 1, "ista poruka greške ispisuje se jednom");
+  stanjeOdg = "upisana";
+  await obradiKupaonice(apiN, posaljiN, okN, (x) => zapisN.push(x), { datotekaStanja: stanjeN, sada: t0 + 62 * 60_000 });
+  await obradiKupaonice(apiN, posaljiN, okN, (x) => zapisN.push(x), { datotekaStanja: stanjeN, sada: t0 + 93 * 60_000 });
+  provjeri(poslanoN.length === 4, "nakon upisa se više ne šalje: " + poslanoN.length);
 } catch (e) {
   console.error(e);
   neuspjeh++;

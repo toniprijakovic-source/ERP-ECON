@@ -9,10 +9,12 @@
 //    pa se plan može poništiti. Stariji plan od zadnjeg primijenjenog se ne primjenjuje.
 //  • TYPENAUFSTELLUNG (Excel ili PDF s tekstom): parovi tip + proizvodni broj (GoSoft / PB) po etažama. Samo se pročita i spremi; proizvodne
 //    brojeve iz nje dodaje korisnik u detalju projekta (preglednik predlaže pod i stranicu za svaki tip).
+//  • NARUDŽBA (PDF B&O Prelog iz podmape "…Narudžb…" projekta): vidi kupaonice-narudzba.js — ERP sam upisuje narudžbu kupca.
 //  • Zaštita od zastarjelih prozora: retci isporuke koje je promijenio plan nose planVrijeme; spremanje iz prozora učitanog prije plana ne vraća
 //    stari datum (zadrziPlanskeDatume, poziva se iz ruta za spremanje projekta). Isto za rok projekta (planRok).
 const crypto = require("crypto");
 const XLSX = require("xlsx");
+const { procitajNarudzbuBO, izradiNarudzbu } = require("./kupaonice-narudzba");
 
 const greska = (status, poruka) => Object.assign(new Error(poruka), { httpStatus: status });
 const tekst = (v, max) => String(v ?? "").replace(/[\u0000-\u001F]/g, " ").trim().slice(0, max);
@@ -399,6 +401,8 @@ const SQL = {
   typenProjekta: "SELECT id, naziv, izvor, putanja, primljeno, primio, datum, stanje, poruka, podaci FROM kupaonice_datoteke WHERE vrsta = 'typen' AND projekt_id = $1 ORDER BY datum DESC, primljeno DESC LIMIT 20",
   typenSvi: "SELECT projekt_id, podaci FROM kupaonice_datoteke WHERE vrsta = 'typen' AND stanje = 'procitano' ORDER BY datum DESC, primljeno DESC",
   ponisti: "UPDATE kupaonice_datoteke SET stanje = 'ponisten', rezultat = $2 WHERE id = $1 AND stanje = 'primijenjen'",
+  ponovo: "UPDATE kupaonice_datoteke SET naziv = $2, putanja = $3, primljeno = now(), datum = $4, stanje = $5, poruka = $6, podaci = $7, rezultat = $8 WHERE id = $1",
+  narudzbeProjekta: "SELECT id, naziv, izvor, putanja, primljeno, primio, datum, stanje, poruka, rezultat FROM kupaonice_datoteke WHERE vrsta = 'narudzba' AND projekt_id = $1 AND stanje <> 'preskoceno' ORDER BY primljeno DESC LIMIT 30",
 };
 
 function registrirajPlanKupaonica(app, d) {
@@ -433,15 +437,17 @@ function registrirajPlanKupaonica(app, d) {
 
   // Obrada jedne datoteke (most ili ručno). Ista datoteka (sažetak sadržaja) se ne obrađuje dvaput.
   async function obradiDatoteku({ vrsta, naziv, projektId, putanja, izmijenjena, bajtovi, izvor, primio }) {
-    if (!["plan", "typen"].includes(vrsta)) throw greska(400, "Nepoznata vrsta datoteke.");
+    if (!["plan", "typen", "narudzba"].includes(vrsta)) throw greska(400, "Nepoznata vrsta datoteke.");
     if (!Buffer.isBuffer(bajtovi) || !bajtovi.length) throw greska(400, "Datoteka je prazna.");
     naziv = tekst(naziv, 200) || "(bez naziva)";
-    projektId = vrsta === "typen" ? String(projektId || "") : "";
-    if (vrsta === "typen" && !ID.test(projektId)) throw greska(400, "Nedostaje projekt za Typenaufstellung.");
+    projektId = vrsta === "plan" ? "" : String(projektId || "");
+    if (vrsta !== "plan" && !ID.test(projektId)) throw greska(400, vrsta === "typen" ? "Nedostaje projekt za Typenaufstellung." : "Nedostaje projekt za narudžbu.");
     const hash = crypto.createHash("sha256").update(bajtovi).digest("hex");
     // poništen plan može se ponovno učitati (ručno) — tada se primjenjuje kao novi
     const bio = (await pool.query(SQL.postoji, [vrsta, projektId, hash])).rows.find((r) => r.stanje !== "ponisten");
-    if (bio) return { id: bio.id, stanje: bio.stanje, poruka: bio.poruka, ponovljeno: true };
+    // narudžba s greškom (npr. normativ bez €/kg) obrađuje se ponovno kad je most opet pošalje — isti zapis se ažurira
+    if (bio && !(vrsta === "narudzba" && bio.stanje === "greska")) return { id: bio.id, stanje: bio.stanje, poruka: bio.poruka, ponovljeno: true };
+    if (vrsta === "narudzba") return obradiNarudzbu({ naziv, projektId, putanja, izmijenjena, bajtovi, izvor, primio, hash, bio });
     const id = uid(vrsta === "plan" ? "plk" : "typ");
     const datumDatoteke = /^\d{4}-\d{2}-\d{2}/.test(String(izmijenjena || "")) ? String(izmijenjena).slice(0, 10) : "";
     const spremi = (c, stanje, poruka, datum, podaci, rezultat) => c.query(SQL.unos, [id, vrsta, projektId, naziv, hash, izvor, tekst(putanja, 400), primio, datum, stanje, tekst(poruka, 2000), JSON.stringify(podaci ?? null), JSON.stringify(rezultat ?? null)]);
@@ -498,6 +504,50 @@ function registrirajPlanKupaonica(app, d) {
     } finally { client.release(); }
   }
 
+  // Narudžba kupca iz PDF-a (kupaonice-narudzba.js). Upis u app_data "narudzbe" u transakciji (zaključan ključ), uz provjeru broja.
+  async function obradiNarudzbu({ naziv, projektId, putanja, izmijenjena, bajtovi, izvor, primio, hash, bio }) {
+    const id = bio?.id || uid("nrp");
+    const datumDatoteke = /^\d{4}-\d{2}-\d{2}/.test(String(izmijenjena || "")) ? String(izmijenjena).slice(0, 10) : iso(new Date());
+    const spremi = (c, stanje, poruka, datum, podaci, rezultat) => (bio
+      ? c.query(SQL.ponovo, [id, naziv, tekst(putanja, 400), datum, stanje, tekst(poruka, 2000), JSON.stringify(podaci ?? null), JSON.stringify(rezultat ?? null)])
+      : c.query(SQL.unos, [id, "narudzba", projektId, naziv, hash, izvor, tekst(putanja, 400), primio, datum, stanje, tekst(poruka, 2000), JSON.stringify(podaci ?? null), JSON.stringify(rezultat ?? null)]));
+    if (!jePdf(bajtovi)) {
+      await spremi(pool, "preskoceno", "Nije PDF — preskočeno.", datumDatoteke, null, null);
+      return { id, stanje: "preskoceno", poruka: "Nije PDF — preskočeno." };
+    }
+    const procitano = procitajNarudzbuBO(await tekstPdfa(bajtovi));
+    const podaci = { broj: procitano.broj, datum: procitano.datum, datumIsporuke: procitano.datumIsporuke, rokPlacanja: procitano.rokPlacanja, ukupno: procitano.ukupno, stavki: procitano.stavke.length, greske: procitano.greske, upozorenja: procitano.upozorenja };
+    if (!procitano.jeNarudzba) {
+      const poruka = "Nije narudžbenica B&O Prelog — preskočeno.";
+      await spremi(pool, "preskoceno", poruka, datumDatoteke, null, null);
+      return { id, stanje: "preskoceno", poruka };
+    }
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const rn = await client.query("SELECT value FROM app_data WHERE key = 'narudzbe' FOR UPDATE");
+      const narudzbe = rn.rows[0]?.value || [];
+      const vrijednost = async (k) => (await client.query("SELECT value FROM app_data WHERE key = $1", [k])).rows[0]?.value;
+      const projekti = await vrijednost("projekti"), kupci = await vrijednost("kupci"), normativi = await vrijednost("normativi");
+      const projekt = (projekti || []).find((p) => p.id === projektId);
+      const kupac = (kupci || []).find((k) => k.id === projekt?.kupacId);
+      const vrijeme = new Date().toISOString();
+      const rez = izradiNarudzbu({ procitano, projekt, kupac, normativi, narudzbe, kodProjekta: kodProjekta(projekt), nazivDatoteke: naziv, vrijeme, uid });
+      const datum = procitano.datum || datumDatoteke;
+      const poruka = rez.upozorenja.length ? `${rez.poruka} ${rez.upozorenja.join(" ")}` : rez.poruka;
+      if (rez.stanje === "upisana") {
+        await client.query(`INSERT INTO app_data (key, value, updated_at) VALUES ('narudzbe', $1, now())
+          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify([...narudzbe, rez.narudzba])]);
+      }
+      await spremi(client, rez.stanje, poruka, datum, podaci, rez.narudzba ? { narudzbaId: rez.narudzba.id, broj: rez.narudzba.broj, vrijeme } : null);
+      await client.query("COMMIT");
+      return { id, stanje: rez.stanje, poruka, narudzbaId: rez.narudzba?.id };
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw e;
+    } finally { client.release(); }
+  }
+
   const ucitajTypenSve = async () => {
     const m = new Map();
     (await pool.query(SQL.typenSvi)).rows.forEach((r) => { if (!m.has(r.projekt_id)) m.set(r.projekt_id, r.podaci?.stavke || []); });
@@ -508,7 +558,10 @@ function registrirajPlanKupaonica(app, d) {
 
   // ---------------- Most (X-Most-Token)
   app.get("/api/most/kupaonice/projekti", mostAutentikacija, obradi(async (req, res) => {
-    const projekti = ((await ucitajKljuc("projekti")) || []).filter((p) => p.koristiNormativ && p.status !== "Arhiviran").map((p) => ({ id: p.id, sifra: p.sifra, naziv: p.naziv, mapa: p.mapa || "" }));
+    const kupci = (await ucitajKljuc("kupci")) || [];
+    const boPrelog = new Set(kupci.filter((k) => /b\s*&\s*o\s+prelog/i.test(String(k.naziv || ""))).map((k) => k.id));
+    // narudzbaIzPdfa: most traži PDF narudžbe u podmapi "…Narudžb…" samo za projekte kupca B&O Prelog (odluka 15.12.2026.)
+    const projekti = ((await ucitajKljuc("projekti")) || []).filter((p) => p.koristiNormativ && p.status !== "Arhiviran").map((p) => ({ id: p.id, sifra: p.sifra, naziv: p.naziv, mapa: p.mapa || "", narudzbaIzPdfa: boPrelog.has(p.kupacId) }));
     res.json({ projekti });
   }));
   app.put("/api/most/kupaonice/datoteka", mostAutentikacija, sirovo, obradi(async (req, res) => {
@@ -519,6 +572,7 @@ function registrirajPlanKupaonica(app, d) {
   app.put("/api/kupaonice/datoteka", autentikacija, sirovo, obradi(async (req, res) => {
     const pr = await prava(req);
     const q = izUpita(req.query);
+    if (q.vrsta === "narudzba") throw greska(400, "Narudžbu iz PDF-a učitava most iz mape projekta.");
     if (q.vrsta === "plan" ? !pr.uredjujePlan : !pr.mijenjaProjekte) throw greska(403, q.vrsta === "plan" ? "Plan učitava tko uređuje Isporuke kupaonica." : "Vaša pozicija nema ovlaštenje za mijenjanje projekata.");
     res.json(await obradiDatoteku({ ...q, putanja: "", bajtovi: req.body, izvor: "rucno", primio: await imeZaposlenika(req.zaposlenikId) }));
   }));
@@ -558,6 +612,10 @@ function registrirajPlanKupaonica(app, d) {
       await client.query("ROLLBACK").catch(() => {});
       throw e;
     } finally { client.release(); }
+  }));
+  app.get("/api/kupaonice/narudzbe-pdf/:projektId", autentikacija, obradi(async (req, res) => {
+    if (!(await prava(req)).citaProjekte) throw greska(403, "Vaša pozicija nema pristup projektima.");
+    res.json({ datoteke: (await pool.query(SQL.narudzbeProjekta, [String(req.params.projektId)])).rows });
   }));
   app.get("/api/kupaonice/typen/:projektId", autentikacija, obradi(async (req, res) => {
     if (!(await prava(req)).citaProjekte) throw greska(403, "Vaša pozicija nema pristup projektima.");

@@ -4,6 +4,9 @@
 //     A3 izlazi i obrađene kopije ("_A3", "tablice", "svjetlije", "ZA PRINT") i podmape (npr. "=OUT=") se ne šalju
 //   • Typenaufstellung: Excel/PDF u korijenu mape svakog aktivnog tipskog projekta (naziv sadrži "Typenaufstellung"/"Badtypen…" ili
 //     "Specifikacija … Fertigbäder")
+//   • narudžba kupca (samo projekti kupca B&O Prelog, oznaka narudzbaIzPdfa iz ERP-a): svaki PDF u podmapi prve razine čiji naziv sadrži
+//     "narud" ("01 Narudžba", "Narudžba", "Narudžbenica"); ERP prepoznaje narudžbenicu, ostalo preskače (backend/kupaonice-narudzba.js).
+//     Ako ERP vrati grešku (npr. normativ bez €/kg), ista datoteka se ponovno šalje nakon 30 min — ERP je tada ponovno obradi.
 //   • ista datoteka (veličina + vrijeme izmjene) šalje se jednom; ERP usto prepoznaje isti sadržaj. Greška se ponavlja nakon 30 min.
 //   • JEDINO PISANJE NA Z: (dogovor 10.12.2026.): u korijenu mape termina ostaje samo aktualni plan (najnoviji datum u nazivu — original
 //     kupca, A3 iz ERP-a i ostale izvedenice istog datuma); planske datoteke starijeg datuma premještaju se u "=OUT=". Ništa se ne prepisuje:
@@ -38,6 +41,13 @@ export function datotekePlana(korijeni, mapaTermina = ZADANA_MAPA_TERMINA) {
   return (korijeni || []).flatMap((k) => popis(path.join(k, mapaTermina), jePlan));
 }
 export const datotekeTypena = (mapaProjekta) => popis(mapaProjekta, jeTypen);
+export const jeMapaNarudzbe = (ime) => /narud/i.test(ime) && !/^=OUT=$/i.test(ime);
+export const jePdfNarudzbe = (ime) => /\.pdf$/i.test(ime) && !/^~\$/.test(ime);
+export function datotekeNarudzbi(mapaProjekta) {
+  let mape;
+  try { mape = fs.readdirSync(mapaProjekta, { withFileTypes: true }).filter((d) => d.isDirectory() && jeMapaNarudzbe(d.name)); } catch { return []; }
+  return mape.flatMap((d) => popis(path.join(mapaProjekta, d.name), jePdfNarudzbe));
+}
 
 // ---------------- stariji planovi → =OUT=
 export const MAPA_STARIH = "=OUT=";
@@ -97,7 +107,7 @@ const citajStanje = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8"))
 const novaIliPromijenjena = (stanje, d, sada) => {
   const s = stanje[d.putanja];
   if (!s || s.velicina !== d.velicina || s.izmijenjena !== d.izmijenjena) return true;
-  return !!s.greska && sada - (s.pokusaj || 0) >= PONOVI_NAKON;
+  return (!!s.greska || !!s.ponovi) && sada - (s.pokusaj || 0) >= PONOVI_NAKON;
 };
 
 // Jedan krug. posalji(ruta, bajtovi) šalje datoteku ERP-u (PUT, application/octet-stream) i vraća odgovor ERP-a.
@@ -116,8 +126,11 @@ export async function obradiKupaonice(api, posalji, okolina, log = () => {}, { d
       const q = new URLSearchParams({ ...upit, naziv: d.naziv, putanja: d.putanja.replace(/\\/g, "/"), izmijenjena: d.izmijenjena });
       const r = await posalji(`/api/most/kupaonice/datoteka?${q}`, fs.readFileSync(d.putanja));
       poslano++;
-      if (!r.ponovljeno) log(`${opis} ${d.naziv}: ${r.stanje} — ${r.poruka || ""}`);
-      stanje[d.putanja] = { velicina: d.velicina, izmijenjena: d.izmijenjena, stanje: r.stanje, id: r.id };
+      const staro = stanje[d.putanja];
+      // narudžba s greškom u ERP-u: ponovno slanje nakon 30 min; ista poruka se ne ispisuje ponovno
+      const ponovi = upit.vrsta === "narudzba" && r.stanje === "greska";
+      if (!r.ponovljeno && !(staro?.ponovi && staro.poruka === r.poruka)) log(`${opis} ${d.naziv}: ${r.stanje} — ${r.poruka || ""}`);
+      stanje[d.putanja] = { velicina: d.velicina, izmijenjena: d.izmijenjena, stanje: r.stanje, id: r.id, ...(ponovi ? { ponovi: true, pokusaj: sada, poruka: String(r.poruka || "").slice(0, 300) } : {}) };
     } catch (e) {
       if (!stanje[d.putanja]?.greska) log(`${opis} ${d.naziv}: slanje ERP-u nije uspjelo — ${e.message}`);
       stanje[d.putanja] = { velicina: d.velicina, izmijenjena: d.izmijenjena, greska: String(e.message).slice(0, 300), pokusaj: sada };
@@ -135,6 +148,7 @@ export async function obradiKupaonice(api, posalji, okolina, log = () => {}, { d
     let mapa;
     try { mapa = nadjiMapuProjekta(okolina.korijen, String(p.sifra || "").trim(), p.mapa || ""); } catch { continue; }
     for (const d of datotekeTypena(mapa)) await salji(d, { vrsta: "typen", projektId: p.id }, `Typenaufstellung ${p.sifra}:`);
+    if (p.narudzbaIzPdfa) for (const d of datotekeNarudzbi(mapa)) await salji(d, { vrsta: "narudzba", projektId: p.id }, `Narudžba ${p.sifra}:`);
   }
   if (promjena && datotekaStanja) {
     try { fs.writeFileSync(datotekaStanja, JSON.stringify(stanje, null, 1), "utf8"); } catch (e) { log(`Stanje kupaonica se ne može spremiti: ${e.message}`); }
