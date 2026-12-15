@@ -8,6 +8,7 @@ import { validirajXml } from "./validator.js";
 import { napraviPrikazPdf } from "./prikaz.js";
 import { provjeriKumulativ } from "./kumulativ.js";
 import { nadjiAnlagen } from "./anlagen.js";
+import { rechnungIzvozaZaXRechnung } from "./izvoz.js";
 
 // Broj računa kako ga korisnik upiše: "133-1-8" (kao u nazivu datoteke / mape Anlagen) ili "133 / 1 / 8" znači isto što i Konplastov "133/1/8".
 export const normalizirajBroj = (broj) => String(broj || "").trim().replace(/\s*[-/]\s*/g, "/");
@@ -79,9 +80,21 @@ export async function obradi(zadatak, okolina) {
   const racun = procitajKonplast(fs.readFileSync(odabran.putanja, "utf8"));
   const jeAkonto = racun.tip === "386";
   const kum = ucitajKumulativ([odabran.mapaRacuna, ...mapeRacuna.filter((m) => m !== odabran.mapaRacuna)].filter((m) => fs.existsSync(m)), zadatak.sifra, okolina);
+
+  // Obračun iz ERP-a za ovaj račun (broj narudžbe kupca, potvrda Bauleitunga, Aufmaß- i Abrechnungsblatt, kumulativ) — vidi backend/obracun.js. Ako ga
+  // nema ili ERP nije dostupan, XRechnung se izrađuje kao dosad, bez tih priloga.
+  let obracun = null;
+  if (okolina.dohvatiObracun) {
+    try {
+      obracun = await okolina.dohvatiObracun(zadatak.sifra, racun.broj);
+      if (!obracun) poruke.push(`U obračunu ERP-a nema fakturiranog lista s računom ${racun.broj} — XRechnung je bez Aufmaß/Abrechnung priloga.`);
+    } catch (e) { poruke.push(`Obračun iz ERP-a nije dohvaćen (${e.message}) — XRechnung je bez Aufmaß/Abrechnung priloga.`); }
+  }
   // A-Konto ne ide kroz kumulativ (nema odbitka); nakon valjanog XRechnunga upisuje se u kumulativ.json kao avans (vidi dolje).
-  const cfg = kum && !jeAkonto ? nizDoRacuna(kum.cfg, racun.broj) : null;
-  poruke.push(jeAkonto ? "Način: A-Konto (avansni račun, Vorauszahlungsrechnung 386)" : cfg ? "Način: Abschlag s kumulativom (kumulativ.json)" : "Način: običan račun (nema kumulativ.json)");
+  // Bez kumulativ.json uz račune vrijedi kumulativ iz ERP obračuna (avansi i prijašnji računi; novi projekti i Fakture-IZVOZ) — ništa se ne zapisuje.
+  const kumErp = !kum && !jeAkonto && obracun?.kumulativ?.racuni ? obracun.kumulativ : null;
+  const cfg = jeAkonto ? null : kum ? nizDoRacuna(kum.cfg, racun.broj) : kumErp ? nizDoRacuna(kumErp, racun.broj) : null;
+  poruke.push(jeAkonto ? "Način: A-Konto (avansni račun, Vorauszahlungsrechnung 386)" : kum ? "Način: Abschlag s kumulativom (kumulativ.json)" : kumErp ? "Način: Abschlag s kumulativom iz ERP obračuna" : "Način: običan račun (nema kumulativ.json)");
   // Zaštita: Abschlagsrechnung (stavka "... nach Abrechnungsblatt") bez kumulativ.json ne smije se spremiti kao običan račun — iznos za
   // platiti u XML-u (Konplast) nije onaj koji kupac plaća (odbitak avansa). U probnom načinu to je samo upozorenje.
   if (!cfg && !jeAkonto && racun.linije.some((l) => /abrechnungsblatt/i.test(l.naziv))) {
@@ -90,17 +103,23 @@ export async function obradi(zadatak, okolina) {
     poruke.push(`UPOZORENJE: ${upozorenje}`);
   }
 
-  // Obračun iz ERP-a za ovaj račun (broj narudžbe kupca, potvrda Bauleitunga, Aufmaß- i Abrechnungsblatt) — vidi backend/obracun.js. Ako ga nema
-  // ili ERP nije dostupan, XRechnung se izrađuje kao dosad, bez tih priloga.
-  let obracun = null;
-  if (okolina.dohvatiObracun) {
-    try {
-      obracun = await okolina.dohvatiObracun(zadatak.sifra, racun.broj);
-      if (!obracun) poruke.push(`U obračunu ERP-a nema fakturiranog lista s računom ${racun.broj} — XRechnung je bez Aufmaß/Abrechnung priloga.`);
-    } catch (e) { poruke.push(`Obračun iz ERP-a nije dohvaćen (${e.message}) — XRechnung je bez Aufmaß/Abrechnung priloga.`); }
-  }
   // Skenirani prilozi (otpremnice, CMR, Aufmaß) iz mape "Anlagen <broj>" uz račune.
-  const anl = nadjiAnlagen([odabran.mapaRacuna, ...mapeRacuna.filter((m) => m !== odabran.mapaRacuna)].filter(Boolean), racun.broj);
+  let anl = nadjiAnlagen([odabran.mapaRacuna, ...mapeRacuna.filter((m) => m !== odabran.mapaRacuna)].filter(Boolean), racun.broj);
+  // Račun izrađen u Financije → Fakture-IZVOZ: prilog je gotov Rechnung PDF (Rechnung + Aufmaß/Abrechnung + skenovi CMR-a i otpremnica,
+  // lib/izvoz.js) — umjesto pojedinačnih priloga obračuna i mape Anlagen, da kupac u XRechnungu dobije isto što i na papiru.
+  if (okolina.dohvatiIzvoz) {
+    let izvoz = null;
+    try { izvoz = await okolina.dohvatiIzvoz(zadatak.sifra, racun.broj); } catch (e) { poruke.push(`Fakture-IZVOZ nije provjeren (${e.message}).`); }
+    if (izvoz) {
+      const rp = rechnungIzvozaZaXRechnung([odabran.mapaRacuna, ...mapeRacuna.filter((m) => m !== odabran.mapaRacuna)].filter(Boolean), racun.broj);
+      if (rp) {
+        anl = { mapa: null, datoteke: [{ naziv: rp.naziv, mime: "application/pdf", bajtovi: rp.bajtovi }], poruke: [`Prilog: ${rp.naziv} (Rechnung iz Fakture-IZVOZ).`] };
+        if (obracun) obracun = { ...obracun, prilozi: [] };
+      } else {
+        poruke.push(`Račun ${racun.broj} je izrađen u Fakture-IZVOZ, ali u mapi računa još nema "Rechnung Nr. ${racun.broj.replace(/\//g, "-")}.pdf" — XRechnung je bez tog priloga (most ga sprema nakon "Izradi Rechnung").`);
+      }
+    }
+  }
   poruke.push(...anl.poruke);
   if (zadatak.schluss) poruke.push("Označeno kao Schlussrechnung — odbija se sav preostali avans.");
   const ishod = await izradi(racun, { prodavatelj: okolina.postavke.prodavatelj, eAdresa: zadatak.eAdresa, referenca: zadatak.referenca, sifra: zadatak.sifra, kumulativ: cfg, obracun, anlagen: anl.datoteke, schluss: !!zadatak.schluss });

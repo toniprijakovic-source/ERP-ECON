@@ -21,6 +21,7 @@ import { obradiDokumenteZ } from "./lib/dokumenti-z.js";
 import { obradiUlazneRacune, obradiOvjereneRacune, ZADANI_KORIJEN_KONPLASTA } from "./lib/ulazni-racuni.js";
 import { obradiIzlazneRacune } from "./lib/izlazni-racuni.js";
 import { obradiKupaonice } from "./lib/kupaonice.js";
+import { popisSkenova, spremiSken, izradiRechnung } from "./lib/izvoz.js";
 import { obradiKonplastDokumente } from "./lib/konplast-primke.js";
 
 const mapaMosta = path.dirname(fileURLToPath(import.meta.url));
@@ -108,7 +109,13 @@ async function dohvatiObracun(sifra, broj) {
   if (!r?.nadjeno) return null;
   const prilozi = [];
   for (const p of r.prilozi || []) prilozi.push({ ...p, bajtovi: await apiBajtovi(`/api/most/obracun/prilog/${encodeURIComponent(p.id)}`) });
-  return { auftragsNr: r.auftragsNr || "", list: r.list || {}, vorauszahlung: r.vorauszahlung || null, gesamtauftrag: Number(r.gesamtauftrag) || 0, prilozi };
+  return { auftragsNr: r.auftragsNr || "", list: r.list || {}, vorauszahlung: r.vorauszahlung || null, gesamtauftrag: Number(r.gesamtauftrag) || 0, prilozi, kumulativ: r.kumulativ || null };
+}
+
+// Je li račun izrađen u Fakture-IZVOZ (ERP) — tada XRechnung prilaže gotov Rechnung PDF iz mape računa (lib/izvoz.js).
+async function dohvatiIzvoz(sifra, broj) {
+  const r = await api("GET", `/api/most/izvoz/racun?sifra=${encodeURIComponent(sifra)}&broj=${encodeURIComponent(broj)}`);
+  return r?.nadjeno ? r : null;
 }
 
 async function obradiZadatak(z) {
@@ -120,7 +127,10 @@ async function obradiZadatak(z) {
       : vrsta === "kumulativ-spremi" ? await spremiKumulativ(z, okolina)
       : vrsta === "xrechnung-popis" ? await popisXRechnunga(z, okolina)
       : vrsta === "xrechnung-obrisi" ? await obrisiXRechnung(z, okolina)
-      : await obradi(z, { ...okolina, dohvatiObracun });
+      : vrsta === "izvoz-skenovi" ? await popisSkenova(z, okolina)
+      : vrsta === "izvoz-sken" ? await spremiSken(z, okolina, { apiBajtovi, api })
+      : vrsta === "izvoz-rechnung" ? await izradiRechnung(z, okolina, { apiBajtovi, dohvatiObracun })
+      : await obradi(z, { ...okolina, dohvatiObracun, dohvatiIzvoz });
   } catch (e) {
     if (!(e instanceof Greska)) console.error(e);
     rezultat = { status: "Greška", poruke: [e instanceof Greska ? e.message : `Neočekivana greška: ${e.message}`] };

@@ -45,9 +45,11 @@ import { jeAvans, vrijednostNarudzbe, stanjeAvansaProjekta, prijedlogOdbitka, op
 import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, napraviExcelRazduzenja, rokZakljucavanja, MJESECI as MJESECI_RAZDUZENJA } from "./razduzenje";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
-import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna, dostupniStatusi, ugovorenaVrijednost, noviAvans, iznosAvansa, postotakAvansa, zbrojAvansa, odbitakAvansa, prijasnjiAvansi } from "./obracunSituacija";
+import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna, dostupniStatusi, ugovorenaVrijednost, noviAvans, iznosAvansa, postotakAvansa, zbrojAvansa, odbitakAvansa, prijasnjiAvansi, zahlungsspezifikacija } from "./obracunSituacija";
 import { napraviPdfAkonto, nazivPdfAkonto } from "./pdfAkonto";
-import { napraviPdfObracuna, nazivDatotekePdfObracuna } from "./pdfObracuna";
+import { napraviPdfObracuna, nazivDatotekePdfObracuna, zaglavljeLista } from "./pdfObracuna";
+import { kandidati as kandidatiFaktureIzvoz, predloziKonplast as predloziKonplastIzvoza, konplastZaProjekt as konplastZaProjektIzvoz, zadnjiRechnungProjekta, zahlungsziel as zahlungszielIzvoza, danaZahlungsziel as danaZahlungszielIzvoza, oznakaDokumenta as oznakaDokumentaIzvoza, predlozeneOtpremnice as predlozeneOtpremniceIzvoza, isporukaRechnunga as isporukaRechnungaIzvoza, erstellt as erstelltIzvoza, brojAbschlaga as brojAbschlagaIzvoza, IZVOZ_POCETAK } from "./izvozRacuni";
+import { napraviPdfRechnunga, NAZIVI_POREZA as NAZIVI_POREZA_IZVOZ } from "./pdfRechnungIzvoz";
 import { tjedniPlana, legendaPlana, prijedlogIzTypena, noviIzPrijedloga } from "./planKupaonica";
 import { napraviPdfPlanaKupaonica, nazivPdfPlanaKupaonica } from "./pdfPlanKupaonica";
 import { odjeljciTransporta, sazetakUpitaTransporta, napraviPdfUpitaTransporta } from "./pdfUpitaTransporta";
@@ -2326,7 +2328,7 @@ const KARTICE_MODULA = {
   projekti: { kartice: [{ key: "projekti", naziv: "Projekti" }, { key: "kalendar", naziv: "Kalendar isporuka" }, { key: "potvrde", naziv: "Potvrde narudžbe" }, { key: "zavrseni", naziv: "Arhivirani projekti" }] },
   ponude: { kartice: [{ key: "ponude", naziv: "Ponude" }, { key: "laser", naziv: "Ponude - Laser" }] },
   otpremnice: { kartice: [{ key: "otpremnice", naziv: "Otpremnice" }, { key: "cmr", naziv: "CMR" }, { key: "statistika", naziv: "Statistika isporuka" }] },
-  fakturiranje: { kartice: [{ key: "fakture", naziv: "Fakture" }, { key: "podloge", naziv: "Podloge za fakturu" }, { key: "fakturirano", naziv: "Fakturirano po mjesecima" }, { key: "xrechnung", naziv: "XRechnung" }, { key: "nedovrsena", naziv: "Nedovršena proizvodnja" }, { key: "analiza", naziv: "Analiza projekata" }, { key: "produktivnost", naziv: "Produktivnost (kg/h)" }, { key: "projekcija", naziv: "Projekcija" }] },
+  fakturiranje: { kartice: [{ key: "fakture", naziv: "Fakture" }, { key: "podloge", naziv: "Podloge za fakturu" }, { key: "fakturirano", naziv: "Fakturirano po mjesecima" }, { key: "xrechnung", naziv: "XRechnung" }, { key: "izvoz", naziv: "Fakture-IZVOZ" }, { key: "nedovrsena", naziv: "Nedovršena proizvodnja" }, { key: "analiza", naziv: "Analiza projekata" }, { key: "produktivnost", naziv: "Produktivnost (kg/h)" }, { key: "projekcija", naziv: "Projekcija" }] },
   partneri: { kartice: [{ key: "kupci", naziv: "Kupci" }, { key: "dobavljaci", naziv: "Dobavljači" }] },
   // Skidanje sati radniku: POSEBNA dozvola, po zadanom ISKLJUČENA (zadano: false) — vidi smijeSkidatiSate i backend/korekcije-sati.js.
   evidencijasati: {
@@ -22153,6 +22155,354 @@ const kumUCfg = (k) => ({
   ],
   isporuka: { ulica: k.ulica, posta: k.posta, grad: k.grad, drzava: k.drzava },
 });
+// ---------- Financije → Fakture-IZVOZ ----------
+// Njemački Rechnung za inozemne kupce radi se ovdje umjesto u Wordu (odluke 15.12.2026.): rade ga kolegice iz knjigovodstva, broj i knjiženje ostaju
+// u Konplastu, uz račun uvijek idu potpisani skenovi CMR-a i otpremnica (mapa "<Fakture>\Otpremnice" projekta), Zahlungsziel je po kupcu.
+// Tijek: list obračuna potvrđen s Bauleitungom (ili podloga inozemnog kupca) → kolegica izda račun u Konplastu s iznosom koji ERP pokaže → most ga
+// donese u ERP → ovdje "Izradi Rechnung" (PDF str. 1–2 + fakturiranje lista) → most doda Aufmaß/Abrechnung i skenove i spremi na Z:
+// (ECON_Fakture-IZVOZ_<god> i mapa računa projekta) → "Kreiraj XRechnung". Poslužitelj: backend/fakture-izvoz.js; most: most/lib/izvoz.js.
+const izvozApi = async (metoda, ruta, tijelo) => {
+  const res = await fetch(`${API_URL}${ruta}`, { method: metoda, headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("erp_token")}` }, body: tijelo === undefined ? undefined : JSON.stringify(tijelo) });
+  const podaci = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, podaci };
+};
+const uBase64 = (bajtovi) => { let s = ""; const b = bajtovi instanceof Uint8Array ? bajtovi : new Uint8Array(bajtovi); for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
+// Ima li dokument sken među nazivima datoteka (isto pravilo kao most: naziv počinje oznakom, iza nje nema znamenke).
+const imaSken = (datoteke, oznaka) => (datoteke || []).some((d) => { const n = oznakaDokumentaIzvoza(String(d).replace(/\.[a-z]{3,4}$/i, "")); return n === oznaka || (n.startsWith(oznaka) && !/\d/.test(n[oznaka.length])); });
+const STATUS_ZADATKA_IZVOZA = { "Čeka": "Čeka most", Obrada: "Most radi…", Gotovo: "Spremljeno na Z:", "Greška": "Greška", Valjano: "Valjano", Nevaljano: "Nevaljano", Otkazano: "Otkazano" };
+
+function FaktureIzvozTab({ db, update, showToast, mozeMijenjati, mojId }) {
+  const [pregled, setPregled] = useState(null);
+  const [greska, setGreska] = useState("");
+  const [sStarijima, setSStarijima] = useState(false);
+  const [otvoren, setOtvoren] = useState(null); // { red, zamjena }
+  const [xr, setXr] = useState(null); // izrađeni Rechnung za XRechnung
+  const ucitaj = async () => {
+    try {
+      const r = await izvozApi("GET", "/api/izvoz/pregled");
+      if (!r.ok) { setGreska(r.podaci.error || "Fakture-IZVOZ se nije mogao učitati."); return; }
+      setPregled(r.podaci); setGreska("");
+    } catch { setGreska("Nema veze s poslužiteljem."); }
+  };
+  useEffect(() => { ucitaj(); }, []);
+  // Dok most radi na nečemu (ili je otvoren obrazac sa skenovima), stanje se osvježava svakih 5 s.
+  const radi = (pregled?.zadaci || []).some((z) => z.status === "Čeka" || z.status === "Obrada");
+  useEffect(() => { if (!radi && !otvoren) return undefined; const t = setInterval(ucitaj, 5000); return () => clearInterval(t); }, [radi, !!otvoren]);
+
+  const racuni = pregled?.racuni || [];
+  const kandidatiIzvoza = useMemo(() => (pregled ? kandidatiFaktureIzvoz({ obracuni: pregled.obracuni, projekti: db.projekti, kupci: db.kupci, podloge: db.podlogeZaFakturu, narudzbe: db.narudzbe, racuniIzvoza: racuni, sStarijima }) : []), [pregled, db.projekti, db.kupci, db.podlogeZaFakturu, db.narudzbe, sStarijima]);
+  const zadnjiZadatak = (filtar) => (pregled?.zadaci || []).filter(filtar).sort((a, b) => String(b.kreirano).localeCompare(String(a.kreirano)))[0] || null;
+  const projektPoId = (id) => db.projekti.find((p) => p.id === id);
+  // Iz izrađenog Rechnunga natrag u red (za ponovnu izradu): list obračuna ili podloga.
+  const redIzRacuna = (r) => {
+    const projekt = projektPoId(r.projektId);
+    if (!projekt) return null;
+    const kupac = db.kupci.find((k) => k.id === projekt.kupacId) || null;
+    if (r.vrsta === "obracun") {
+      const o = (pregled?.obracuni || []).find((x) => x.projektId === r.projektId);
+      const list = (o?.podaci?.listovi || []).find((l) => l.id === r.izvorId);
+      return o && list ? { kljuc: `obracun:${list.id}`, vrsta: "obracun", projekt, kupac, obracun: o, list, iznos: r.iznos, datum: list.datum } : null;
+    }
+    const pd = (db.podlogeZaFakturu || []).find((x) => x.id === r.izvorId);
+    return pd ? { kljuc: `podloga:${pd.id}`, vrsta: "podloga", projekt, kupac, podloga: pd, iznos: r.iznos, datum: pd.datum } : null;
+  };
+
+  if (greska) return <div className="card" style={{ padding: 16, color: "var(--rust)" }}>{greska}</div>;
+  if (!pregled) return <div className="card" style={{ padding: 16 }}>Učitavanje…</div>;
+  return (
+    <div>
+      <div className="card" style={{ padding: 14, marginBottom: 14 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <strong>Fakture-IZVOZ — njemački Rechnung i XRechnung</strong>
+          <span className="f-mono" style={{ fontSize: 11, padding: "2px 7px", border: "1px solid var(--line)", color: pregled.most?.povezan ? "var(--green)" : "var(--rust)" }}>{pregled.most?.povezan ? "MOST JE POVEZAN" : "MOST NIJE POVEZAN"}</span>
+        </div>
+        <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 6 }}>
+          1) Izdajte račun u Konplastu s iznosom iz stupca „Iznos za Konplast” (RN u napomeni). 2) Kad most donese račun u ERP (nekoliko minuta), kliknite „Rechnung”.
+          3) Most složi Rechnung s Aufmaß/Abrechnungom i potpisanim skenovima CMR-a i otpremnica (mapa <span className="f-mono">Fakture\Otpremnice</span> projekta) i spremi ga u <span className="f-mono">ECON_Fakture-IZVOZ</span> i u mapu računa projekta. 4) „XRechnung”.
+        </div>
+      </div>
+
+      <div className="card" style={{ padding: 14, marginBottom: 14 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+          <strong>Za fakturirati ({kandidatiIzvoza.length})</strong>
+          <label style={{ marginLeft: "auto", fontSize: 12, display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={sStarijima} onChange={(e) => setSStarijima(e.target.checked)} /> Prikaži i podloge prije {fmtDate(IZVOZ_POCETAK)}</label>
+        </div>
+        {!kandidatiIzvoza.length ? <EmptyState text="Nema potvrđenih obračunskih listova ni podloga inozemnih kupaca koji čekaju Rechnung." /> : (
+          <div style={{ overflowX: "auto" }}>
+            <table className="erp-table" style={{ width: "100%" }}>
+              <thead><tr><th>Projekt</th><th>Kupac</th><th>Što</th><th>Datum</th><th style={{ textAlign: "right" }}>Iznos za Konplast</th><th>Račun iz Konplasta</th><th></th></tr></thead>
+              <tbody>
+                {kandidatiIzvoza.map((red) => {
+                  const prijedlog = predloziKonplastIzvoza(pregled.konplast, red.projekt, red.iznos, racuni);
+                  return (
+                    <tr key={red.kljuc}>
+                      <td><span className="f-mono">{red.projekt.sifra}</span> <span style={{ color: "var(--ink-soft)" }}>{red.projekt.naziv}</span></td>
+                      <td>{red.kupac?.naziv || "—"}</td>
+                      <td>{red.opis}</td>
+                      <td>{fmtDate(red.datum)}</td>
+                      <td className="f-mono" style={{ textAlign: "right", whiteSpace: "nowrap" }}>{fmtCurDec(red.iznos)} <Btn size="sm" icon={Copy} title="Kopiraj iznos za Konplast" onClick={() => { navigator.clipboard?.writeText(String(red.iznos.toFixed(2)).replace(".", ",")); showToast("Iznos kopiran."); }} /></td>
+                      <td>{prijedlog ? <span className="f-mono" style={{ color: "var(--green)" }}>{prijedlog.broj} · {fmtDate(prijedlog.datum)}</span> : <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>čeka račun iz Konplasta</span>}</td>
+                      <td><Btn size="sm" variant="primary" icon={FileText} disabled={!mozeMijenjati} title={mozeMijenjati ? "" : "Nemate ovlaštenje za izradu računa."} onClick={() => setOtvoren({ red, zamjena: null })}>Rechnung</Btn></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="card" style={{ padding: 14 }}>
+        <strong>Izrađeni Rechnungi ({racuni.length})</strong>
+        {!racuni.length ? <EmptyState text="Još nema Rechnunga izrađenih u ERP-u." /> : (
+          <div style={{ overflowX: "auto", marginTop: 8 }}>
+            <table className="erp-table" style={{ width: "100%" }}>
+              <thead><tr><th>Račun</th><th>Projekt</th><th>Datum</th><th style={{ textAlign: "right" }}>Iznos</th><th>Rechnung na Z:</th><th>XRechnung</th><th></th></tr></thead>
+              <tbody>
+                {racuni.slice(0, 80).map((r) => {
+                  const p = projektPoId(r.projektId);
+                  const zr = zadnjiZadatak((z) => z.vrsta === "izvoz-rechnung" && z.izvozId === r.id);
+                  const zx = zadnjiZadatak((z) => z.vrsta === "xrechnung" && z.racunBroj === r.broj && z.projektId === r.projektId);
+                  const nedostaje = zr?.rezultat?.nedostaje || [];
+                  return (
+                    <tr key={r.id}>
+                      <td className="f-mono">{r.broj}<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{r.podaci?.naslov || (r.vrsta === "podloga" ? r.podaci?.podlogaBroj : "")}</div></td>
+                      <td><span className="f-mono">{p?.sifra || "—"}</span> <span style={{ color: "var(--ink-soft)" }}>{p?.naziv || ""}</span></td>
+                      <td>{fmtDate(r.datum)}</td>
+                      <td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(r.iznos)}</td>
+                      <td style={{ fontSize: 12 }}>
+                        {zr ? <span style={{ color: zr.status === "Greška" ? "var(--rust)" : zr.status === "Gotovo" ? "var(--green)" : "var(--ink-soft)" }}>{STATUS_ZADATKA_IZVOZA[zr.status] || zr.status}</span> : "—"}
+                        {nedostaje.length > 0 && <div style={{ color: "var(--rust)" }}><AlertTriangle size={12} style={{ verticalAlign: "-2px" }} /> bez skena: {nedostaje.join(", ")}</div>}
+                        {zr?.status === "Greška" && <div style={{ color: "var(--rust)" }}>{(zr.rezultat?.poruke || []).join(" ")}</div>}
+                      </td>
+                      <td style={{ fontSize: 12 }}>{zx ? <span style={{ color: ["Valjano"].includes(zx.status) ? "var(--green)" : ["Greška", "Nevaljano"].includes(zx.status) ? "var(--rust)" : "var(--ink-soft)" }} title={(zx.rezultat?.poruke || []).join("\n")}>{STATUS_ZADATKA_IZVOZA[zx.status] || zx.status}</span> : "—"}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        <Btn size="sm" icon={Eye} title="Rechnung (str. 1–2) iz ERP-a" onClick={async () => {
+                          const res = await fetch(`${API_URL}/api/izvoz/racun/${encodeURIComponent(r.id)}/pdf`, { headers: { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } });
+                          if (!res.ok) { showToast("PDF se nije mogao otvoriti."); return; }
+                          window.open(URL.createObjectURL(await res.blob()), "_blank");
+                        }} />
+                        <Btn size="sm" icon={FileText} disabled={!mozeMijenjati} title="Ponovno izradi (npr. nakon učitavanja skena)" onClick={() => { const red = redIzRacuna(r); if (!red) { showToast("List obračuna ili podloga više ne postoji."); return; } setOtvoren({ red, zamjena: r }); }}>Ponovno</Btn>
+                        <Btn size="sm" variant="primary" icon={Receipt} disabled={!mozeMijenjati || zr?.status !== "Gotovo"} title={zr?.status !== "Gotovo" ? "Pričekajte da most spremi Rechnung na Z:." : "Kreiraj XRechnung iz ovog računa"} onClick={() => setXr(r)}>XRechnung</Btn>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {otvoren && <RechnungIzvozModal red={otvoren.red} zamjena={otvoren.zamjena} pregled={pregled} db={db} mojId={mojId} showToast={showToast} onOsvjezi={ucitaj} onClose={() => setOtvoren(null)} onSpremljeno={() => { setOtvoren(null); ucitaj(); }} />}
+      {xr && <XRechnungIzvozModal racun={xr} db={db} update={update} showToast={showToast} onClose={() => setXr(null)} onPoslano={() => { setXr(null); ucitaj(); }} />}
+    </div>
+  );
+}
+
+function RechnungIzvozModal({ red, zamjena, pregled, db, mojId, showToast, onOsvjezi, onClose, onSpremljeno }) {
+  const { projekt, kupac, vrsta } = red;
+  const ob = red.obracun?.podaci || null;
+  const list = red.list || null;
+  const podloga = red.podloga || null;
+  const racuniIzvoza = pregled.racuni || [];
+  const ja = (db.zaposlenici || []).find((z) => z.id === mojId);
+  const imeJa = ja ? `${ja.ime} ${ja.prezime}` : "";
+  const zadnji = zadnjiRechnungProjekta(racuniIzvoza.filter((r) => r.id !== zamjena?.id), projekt.id);
+  const izracun = vrsta === "obracun" ? izracunLista(ob, list) : null;
+  const iznosErp = zamjena ? zamjena.iznos : red.iznos;
+  const opcije = konplastZaProjektIzvoz(pregled.konplast, projekt, iznosErp);
+  const prijedlog = zamjena ? { broj: zamjena.broj, datum: zamjena.datum, neto: zamjena.iznos } : predloziKonplastIzvoza(pregled.konplast, projekt, iznosErp, racuniIzvoza);
+  const [konplast, setKonplast] = useState({ broj: prijedlog?.broj || "", datum: prijedlog?.datum || todayISO(), iznos: String(prijedlog ? prijedlog.neto : iznosErp) });
+  const izKonplasta = opcije.find((o) => o.broj === konplast.broj) || null;
+  const zaglavljeLeistung = (ob?.zaglavlje || []).find((z) => /leistung|gewerk/i.test(z.oznaka || ""))?.tekst || "";
+  const prethodni = zamjena?.podaci || {};
+  const [opisStavke, setOpisStavke] = useState(prethodni.opisStavke || izKonplasta?.stavke?.[0]?.naziv || `${zaglavljeLeistung || "Leistung"} nach Abrechnungsblatt`);
+  const [porez, setPorez] = useState(prethodni.porez || zadnji?.podaci?.porez || "lieferung");
+  const [zahlungszielDatum, setZahlungszielDatum] = useState(prethodni.zahlungsziel || zahlungszielIzvoza(konplast.datum, kupac));
+  const [ziljRucno, setZiljRucno] = useState(!!prethodni.zahlungsziel);
+  useEffect(() => { if (!ziljRucno) setZahlungszielDatum(zahlungszielIzvoza(konplast.datum, kupac)); }, [konplast.datum]);
+  // Otpremnice projekta (kupcu) — predložene su kvačicom; ponovna izrada kreće od dokumenata prethodne izrade.
+  const otpremniceProjekta = (db.otpremnice || []).filter((o) => o.projektId === projekt.id && o.vrsta !== "kooperant").sort((a, b) => String(b.datum).localeCompare(String(a.datum)));
+  const [odabrane, setOdabrane] = useState(() => {
+    if (zamjena) { const oz = new Set((prethodni.dokumenti || []).map((d) => d.oznaka)); return otpremniceProjekta.filter((o) => oz.has(oznakaDokumentaIzvoza(o.broj))).map((o) => o.id); }
+    return predlozeneOtpremniceIzvoza({ vrsta, projekt, obracun: ob, list, podloga, otpremnice: db.otpremnice, racuniIzvoza });
+  });
+  const isp = useMemo(() => isporukaRechnungaIzvoza({ odabrane, otpremnice: db.otpremnice, cmr: db.cmr, dobavljaci: db.dobavljaci, projekt, tezina: (o) => tezinaOtpremnice(o, db).ukupno }), [odabrane, db.otpremnice, db.cmr]);
+  const [isporuka, setIsporuka] = useState(null); // ručne izmjene polja isporuke (inače iz odabranih otpremnica)
+  const ispPolja = { lieferparitaet: isporuka?.lieferparitaet ?? (prethodni.lieferparitaet || isp.lieferparitaet), brutto: isporuka?.brutto ?? isp.brutto, lkw: isporuka?.lkw ?? isp.lkw, fahrer: isporuka?.fahrer ?? isp.fahrer, lieferdaten: isporuka?.lieferdaten ?? isp.lieferdaten };
+  const lieferdatum = vrsta === "obracun" ? list.datum : isp.lieferdatum || podloga?.datum || "";
+  const [sprema, setSprema] = useState(false);
+  const [ucitava, setUcitava] = useState("");
+
+  // Skenovi: popis iz mape projekta (most) + učitani koji čekaju most. Pri otvaranju se traži svjež popis.
+  useEffect(() => { izvozApi("POST", "/api/izvoz/skenovi", { projektId: projekt.id }).then(() => onOsvjezi()).catch(() => {}); }, []);
+  const zadnjiPopis = (pregled.zadaci || []).filter((z) => z.projektId === projekt.id && Array.isArray(z.rezultat?.skenovi)).sort((a, b) => String(b.zavrseno || b.kreirano).localeCompare(String(a.zavrseno || a.kreirano)))[0];
+  const popisCeka = (pregled.zadaci || []).some((z) => z.projektId === projekt.id && z.vrsta === "izvoz-skenovi" && ["Čeka", "Obrada"].includes(z.status));
+  const naCekanju = new Set((pregled.skenoviNaCekanju || []).filter((s) => s.projektId === projekt.id).map((s) => s.oznaka));
+  const stanjeSkena = (oznaka) => (naCekanju.has(oznaka) ? "ceka" : imaSken(zadnjiPopis?.rezultat?.skenovi, oznaka) ? "ima" : zadnjiPopis ? "nema" : "nepoznato");
+  const ucitajSken = async (broj, datoteka) => {
+    if (!datoteka) return;
+    setUcitava(broj);
+    try {
+      const res = await fetch(`${API_URL}/api/izvoz/sken?projekt=${encodeURIComponent(projekt.id)}&broj=${encodeURIComponent(broj)}`, { method: "PUT", headers: { "Content-Type": "application/octet-stream", Authorization: `Bearer ${localStorage.getItem("erp_token")}` }, body: datoteka });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { showToast(j.error || "Sken nije učitan."); return; }
+      showToast(`Sken ${j.oznaka} učitan — most ga sprema u mapu projekta.`);
+      onOsvjezi();
+    } catch { showToast("Sken nije učitan — provjerite internetsku vezu."); } finally { setUcitava(""); }
+  };
+
+  const iznos = Number(String(konplast.iznos).replace(",", ".")) || 0;
+  const zahlung = vrsta === "obracun" ? zahlungsspezifikacija(ob, list, iznos || iznosErp) : null;
+  const podaciPdf = async () => ({
+    broj: konplast.broj.trim(), datum: konplast.datum, lieferdatum, zahlungsziel: zahlungszielDatum, erstellt: erstelltIzvoza(imeJa), durch: imeJa,
+    naslov: vrsta === "obracun" ? (list.konacni ? "Schlussrechnung" : `${brojAbschlagaIzvoza(ob, list)}. Abschlagsrechnung`) : "", schluss: vrsta === "obracun" && !!list.konacni,
+    kupac: { naziv: kupac?.naziv || "", adresa: kupac?.adresa || "", vatId: kupac?.oib || "" },
+    zaglavlje: vrsta === "obracun" ? zaglavljeLista(ob, list) : [{ oznaka: "BV:", tekst: projekt.naziv || "" }, ...(podloga?.narudzbaId ? [{ oznaka: "Bestellung Nr.:", tekst: (db.narudzbe || []).find((n) => n.id === podloga.narudzbaId)?.broj || "" }] : [])],
+    sifra: projekt.sifra,
+    stavke: vrsta === "obracun"
+      ? [{ pozicija: 1, opis: opisStavke, jm: "Kpl", kolicina: 1, cijena: izracun.ukupno, iznos: izracun.ukupno }]
+      : (podloga.stavke || []).map((s, i) => ({ pozicija: i + 1, opis: [s.sifra, s.naziv].filter(Boolean).join(" — "), jm: s.jm || "Stk", kolicina: s.kolicina, cijena: s.cijena, iznos: s.ukupno ?? (Number(s.kolicina) || 0) * (Number(s.cijena) || 0) })),
+    zbroj: vrsta === "obracun" ? { summeNetto: izracun.ukupno, bisJetzt: izracun.prethodno, endbetrag: iznos || iznosErp } : { summeNetto: podloga.zbroj, vorkasse: podloga.vorkasa, endbetrag: iznos || podloga.zaPlatiti || podloga.zbroj },
+    porez, isporuka: ispPolja, zahlung, opisZahlung: zaglavljeLeistung || "Leistung", tvrtka: db.postavkeTvrtke || {}, logo: await ucitajLogoZaPdf(),
+  });
+  const pregledPdf = async () => {
+    try { const b = await napraviPdfRechnunga(await podaciPdf()); window.open(URL.createObjectURL(new Blob([b], { type: "application/pdf" })), "_blank"); } catch (e) { showToast(`PDF nije izrađen: ${e.message || e}`); }
+  };
+  const brojOk = /^\d{1,6}(\/\d{1,6}){1,3}$/.test(konplast.broj.trim());
+  const razlika = iznos && Math.abs(iznos - iznosErp) >= 0.05;
+  const bezSkena = isp.dokumenti.filter((d) => stanjeSkena(d.oznaka) === "nema");
+  const razlog = !brojOk ? "Upišite broj računa iz Konplasta (npr. 138/1/8)." : !konplast.datum ? "Upišite datum računa." : !iznos ? "Upišite iznos računa iz Konplasta." : !isp.dokumenti.length && vrsta === "podloga" ? "Odaberite otpremnice." : "";
+  const izradi = async () => {
+    if (razlog) { showToast(razlog); return; }
+    if (razlika && !window.confirm(`Iznos računa iz Konplasta (${fmtCurDec(iznos)}) razlikuje se od ERP-a (${fmtCurDec(iznosErp)}). Izraditi Rechnung s iznosom iz Konplasta?`)) return;
+    if (bezSkena.length && !window.confirm(`Nema potpisanog skena za: ${bezSkena.map((d) => d.broj).join(", ")}. Rechnung će biti bez njih (može se kasnije ponovno izraditi). Nastaviti?`)) return;
+    setSprema(true);
+    try {
+      const p = await podaciPdf();
+      const pdf = await napraviPdfRechnunga(p);
+      const tijelo = {
+        projektId: projekt.id, vrsta, izvorId: vrsta === "obracun" ? list.id : podloga.id, zamijeni: !!zamjena,
+        konplast: { broj: p.broj, datum: konplast.datum, iznos }, pdf: uBase64(pdf),
+        podaci: { dokumenti: isp.dokumenti.map((d) => ({ vrsta: d.vrsta, broj: d.broj })), zahlungsziel: zahlungszielDatum, lieferdatum, erstellt: p.erstellt, durch: imeJa, naslov: p.naslov, opisStavke, porez, ...ispPolja, schluss: p.schluss, zaPlatiti: zahlung ? zahlung.zaPlatiti : iznos, listRb: list?.rb || 0, podlogaBroj: podloga?.broj || "" },
+      };
+      if (vrsta === "obracun" && list.status !== "fakturirano") {
+        const r = promijeniStatusLista(ob, list, "fakturirano", { racunBroj: p.broj, racunDatum: konplast.datum, racunIznos: iznos });
+        if (r.greska) { showToast(r.greska, 9000); return; }
+        const noviDok = { ...ob, listovi: ob.listovi.map((l) => (l.id === list.id ? r.list : l)) };
+        const tv = db.postavkeTvrtke || {};
+        tijelo.obracun = { podaci: noviDok, verzija: red.obracun.verzija };
+        tijelo.aufmass = uBase64(await napraviPdfObracuna({ vrsta: "aufmass", obracun: noviDok, list: r.list, tvrtka: tv, projekt }));
+        tijelo.abrechnung = uBase64(await napraviPdfObracuna({ vrsta: "abrechnung", obracun: noviDok, list: r.list, tvrtka: tv, projekt }));
+        tijelo.nazivAufmass = nazivDatotekePdfObracuna("aufmass", r.list, projekt);
+        tijelo.nazivAbrechnung = nazivDatotekePdfObracuna("abrechnung", r.list, projekt);
+      }
+      const r = await izvozApi("POST", "/api/izvoz/rechnung", tijelo);
+      if (!r.ok) { showToast(r.podaci.error || "Rechnung nije spremljen.", 9000); onOsvjezi(); return; }
+      showToast(`Rechnung ${p.broj} je spremljen — most ga slaže sa skenovima i sprema na Z:.`);
+      onSpremljeno();
+    } catch (e) { showToast(`Rechnung nije izrađen: ${e.message || e}`, 9000); } finally { setSprema(false); }
+  };
+  const inp = { className: "input", style: { padding: "4px 6px", fontSize: 12.5 } };
+  const oznakaStanja = { ima: <span style={{ color: "var(--green)" }}><CheckCircle2 size={13} style={{ verticalAlign: "-2px" }} /> sken</span>, ceka: <span style={{ color: "var(--steel)" }}>učitan, čeka most</span>, nema: <span style={{ color: "var(--rust)" }}><AlertTriangle size={13} style={{ verticalAlign: "-2px" }} /> nema skena</span>, nepoznato: <span style={{ color: "var(--ink-faint)" }}>{popisCeka ? "provjera…" : "—"}</span> };
+  const redDokumenta = (d) => (
+    <div key={d.oznaka} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, padding: "2px 0" }}>
+      <span className="f-mono" style={{ minWidth: 150 }}>{d.broj}</span>
+      <span style={{ minWidth: 120 }}>{oznakaStanja[stanjeSkena(d.oznaka)]}</span>
+      <label className="btn btn-ghost btn-sm" style={{ cursor: "pointer" }} title="Učitaj potpisani sken (PDF, JPG ili PNG)">
+        <Upload size={13} /> {ucitava === d.broj ? "Učitavanje…" : "Učitaj sken"}
+        <input type="file" accept=".pdf,.jpg,.jpeg,.png" style={{ display: "none" }} onChange={(e) => { ucitajSken(d.broj, e.target.files?.[0]); e.target.value = ""; }} />
+      </label>
+    </div>
+  );
+  return (
+    <Modal wide maxSirina={1100} title={`Rechnung — ${projekt.sifra} ${red.opis || ""}${zamjena ? ` (ponovna izrada ${zamjena.broj})` : ""}`} onClose={onClose}
+      footer={<><Btn onClick={onClose}>Odustani</Btn><Btn icon={Eye} onClick={pregledPdf}>Pregled PDF</Btn><Btn variant="primary" icon={FileText} disabled={sprema} title={razlog} onClick={izradi}>{sprema ? "Spremanje…" : zamjena ? "Ponovno izradi Rechnung" : "Izradi Rechnung"}</Btn></>}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+        <Field label="Račun iz Konplasta">
+          {zamjena ? <div className="f-mono">{zamjena.broj}</div> : (
+            <select className="input" value={izKonplasta ? konplast.broj : ""} onChange={(e) => { const o = opcije.find((x) => x.broj === e.target.value); setKonplast(o ? { broj: o.broj, datum: o.datum, iznos: String(o.neto) } : { ...konplast, broj: "" }); if (o?.stavke?.[0]?.naziv && vrsta === "obracun") setOpisStavke(o.stavke[0].naziv); }}>
+              <option value="">— upiši ručno —</option>
+              {opcije.map((o) => <option key={o.broj} value={o.broj}>{o.broj} · {fmtDate(o.datum)} · {fmtCurDec(o.neto)}{o.odgovara ? " ✓" : ""}{racuniIzvoza.some((r) => r.broj === o.broj) ? " (ima Rechnung)" : ""}</option>)}
+            </select>
+          )}
+          {!zamjena && !izKonplasta && <input {...inp} style={{ ...inp.style, marginTop: 4 }} placeholder="npr. 138/1/8" value={konplast.broj} onChange={(e) => setKonplast({ ...konplast, broj: e.target.value })} />}
+          {!opcije.length && !zamjena && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Most još nije donio račun za {projekt.sifra} — izdajte ga u Konplastu (RN u napomeni) ili upišite ručno.</div>}
+        </Field>
+        <Field label="Datum računa"><input {...inp} type="date" value={konplast.datum} disabled={!!izKonplasta || !!zamjena} onChange={(e) => setKonplast({ ...konplast, datum: e.target.value })} /></Field>
+        <Field label="Iznos računa (€, neto)">
+          <input {...inp} className="input f-mono" value={konplast.iznos} disabled={!!izKonplasta || !!zamjena} onChange={(e) => setKonplast({ ...konplast, iznos: e.target.value })} />
+          <div style={{ fontSize: 11.5, marginTop: 3, color: razlika ? "var(--rust)" : "var(--ink-faint)" }}>ERP: {fmtCurDec(iznosErp)}{razlika ? " — razlikuje se od Konplasta!" : ""}</div>
+        </Field>
+        <Field label={`Zahlungsziel (${danaZahlungszielIzvoza(kupac)} dana kod kupca)`}><input {...inp} type="date" value={zahlungszielDatum} onChange={(e) => { setZahlungszielDatum(e.target.value); setZiljRucno(true); }} /></Field>
+        <Field label="PDV napomena">
+          <select className="input" value={porez} onChange={(e) => setPorez(e.target.value)}>{Object.entries(NAZIVI_POREZA_IZVOZ).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        </Field>
+        {vrsta === "obracun" && <Field label="Opis stavke na računu"><input {...inp} value={opisStavke} onChange={(e) => setOpisStavke(e.target.value)} /></Field>}
+      </div>
+      {vrsta === "obracun" && (
+        <div style={{ fontSize: 12.5, margin: "10px 0", color: "var(--ink-soft)" }}>
+          {list.konacni ? "Schlussrechnung" : `${brojAbschlagaIzvoza(ob, list)}. Abschlagsrechnung`} · Summe Netto <span className="f-mono">{fmtCurDec(izracun.ukupno)}</span> · bis jetzt <span className="f-mono">{fmtCurDec(izracun.prethodno)}</span> · Endbetrag <span className="f-mono">{fmtCurDec(iznos || iznosErp)}</span>
+          {zahlung && <> · <strong>Rest zu Zahlen <span className="f-mono">{fmtCurDec(zahlung.rest)}</span></strong> (avans odbijen <span className="f-mono">{fmtCurDec(zahlung.odbitak)}</span>)</>}
+          {!list.potvrdio && list.status !== "fakturirano" && <div style={{ color: "var(--rust)" }}>List nema upisanu potvrdu Bauleitunga.</div>}
+        </div>
+      )}
+
+      <div className="label" style={{ marginTop: 12 }}>Otpremnice uz račun (uz svaku ide i njezin CMR) — potpisani skenovi</div>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(260px, 1fr) minmax(320px, 1.4fr)", gap: 14 }}>
+        <div style={{ maxHeight: 260, overflowY: "auto", border: "1px solid var(--line)", padding: 6 }}>
+          {!otpremniceProjekta.length && <div style={{ fontSize: 12, color: "var(--ink-faint)" }}>Projekt nema otpremnica kupcu.</div>}
+          {otpremniceProjekta.map((o) => (
+            <label key={o.id} style={{ display: "flex", gap: 6, fontSize: 12.5, alignItems: "center", padding: "1px 0" }}>
+              <input type="checkbox" checked={odabrane.includes(o.id)} onChange={(e) => setOdabrane((x) => (e.target.checked ? [...x, o.id] : x.filter((y) => y !== o.id)))} />
+              <span className="f-mono">{o.broj}</span> <span style={{ color: "var(--ink-faint)" }}>{fmtDate(o.datum)}</span>
+            </label>
+          ))}
+        </div>
+        <div>
+          {!isp.dokumenti.length ? <div style={{ fontSize: 12, color: "var(--ink-faint)" }}>Nijedna otpremnica nije odabrana.</div> : isp.dokumenti.map(redDokumenta)}
+          <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 6 }}>Skenovi su u mapi <span className="f-mono">{zadnjiPopis?.rezultat?.mapaSkenova || "Fakture\\Otpremnice"}</span> projekta (naziv počinje brojem dokumenta, npr. OTP-30-11-2-26.pdf). Može se i skenirati ravno u tu mapu.</div>
+        </div>
+      </div>
+
+      <div className="label" style={{ marginTop: 12 }}>Isporuka (na računu)</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
+        {[["lieferparitaet", "Lieferparität"], ["brutto", "Brutto"], ["lkw", "LKW - Nr"], ["fahrer", "Fahrer"], ["lieferdaten", "Lieferdaten"]].map(([k, n]) => (
+          <Field key={k} label={n}><input {...inp} value={ispPolja[k]} onChange={(e) => setIsporuka({ ...(isporuka || {}), [k]: e.target.value })} /></Field>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+function XRechnungIzvozModal({ racun, db, update, showToast, onClose, onPoslano }) {
+  const postavke = db.xrechnungPostavke || {};
+  const projekt = db.projekti.find((p) => p.id === racun.projektId);
+  const kupcevo = projekt ? db.projekti.filter((q) => q.kupacId === projekt.kupacId && postavke[q.id]?.eAdresa).map((q) => postavke[q.id])[0] : null;
+  const [eAdresa, setEAdresa] = useState(postavke[racun.projektId]?.eAdresa || kupcevo?.eAdresa || "");
+  const [referenca, setReferenca] = useState(postavke[racun.projektId]?.referenca || kupcevo?.referenca || "");
+  const [salje, setSalje] = useState(false);
+  const posalji = async () => {
+    if (!EMAIL_RE.test(eAdresa.trim())) { showToast("Upišite ispravnu e-adresu kupca za račune."); return; }
+    setSalje(true);
+    try {
+      const r = await izvozApi("POST", "/api/izvoz/xrechnung", { izvozId: racun.id, eAdresa: eAdresa.trim(), referenca: referenca.trim() });
+      if (!r.ok) { showToast(r.podaci.error || "XRechnung zadatak nije poslan."); return; }
+      if (postavke[racun.projektId]?.eAdresa !== eAdresa.trim() || (postavke[racun.projektId]?.referenca || "") !== referenca.trim()) update("xrechnungPostavke", { ...postavke, [racun.projektId]: { eAdresa: eAdresa.trim(), referenca: referenca.trim() } });
+      showToast("XRechnung zadatak je poslan mostu — rezultat je u stupcu XRechnung i u kartici XRechnung projekta.");
+      onPoslano();
+    } catch { showToast("Nema veze s poslužiteljem."); } finally { setSalje(false); }
+  };
+  return (
+    <Modal title={`XRechnung — račun ${racun.broj}${projekt ? ` (${projekt.sifra})` : ""}`} onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Receipt} disabled={salje} onClick={posalji}>{salje ? "Slanje…" : "Kreiraj XRechnung"}</Btn></>}>
+      <Field label="E-adresa kupca za račune"><input className="input" value={eAdresa} onChange={(e) => setEAdresa(e.target.value)} placeholder="npr. rechnung@kupac.de" /></Field>
+      <Field label="Referenca kupca (Käuferreferenz, neobavezno)"><input className="input" value={referenca} onChange={(e) => setReferenca(e.target.value)} placeholder="prazno = broj projekta s računa" /></Field>
+      <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>Most napravi XRechnung iz računa {racun.broj} u Konplastu, s kumulativom iz ERP obračuna{racun.podaci?.schluss ? " (Schlussrechnung)" : ""} i gotovim Rechnung PDF-om kao prilogom, službeno ga provjeri i spremi uz račune projekta. Kupcu se ne šalje automatski.</div>
+    </Modal>
+  );
+}
+
 function XRechnungTab({ db, update, showToast, mozeMijenjati }) {
   const postavke = db.xrechnungPostavke || {};
   const [projektId, setProjektId] = useState("");
@@ -22866,6 +23216,7 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
   const mozeProduktivnost = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "produktivnost").izmjene;
   const mozeProjekciju = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "projekcija").izmjene;
   const mozeXrechnung = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "xrechnung").izmjene;
+  const mozeIzvoz = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "izvoz").izmjene;
   const [analiza, setAnaliza] = useState(null); // završeni projekt otvoren za analizu plan/stvarno
   const [modal, setModal] = useState(null);
   const [del, setDel] = useState(null);
@@ -22916,6 +23267,7 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
       {tab === "fakturirano" && <FakturiranoPoMjesecimaTab db={db} />}
       {tab === "razduzenje" && vidiRazduzenje && <RazduzenjeMaterijalaTab db={db} showToast={showToast} />}
       {tab === "xrechnung" && <XRechnungTab db={db} update={update} showToast={showToast} mozeMijenjati={mozeXrechnung} />}
+      {tab === "izvoz" && <FaktureIzvozTab db={db} update={update} showToast={showToast} mozeMijenjati={mozeIzvoz} mojId={mojId} />}
       {tab === "nedovrsena" && <NedovrsenaProizvodnjaView db={db} update={update} showToast={showToast} mozeMijenjati={mozeNedovrsenu} mojId={mojId} />}
       {tab === "produktivnost" && <ProduktivnostView db={db} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozeProduktivnost} />}
       {tab === "projekcija" && <ProjekcijaView db={db} update={update} showToast={showToast} mozeMijenjati={mozeProjekciju} mojId={mojId} />}
@@ -23126,6 +23478,12 @@ function PartneriPage({ db, update, showToast, mojaPozicija }) {
               <input className="input" list="drzave-kupaca-popis" value={form.drzava || ""} onChange={(e) => setForm({ ...form, drzava: e.target.value })} placeholder="prazno = Hrvatska" />
               <datalist id="drzave-kupaca-popis">{["Hrvatska", "Njemačka", "Austrija", "Slovenija", "Italija", "Švicarska", "Bosna i Hercegovina"].map((d) => <option key={d} value={d} />)}</datalist>
               <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>Za Statistiku isporuka: kupac sa stranom državom računa se kao inozemstvo i kad otpremnica nije u CMR-u (smjer se može ručno promijeniti na pojedinoj otpremnici).</div>
+            </Field>
+          )}
+          {tab === "kupci" && (
+            <Field label="Zahlungsziel — rok plaćanja (dana)">
+              <input className="input f-mono" type="number" min="0" max="365" step="1" style={{ maxWidth: 140 }} value={form.zahlungszielDana ?? ""} placeholder="npr. 14" onChange={(e) => setForm({ ...form, zahlungszielDana: e.target.value === "" ? "" : Math.max(0, Math.min(365, Math.round(Number(e.target.value) || 0))) })} />
+              <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>Za Rechnung iz Financije → Fakture-IZVOZ: Zahlungsziel = datum računa + ovoliko dana (prazno = 14).</div>
             </Field>
           )}
           {tab === "kupci" && (() => {

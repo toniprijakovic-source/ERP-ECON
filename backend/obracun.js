@@ -198,6 +198,50 @@ async function stanjeOdbijenih(pool, podaci) {
   }));
 }
 
+// ---------- Fakture-IZVOZ (fakture-izvoz.js) ----------
+// Knjigovodstvo fakturira list iz Financija → Fakture-IZVOZ bez prava mijenjanja projekata, pa zahtjev smije promijeniti SAMO fakturiranje tog
+// lista (status Potvrđeno → Fakturirano, broj/datum/iznos računa, snimka); sve ostalo mora biti isto kao u bazi.
+const POLJA_FAKTURIRANJA = ["status", "racunBroj", "racunDatum", "racunIznos", "snimka"];
+const stabilno = (v) => (Array.isArray(v) ? `[${v.map(stabilno).join(",")}]` : v && typeof v === "object"
+  ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stabilno(v[k])}`).join(",")}}` : JSON.stringify(v ?? null));
+function samoFakturiranjeLista(stari, novi, listId) {
+  const bez = (doc) => stabilno({ ...doc, listovi: (doc?.listovi || []).map((l) => (l.id === listId ? Object.fromEntries(Object.entries(l).filter(([k]) => !POLJA_FAKTURIRANJA.includes(k))) : l)) });
+  const s = (stari?.listovi || []).find((l) => l.id === listId), n = (novi?.listovi || []).find((l) => l.id === listId);
+  if (!s || !n) throw greska(404, "Obračunski list nije pronađen.");
+  if (bez(ocistiObracun(stari)) !== bez(novi)) throw greska(409, "Obračun je u međuvremenu promijenjen (ili zahtjev mijenja i druge podatke osim fakturiranja lista) — osvježite Fakture-IZVOZ i pokušajte ponovno.");
+  if (s.status !== "potvrdjeno" || n.status !== "fakturirano") throw greska(400, `List ${s.rb}: fakturira se samo list potvrđen s Bauleitungom (status „Potvrđeno”).`);
+  if (!String(n.racunBroj || "").trim()) throw greska(400, "Nedostaje broj računa iz Konplasta.");
+  return n;
+}
+
+// Kumulativ za XRechnung iz ERP obračuna (umjesto kumulativ.json u mapi računa) — isti oblik i isto pravilo kao most/lib/kumulativ.js:
+// avansi (A-Konto, s brojem računa) + fakturirani listovi PRIJE računa broj X; "iznos" prijašnjeg računa = ono što je kupac trebao platiti
+// (iznos računa − odbitak avansa, razmjerno: avans do kumulativa S = min(V, V × S / G); Schlussrechnung odbija sav preostali avans),
+// "kumulativ" = fakturirano zaključno s tim računom. Vraća null ako račun X nije fakturirani list obračuna.
+function kumulativZaMost(ob, brojRac) {
+  if (!ob) return null;
+  const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const poRb = (a, b) => broj(a.rb) - broj(b.rb);
+  const avansi = (ob.vorauszahlungen || []).filter((v) => String(v.racunBroj || "").trim()).sort(poRb);
+  const V = r2(avansi.reduce((a, v) => a + broj(v.iznos), 0));
+  let G = ugovorNeto(ob) || broj(avansi[0]?.osnovica);
+  if (!(G > 0)) G = V > 0 ? V : 1;
+  const listovi = (ob.listovi || []).filter((l) => l.status === "fakturirano").sort(poRb);
+  const i = listovi.findIndex((l) => brojRacuna(l.racunBroj) === brojRacuna(brojRac));
+  if (i === -1) return null;
+  const avansDo = (S) => (V > 0 ? r2(Math.min(V, (V * S) / G)) : 0);
+  const racuni = avansi.map((v, k) => ({ oznaka: `R${k + 1}`, vrsta: "aconto", broj: tekst(v.racunBroj, 40), datum: datum(v.datum), iznos: r2(v.iznos) }));
+  let kum = 0;
+  for (const l of listovi.slice(0, i)) {
+    const iznos = r2(l.racunIznos !== undefined && l.racunIznos !== "" ? l.racunIznos : l.snimka?.iznos);
+    const prije = kum;
+    kum = r2(kum + iznos);
+    const odbitak = l.konacni ? r2(V - avansDo(prije)) : r2(avansDo(kum) - avansDo(prije));
+    racuni.push({ oznaka: `R${racuni.length + 1}`, vrsta: "racun", broj: tekst(l.racunBroj, 40), datum: datum(l.racunDatum), iznos: r2(iznos - odbitak), kumulativ: kum });
+  }
+  return { gesamtauftrag: r2(G), vorauszahlung: V, racuni, izvor: "ERP" };
+}
+
 function registrirajObracun(app, d) {
   const { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, ucitajKljuc, express, mostAutentikacija } = d;
   const pripremi = async () => {
@@ -364,7 +408,8 @@ function registrirajObracun(app, d) {
       if (!list) return res.json({ nadjeno: false });
       const redoslijed = { potpisano: 0, aufmass: 1, abrechnung: 2 };
       const prilozi = (await pool.query(SQL.priloziLista, [p.id, list.id])).rows.sort((a, b) => redoslijed[a.vrsta] - redoslijed[b.vrsta]).map((x) => ({ id: x.id, vrsta: x.vrsta, naziv: x.naziv, mime: x.mime }));
-      res.json({ nadjeno: true, auftragsNr, gesamtauftrag, list: { rb: list.rb, konacni: !!list.konacni, datumPotvrde: list.datumPotvrde || "", potvrdio: list.potvrdio || "" }, prilozi });
+      // kumulativ: avansi i prijašnji računi iz ERP obračuna — most ga koristi kad uz račune nema kumulativ.json (novi projekti, Fakture-IZVOZ).
+      res.json({ nadjeno: true, auftragsNr, gesamtauftrag, list: { rb: list.rb, konacni: !!list.konacni, datumPotvrde: list.datumPotvrde || "", potvrdio: list.potvrdio || "" }, prilozi, kumulativ: kumulativZaMost(ob, broj) });
     }));
     app.get("/api/most/obracun/prilog/:pid", mostAutentikacija, obradi(async (req, res) => {
       const p = (await pool.query(SQL.prilog, [String(req.params.pid || "")])).rows[0];
@@ -378,4 +423,23 @@ function registrirajObracun(app, d) {
   return { pripremi };
 }
 
-module.exports = { registrirajObracun, ocistiObracun, zastitiFakturirane, provjeriPrijelaze, auftragsNrObracuna };
+// Fakturiranje lista iz Fakture-IZVOZ unutar transakcije pozivatelja (client): zaključa obračun, provjeri verziju i da se mijenja samo fakturiranje
+// tog lista, spremi; zamrznuti Aufmaß/Abrechnungsblatt (PDF bajtovi iz preglednika) spremaju se kao prilozi lista. Vraća fakturirani list.
+async function fakturirajListIzvoz(client, { projektId, podaci, verzija, listId, ime, danas, aufmass, abrechnung, nazivi = {} }) {
+  const stari = (await client.query(SQL.jedanZakljucaj, [projektId])).rows[0];
+  if (!stari) throw greska(404, "Projekt nema obračun.");
+  if (stari.verzija !== verzija) throw greska(409, "Obračun je u međuvremenu promijenjen — osvježite Fakture-IZVOZ i pokušajte ponovno.");
+  const novi = ocistiObracun(podaci);
+  const list = samoFakturiranjeLista(stari.podaci, novi, listId);
+  zastitiFakturirane(stari.podaci, novi);
+  provjeriPrijelaze(stari.podaci, novi, ime, danas);
+  await client.query(SQL.izmjena, [projektId, JSON.stringify(novi), ime, verzija]);
+  for (const [vrsta, bajtovi] of [["aufmass", aufmass], ["abrechnung", abrechnung]]) {
+    if (!bajtovi?.length) continue;
+    await client.query(SQL.obrisiVrstu, [projektId, listId, vrsta]);
+    await client.query(SQL.unosPriloga, [crypto.randomUUID(), projektId, listId, vrsta, tekst(nazivi[vrsta] || `${vrsta}-${list.rb}.pdf`, 200), "application/pdf", bajtovi.length, bajtovi, ime]);
+  }
+  return list;
+}
+
+module.exports = { registrirajObracun, ocistiObracun, zastitiFakturirane, provjeriPrijelaze, auftragsNrObracuna, samoFakturiranjeLista, kumulativZaMost, fakturirajListIzvoz, SQL_OBRACUNA: SQL };

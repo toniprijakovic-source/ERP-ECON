@@ -296,6 +296,44 @@ export function odbitakAvansa(obracun, list) {
   const prethodniKum = prev ? kumulativnoFakturirano(obracun, prev) : 0;
   const kumulativ = kumulativnoFakturirano(obracun, list);
   const iznos = r2(kumulativ - prethodniKum);
-  const odbitak = r2(avansDo(kumulativ) - avansDo(prethodniKum));
-  return { kumulativ, iznos, odbitak, zaPlatiti: r2(iznos - odbitak), odbijenoUkupno: avansDo(kumulativ), avans: V };
+  // Schlussrechnung (konačni list) odbija sav preostali avans — isto kao most (kumulativ.js, schluss).
+  const odbijenoUkupno = list?.konacni ? V : avansDo(kumulativ);
+  const odbitak = r2(odbijenoUkupno - avansDo(prethodniKum));
+  return { kumulativ, iznos, odbitak, zaPlatiti: r2(iznos - odbitak), odbijenoUkupno, avans: V };
+}
+
+// ---------- Zahlungsspezifikation (Fakture-IZVOZ, str. 2 Rechnunga) ----------
+// Isti izgled i brojevi kao dosadašnji Word (npr. Rechnung 138/1/8): A = priznata izvedba (kumulativ − odbijeni avans + avans), B = plaćeno
+// (A-Konto računi + za platiti po prijašnjim računima), Rest zu Zahlen = A − B = za platiti po ovom računu. Pravilo odbitka je isto kao u mostu
+// (backend/obracun.js → kumulativZaMost), pa se PDF i XRechnung slažu. iznosRacuna = iznos računa iz Konplasta (inače iznos lista).
+// Vraća null kad nema ni avansa ni prijašnjih računa (tada Rechnung nema drugu stranicu).
+export function zahlungsspezifikacija(obracun, list, iznosRacuna) {
+  const avansi = [...izdaniAvansi(obracun)].sort((a, b) => broj(a.rb) - broj(b.rb));
+  const V = zbrojAvansa(obracun);
+  let G = ugovorenaVrijednost(obracun) || broj(avansi[0]?.osnovica);
+  if (!(G > 0)) G = V > 0 ? V : 1;
+  const avansDo = (S) => (V > 0 ? r2(Math.min(V, (V * S) / G)) : 0);
+  const prijasnji = poRb(obracun?.listovi).filter((l) => l.status === "fakturirano" && broj(l.rb) < broj(list?.rb));
+  if (!(V > 0) && !prijasnji.length) return null;
+  const racuni = [];
+  let kum = 0;
+  prijasnji.forEach((l) => {
+    const iznos = r2(l.racunIznos !== undefined && l.racunIznos !== "" ? l.racunIznos : izracunLista(obracun, l).iznos);
+    const prije = kum;
+    kum = r2(kum + iznos);
+    const odbitak = l.konacni ? r2(V - avansDo(prije)) : r2(avansDo(kum) - avansDo(prije));
+    racuni.push({ broj: l.racunBroj || "", datum: l.racunDatum || "", iznos: r2(iznos - odbitak) });
+  });
+  const iznos = r2(iznosRacuna !== undefined && iznosRacuna !== null && iznosRacuna !== "" ? iznosRacuna : izracunLista(obracun, list).iznos);
+  const kumulativ = r2(kum + iznos);
+  const odbijenoUkupno = list?.konacni ? V : avansDo(kumulativ);
+  const odbitak = r2(odbijenoUkupno - avansDo(kum));
+  const aconto = avansi.map((v) => ({ broj: v.racunBroj, datum: v.datum || "", iznos: r2(v.iznos) }));
+  const A = r2(kumulativ - odbijenoUkupno + V);
+  const B = r2(aconto.reduce((a, x) => a + x.iznos, 0) + racuni.reduce((a, x) => a + x.iznos, 0));
+  return {
+    ugovor: r2(G), avans: V, postotak: V > 0 ? Math.round((V / G) * 10000) / 100 : 0, kumulativ, odbijenoUkupno, neto: r2(kumulativ - odbijenoUkupno),
+    A, aconto: aconto.map((x, i) => ({ ...x, oznaka: `R${i + 1}` })), racuni: racuni.map((x, i) => ({ ...x, oznaka: `R${aconto.length + i + 1}` })), B,
+    rest: r2(A - B), iznos, odbitak, zaPlatiti: r2(iznos - odbitak), prethodniKum: kum,
+  };
 }

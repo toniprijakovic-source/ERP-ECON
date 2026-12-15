@@ -178,6 +178,10 @@ const KARTICE_MODULA = {
     // XRechnung: postavke po projektu (e-adresa kupca za račune, referenca kupca) u xrechnungPostavke. Zadaci za lokalni "most"
     // idu posebnim rutama /api/xrechnung/* (dozvola = čitanje/pisanje xrechnungPostavke), a most se prijavljuje tajnom MOST_TOKEN.
     xrechnung: { citanje: ["projekti", "kupci", "xrechnungPostavke"], pisanje: ["xrechnungPostavke"] },
+    // Fakture-IZVOZ (od 12/2026): njemački Rechnung iz ERP-a (obračunski listovi i podloge inozemnih kupaca) + XRechnung. Računi, skenovi i
+    // fakturiranje lista idu rutama /api/izvoz/* (fakture-izvoz.js, ovlast = ova kartica); ovdje podaci za izračun i ispis (otpremnice, CMR,
+    // narudžbe, kupci s Zahlungszielom, postavke tvrtke, zaposlenici za "Durch"). Piše samo e-adresu kupca za XRechnung (xrechnungPostavke).
+    izvoz: { citanje: ["projekti", "kupci", "otpremnice", "cmr", "narudzbe", "podlogeZaFakturu", "postavkeTvrtke", "zaposlenici", "xrechnungPostavke"], pisanje: ["xrechnungPostavke"] },
     nedovrsena: { citanje: ["nedovrsenaProizvodnja", "projekti", "radniNalozi", "satiPoNalogu", "izdatnice", "materijali", "otpremnice", "narudzbe", "kupci", "dobavljaci", "narudzbeTransporta", "narudzbenice"], pisanje: ["nedovrsenaProizvodnja"] },
     analiza: { citanje: ["projekti", "radniNalozi", "ponude", "izdatnice", "materijali", "kupci", "cjenikRada", "katalogProfila", "kvaliteteMaterijala", "narudzbenice"], pisanje: [] },
     // Produktivnost (kg/h): po projektima masa ÷ sati upisani na naloge, po mjesecima isporučena masa ÷ sati
@@ -2758,6 +2762,8 @@ const konplastPrimke = require("./konplast-primke").registrirajKonplastPrimke(ap
 const razduzenje = require("./razduzenje").registrirajRazduzenje(app, { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, pozicijeNadzor: POZICIJE_SVI_ZADACI });
 // Obračun po situacijama (Aufmaß / Abrechnung) po projektu — čita tko vidi projekte, sprema tko smije mijenjati projekte; vidi obracun.js.
 const obracunSituacija = require("./obracun").registrirajObracun(app, { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, ucitajKljuc, express, mostAutentikacija });
+// Financije → Fakture-IZVOZ: njemački Rechnung iz ERP-a (broj i knjiženje ostaju u Konplastu) + skenovi otpremnica + XRechnung (fakture-izvoz.js).
+const faktureIzvoz = require("./fakture-izvoz").registrirajFaktureIzvoz(app, { pool, express, autentikacija, mostAutentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, ucitajKljuc });
 // Plan proizvodnje kupaonica (PDF kupca → datumi isporuka) i Typenaufstellung (most ili ručno), vidi kupaonice-plan.js.
 const planKupaonica = require("./kupaonice-plan").registrirajPlanKupaonica(app, { pool, express, autentikacija, mostAutentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc });
 

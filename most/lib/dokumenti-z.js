@@ -24,6 +24,8 @@ export const MAPE_DOKUMENATA = {
   cmr: "Econ_{godina}_Podloge/CMR-ispunjeno",
   // Ovjereni ulazni računi (original + pečat + stranica raspodjele, lib/ulazni-racuni.js), po mjesecu datuma računa.
   ovjereniRacuni: "Econ_{godina}_Fakture/Ovjereni računi/{godina}-{mjesec}",
+  // Njemački Rechnungi iz ERP-a (Financije → Fakture-IZVOZ, lib/izvoz.js): ista mapa u kojoj su dosad bili Word računi.
+  faktureIzvoz: "Econ_{godina}_Fakture/ECON_Fakture-IZVOZ_{godina}",
   // A3 plan proizvodnje kupaonica (ERP: Proizvodnja → Isporuke kupaonica): aktualni plan stoji u korijenu mape termina, a stariji
   // planovi (original kupca i A3) most premješta u =OUT= (lib/kupaonice.js → premjestiStarijePlanove).
   planKupaonica: "Econ_{godina}_Projekti/RN 180 - termini isporuke",

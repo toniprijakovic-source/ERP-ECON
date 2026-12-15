@@ -15,6 +15,19 @@ export const naslovPdfObracuna = (vrsta, list) => {
 export const nazivDatotekePdfObracuna = (vrsta, list, projekt) =>
   `${String(projekt?.sifra || "RN").replace(/[\\/:*?"<>|]+/g, "-").trim()} ${naslovPdfObracuna(vrsta, list).replace(" – ", " ")} ${datumDe(list?.datum)}.pdf`.replace(/\s+/g, " ");
 
+// Zaglavlje lista (i Rechnunga iz Fakture-IZVOZ): ispod BV ide broj narudžbe kupca (Auftrags-Nr.) — svi nalozi na koje se odnose stavke lista
+// (glavni ugovor, Nachträge). Redak "Auftrags-Nr." iz zaglavlja tada se ne ponavlja (njegova oznaka ostaje, a broj je već u popisu naloga).
+export function zaglavljeLista(obracun, list) {
+  const nalozi = nalogaNaListu(obracun, list);
+  const retciZaglavlja = (obracun?.zaglavlje || []).filter((z) => z.oznaka || z.tekst);
+  if (!nalozi.length) return retciZaglavlja;
+  const oznakaNaloga = (retciZaglavlja.find(jeRedakAuftraga) || {}).oznaka || "Auftrags-Nr.:";
+  const zaglavlje = retciZaglavlja.filter((z) => !jeRedakAuftraga(z));
+  const iBv = zaglavlje.findIndex((z) => /^\s*BV\b/i.test(z.oznaka || ""));
+  zaglavlje.splice(iBv + 1, 0, { oznaka: oznakaNaloga, tekst: tekstNaloga(nalozi) });
+  return zaglavlje;
+}
+
 // Čista funkcija: definicija dokumenta za pdfmake (testira se bez preglednika). vrsta = "aufmass" | "abrechnung".
 export function definicijaPdfObracuna({ vrsta, obracun, list, tvrtka, projekt }) {
   const t = tvrtka || {};
@@ -55,17 +68,7 @@ export function definicijaPdfObracuna({ vrsta, obracun, list, tvrtka, projekt })
     ],
   };
   const naslov = naslovPdfObracuna(vrsta, list);
-  // Zaglavlje: ispod BV ide broj narudžbe kupca (Auftrags-Nr.) — svi nalozi na koje se odnose stavke lista (glavni ugovor, Nachträge).
-  // Redak "Auftrags-Nr." iz zaglavlja tada se ne ponavlja (njegova oznaka ostaje, a broj je već u popisu naloga).
-  const nalozi = nalogaNaListu(obracun, list);
-  const retciZaglavlja = (obracun?.zaglavlje || []).filter((z) => z.oznaka || z.tekst);
-  let zaglavlje = retciZaglavlja;
-  if (nalozi.length) {
-    const oznakaNaloga = (retciZaglavlja.find(jeRedakAuftraga) || {}).oznaka || "Auftrags-Nr.:";
-    zaglavlje = retciZaglavlja.filter((z) => !jeRedakAuftraga(z));
-    const iBv = zaglavlje.findIndex((z) => /^\s*BV\b/i.test(z.oznaka || ""));
-    zaglavlje.splice(iBv + 1, 0, { oznaka: oznakaNaloga, tekst: tekstNaloga(nalozi) });
-  }
+  const zaglavlje = zaglavljeLista(obracun, list);
   return {
     pageSize: "A4",
     pageMargins: [36, 36, 36, 44],

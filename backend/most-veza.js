@@ -57,6 +57,10 @@ function rezultatMosta(b) {
       datoteke: Array.isArray(x?.datoteke) ? x.datoteke.slice(0, 12).map((d) => tekst(d, 200)) : [],
     })) : null,
     zadnjiRacun: b.zadnjiRacun && typeof b.zadnjiRacun === "object" ? { broj: tekst(b.zadnjiRacun.broj, 40), datum: tekst(b.zadnjiRacun.datum, 10) } : null,
+    // Fakture-IZVOZ (fakture-izvoz.js): skenovi u mapi "<mapa računa>\Otpremnice", dokumenti čiji sken nedostaje, spremljeni Rechnung PDF-ovi.
+    skenovi: Array.isArray(b.skenovi) ? b.skenovi.slice(0, 400).map((x) => tekst(x, 200)) : null,
+    nedostaje: Array.isArray(b.nedostaje) ? b.nedostaje.slice(0, 60).map((x) => tekst(x, 60)) : [],
+    mapaSkenova: tekst(b.mapaSkenova, 500),
   };
 }
 
@@ -184,7 +188,7 @@ function registrirajMost(app, d) {
     const { citljivo } = await xrDozvola(req);
     if (!citljivo.has("xrechnungPostavke")) return res.status(403).json({ error: "Vaša pozicija nema pristup kartici XRechnung." });
     await istekni();
-    const r = await pool.query("SELECT id, vrsta, projekt_id, status, podaci, kreirao_ime, kreirano, zavrseno, rezultat FROM most_zadaci ORDER BY kreirano DESC LIMIT 30");
+    const r = await pool.query("SELECT id, vrsta, projekt_id, status, podaci, kreirao_ime, kreirano, zavrseno, rezultat FROM most_zadaci WHERE vrsta NOT LIKE 'izvoz-%' ORDER BY kreirano DESC LIMIT 30");
     res.json({ zadaci: r.rows.map(izRetka), most: stanjeMosta() });
   }));
 
@@ -242,7 +246,10 @@ function registrirajMost(app, d) {
     const r = await pool.query("UPDATE most_zadaci SET status = 'Obrada', preuzeto = now() WHERE status = 'Čeka' RETURNING id, vrsta, podaci, kreirano");
     const zadaci = r.rows.sort((a, b) => new Date(a.kreirano) - new Date(b.kreirano)).map((z) => {
       const p = z.podaci || {};
-      return { id: z.id, vrsta: z.vrsta, sifra: p.sifra || "", naziv: p.naziv || "", mapa: p.mapa || "", eAdresa: p.eAdresa || "", referenca: p.referenca || "", racunBroj: p.racunBroj || "", kumulativ: p.kumulativ || null, schluss: !!p.schluss };
+      return { id: z.id, vrsta: z.vrsta, sifra: p.sifra || "", naziv: p.naziv || "", mapa: p.mapa || "", eAdresa: p.eAdresa || "", referenca: p.referenca || "", racunBroj: p.racunBroj || "", kumulativ: p.kumulativ || null, schluss: !!p.schluss,
+        // Fakture-IZVOZ: Rechnung (izvozId, datum, dokumenti za skenove) i sken (skenId, oznaka dokumenta, nastavak).
+        izvozId: p.izvozId || "", racunDatum: p.racunDatum || "", dokumenti: Array.isArray(p.dokumenti) ? p.dokumenti : [], vrstaRacuna: p.vrstaRacuna || "", izvorId: p.izvorId || "",
+        skenId: p.skenId || "", oznaka: p.oznaka || "", nastavak: p.nastavak || "" };
     });
     res.json({ zadaci });
   }));

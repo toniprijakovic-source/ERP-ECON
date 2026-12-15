@@ -42,6 +42,9 @@ const obracuni = new Map(Object.entries(store.__obracuni || {}).map(([k, v]) => 
 delete store.__obracuni;
 // Tablica obracun_prilozi (obracun.js): prilozi obračunskih listova (bajtovi u memoriji).
 const obPrilozi = [];
+// Tablice izvoz_racuni i izvoz_skenovi (fakture-izvoz.js): izrađeni Rechnungi (PDF u memoriji) i skenovi koji čekaju most.
+const izvozRacuni = [];
+const izvozSkenovi = [];
 // Tablica kupaonice_datoteke (kupaonice-plan.js): planovi proizvodnje kupaonica i Typenaufstellung.
 const kupDatoteke = [];
 let kupBrojac = 0;
@@ -52,12 +55,30 @@ async function query(sql, params = []) {
   if (/^\s*(BEGIN|COMMIT|ROLLBACK)/.test(s)) return odgovor([]);
   if (/^\s*INSERT INTO most_zadaci/.test(s)) {
     const [id, vrsta, projekt_id, podaci, kreirao, kreirao_ime, samoCita] = params;
-    if (!samoCita && mostZadaci.some((z) => z.projekt_id === projekt_id && z.vrsta !== "xrechnung-popis" && ["Čeka", "Obrada"].includes(z.status))) return odgovor([]);
+    if (!samoCita && mostZadaci.some((z) => z.projekt_id === projekt_id && !["xrechnung-popis", "izvoz-skenovi"].includes(z.vrsta) && ["Čeka", "Obrada"].includes(z.status))) return odgovor([]);
     const kreirano = new Date().toISOString();
     mostZadaci.push({ id, vrsta, projekt_id, status: "Čeka", podaci: JSON.parse(podaci), kreirao, kreirao_ime, kreirano, preuzeto: null, zavrseno: null, rezultat: null });
     return odgovor([{ kreirano }]);
   }
-  if (/FROM most_zadaci ORDER BY kreirano DESC LIMIT 30/.test(s)) return odgovor([...mostZadaci].reverse().slice(0, 30).map((z) => klon(z)));
+  if (/FROM most_zadaci WHERE vrsta NOT LIKE 'izvoz-%' ORDER BY kreirano DESC LIMIT 30/.test(s)) return odgovor([...mostZadaci].filter((z) => !z.vrsta.startsWith("izvoz-")).reverse().slice(0, 30).map((z) => klon(z)));
+  if (/FROM most_zadaci\s+WHERE vrsta IN \('izvoz-rechnung'/.test(s)) return odgovor([...mostZadaci].filter((z) => ["izvoz-rechnung", "izvoz-skenovi", "izvoz-sken", "xrechnung"].includes(z.vrsta)).reverse().map((z) => klon(z)));
+  if (/^\s*SELECT vrijednost FROM most_stanje WHERE kljuc = 'kontakt'/.test(s)) return odgovor(mostStanje.has("kontakt") ? [{ vrijednost: klon(mostStanje.get("kontakt").vrijednost) }] : []);
+  // Fakture-IZVOZ (fakture-izvoz.js).
+  if (/^\s*SELECT projekt_id, podaci, verzija FROM obracun_projekta\s*$/.test(s)) return odgovor([...obracuni.values()].map(klon));
+  if (/^\s*SELECT id, projekt_id, list_id, vrsta, naziv FROM obracun_prilozi\s*$/.test(s)) return odgovor(obPrilozi.map(({ sadrzaj, ...p }) => ({ ...p })));
+  if (/FROM izlazni_racuni WHERE vrsta = 'racun' AND datum >= \(now\(\) - interval '400 days'\)/.test(s)) { const od = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10); return odgovor(irRacuni.filter((x) => x.vrsta === "racun" && x.datum >= od).map((x) => ({ podaci: klon(x.podaci) }))); }
+  if (/^\s*INSERT INTO izvoz_racuni/.test(s)) { if (izvozRacuni.some((x) => x.broj === params[4])) throw new Error("duplicate key value violates unique constraint idx_izvoz_racuni_broj"); izvozRacuni.push({ id: params[0], projekt_id: params[1], vrsta: params[2], izvor_id: params[3], broj: params[4], datum: params[5], iznos: params[6], podaci: JSON.parse(params[7]), pdf: Buffer.from(params[8]), kreirao: params[9], kreirano: new Date().toISOString() }); return odgovor([{}]); }
+  if (/^\s*SELECT id, projekt_id, izvor_id FROM izvoz_racuni WHERE broj = \$1/.test(s)) return odgovor(izvozRacuni.filter((x) => x.broj === params[0]).map(({ id, projekt_id, izvor_id }) => ({ id, projekt_id, izvor_id })));
+  if (/^\s*SELECT id, projekt_id, vrsta, podaci FROM izvoz_racuni WHERE broj = \$1/.test(s)) return odgovor(izvozRacuni.filter((x) => x.broj === params[0]).map((x) => ({ id: x.id, projekt_id: x.projekt_id, vrsta: x.vrsta, podaci: klon(x.podaci) })));
+  if (/^\s*SELECT id, projekt_id, vrsta, izvor_id, broj, datum, iznos, podaci, kreirao, kreirano, octet_length\(pdf\) AS velicina FROM izvoz_racuni/.test(s)) return odgovor([...izvozRacuni].reverse().map(({ pdf, ...x }) => ({ ...klon(x), velicina: pdf.length })));
+  if (/^\s*SELECT broj, pdf FROM izvoz_racuni WHERE id = \$1/.test(s)) return odgovor(izvozRacuni.filter((x) => x.id === params[0]).map((x) => ({ broj: x.broj, pdf: x.pdf })));
+  if (/^\s*SELECT pdf FROM izvoz_racuni WHERE id = \$1/.test(s)) return odgovor(izvozRacuni.filter((x) => x.id === params[0]).map((x) => ({ pdf: x.pdf })));
+  if (/^\s*SELECT projekt_id, broj, podaci FROM izvoz_racuni WHERE id = \$1/.test(s)) return odgovor(izvozRacuni.filter((x) => x.id === params[0]).map((x) => ({ projekt_id: x.projekt_id, broj: x.broj, podaci: klon(x.podaci) })));
+  if (/^\s*DELETE FROM izvoz_racuni WHERE id = \$1/.test(s)) { const i = izvozRacuni.findIndex((x) => x.id === params[0]); if (i >= 0) izvozRacuni.splice(i, 1); return { rows: [], rowCount: i >= 0 ? 1 : 0 }; }
+  if (/^\s*INSERT INTO izvoz_skenovi/.test(s)) { izvozSkenovi.push({ id: params[0], projekt_id: params[1], oznaka: params[2], mime: params[3], sadrzaj: Buffer.from(params[4]), dodao: params[5], dodano: new Date().toISOString() }); return odgovor([{}]); }
+  if (/^\s*SELECT id, projekt_id, oznaka, mime, dodao, dodano FROM izvoz_skenovi/.test(s)) return odgovor(izvozSkenovi.map(({ sadrzaj, ...x }) => ({ ...x })));
+  if (/^\s*SELECT mime, sadrzaj FROM izvoz_skenovi WHERE id = \$1/.test(s)) return odgovor(izvozSkenovi.filter((x) => x.id === params[0]).map((x) => ({ mime: x.mime, sadrzaj: x.sadrzaj })));
+  if (/^\s*DELETE FROM izvoz_skenovi WHERE id = \$1/.test(s)) { const i = izvozSkenovi.findIndex((x) => x.id === params[0]); if (i >= 0) izvozSkenovi.splice(i, 1); return { rows: [], rowCount: i >= 0 ? 1 : 0 }; }
   if (/^\s*UPDATE most_zadaci SET status = 'Greška'[^]*status = 'Obrada' AND preuzeto/.test(s)) { const n = mostZadaci.filter((z) => z.status === "Obrada" && Date.parse(z.preuzeto) < Date.now() - 10 * 60000); n.forEach((z) => { z.status = "Greška"; z.zavrseno = new Date().toISOString(); z.rezultat = JSON.parse(params[0]); }); return odgovor(n.map(() => ({}))); }
   if (/^\s*UPDATE most_zadaci SET status = 'Greška'[^]*status = 'Čeka' AND kreirano/.test(s)) { const n = mostZadaci.filter((z) => z.status === "Čeka" && Date.parse(z.kreirano) < Date.now() - 24 * 3600000); n.forEach((z) => { z.status = "Greška"; z.zavrseno = new Date().toISOString(); z.rezultat = JSON.parse(params[0]); }); return odgovor(n.map(() => ({}))); }
   if (/^\s*UPDATE most_zadaci SET status = 'Obrada', preuzeto = now\(\) WHERE status = 'Čeka' RETURNING/.test(s)) { const n = mostZadaci.filter((z) => z.status === "Čeka"); n.forEach((z) => { z.status = "Obrada"; z.preuzeto = new Date().toISOString(); }); return odgovor(n.map((z) => ({ id: z.id, vrsta: z.vrsta, podaci: klon(z.podaci), kreirano: z.kreirano }))); }
