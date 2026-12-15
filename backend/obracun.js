@@ -57,6 +57,14 @@ function ocistiSnimku(s) {
   return { grupe, ukupno: broj(s.ukupno), prethodno: broj(s.prethodno), iznos: broj(s.iznos) };
 }
 
+// Broj narudžbe kupca za XRechnung (most): redak zaglavlja "Auftrags-Nr." / "Bestell-Nr." ako je upisan, inače brojevi upisani po
+// grupama (glavni ugovor, Nachträge), bez ponavljanja, odvojeni zarezom.
+function auftragsNrObracuna(ob) {
+  const izZaglavlja = ((ob?.zaglavlje || []).find((z) => /auftrag|bestell/i.test(z?.oznaka || "") && String(z?.tekst || "").trim()) || {}).tekst;
+  const izGrupa = [...new Set((ob?.grupe || []).map((g) => String(g?.auftragNr || "").trim()).filter(Boolean))].join(", ");
+  return tekst(izZaglavlja || izGrupa, 100);
+}
+
 // Oblik i granice dokumenta (vrijednosti se ne izračunavaju ovdje — to radi preglednik; ovdje samo da u bazu ne uđe ništa neočekivano).
 function ocistiObracun(p) {
   if (!p || typeof p !== "object" || Array.isArray(p)) throw greska(400, "Neispravan obračun.");
@@ -74,7 +82,7 @@ function ocistiObracun(p) {
       const st = Array.isArray(g?.stavke) ? g.stavke : [];
       if (st.length > MAX.stavke) throw greska(400, `Najviše ${MAX.stavke} stavki u grupi.`);
       return {
-        id: id(g?.id), naziv: tekst(g?.naziv, 120), vrsta: VRSTE_GRUPA.includes(g?.vrsta) ? g.vrsta : "ugovor", broj: tekst(g?.broj, 40), datum: datum(g?.datum), popustPct: broj(g?.popustPct, 0, 100),
+        id: id(g?.id), naziv: tekst(g?.naziv, 120), vrsta: VRSTE_GRUPA.includes(g?.vrsta) ? g.vrsta : "ugovor", broj: tekst(g?.broj, 40), auftragNr: tekst(g?.auftragNr, 60), datum: datum(g?.datum), popustPct: broj(g?.popustPct, 0, 100),
         stavke: st.map((s) => {
           const sid = id(s?.id);
           if (stavkeIds.has(sid)) throw greska(400, "Dvije stavke obračuna imaju isti identifikator.");
@@ -344,7 +352,7 @@ function registrirajObracun(app, d) {
       const p = ((await ucitajKljuc("projekti")) || []).find((x) => String(x.sifra || "").trim() === sifra);
       if (!p || !broj) return res.json({ nadjeno: false });
       const ob = (await pool.query(SQL.jedan, [p.id])).rows[0]?.podaci;
-      const auftragsNr = tekst(((ob?.zaglavlje || []).find((z) => /auftrag|bestell/i.test(z?.oznaka || "")) || {}).tekst, 100);
+      const auftragsNr = auftragsNrObracuna(ob);
       const gesamtauftrag = ugovorNeto(ob);
       // Avansni račun (A-Konto): broj iz Konplasta na avansu u obračunu → njemački A-Konto PDF i podaci avansa.
       const avans = (ob?.vorauszahlungen || []).find((v) => v.racunBroj && brojRacuna(v.racunBroj) === broj);
@@ -370,4 +378,4 @@ function registrirajObracun(app, d) {
   return { pripremi };
 }
 
-module.exports = { registrirajObracun, ocistiObracun, zastitiFakturirane, provjeriPrijelaze };
+module.exports = { registrirajObracun, ocistiObracun, zastitiFakturirane, provjeriPrijelaze, auftragsNrObracuna };

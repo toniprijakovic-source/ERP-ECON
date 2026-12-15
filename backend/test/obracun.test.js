@@ -26,6 +26,11 @@ const snimka = { grupe: [{ id: "g1", naziv: "Hauptauftrag", vrsta: "ugovor", zbr
 console.log("— Čišćenje dokumenta");
 const c = OB.ocistiObracun({ ...dokument(), zlo: "<script>", grupe: [{ ...dokument().grupe[0], vrsta: "xyz", popustPct: 150 }] });
 provjeri("nepoznata polja i redovi nepoznatih stavki odbačeni, vrsta/popust ograničeni", !("zlo" in c) && !c.listovi[0].redovi.nepoznata && c.grupe[0].vrsta === "ugovor" && c.grupe[0].popustPct === 100, JSON.stringify(c).slice(0, 300));
+provjeri("broj narudžbe kupca po grupi (Auftrag-Nr.) se čuva i skraćuje na 60 znakova", OB.ocistiObracun({ ...dokument(), grupe: [{ ...dokument().grupe[0], auftragNr: " 4500-0001 " }] }).grupe[0].auftragNr === "4500-0001" && OB.ocistiObracun({ ...dokument(), grupe: [{ ...dokument().grupe[0], auftragNr: "x".repeat(80) }] }).grupe[0].auftragNr.length === 60);
+provjeri("Auftrags-Nr. za most: redak zaglavlja ima prednost, prazan redak → brojevi grupa bez ponavljanja",
+  OB.auftragsNrObracuna(dokument()) === "4500123"
+  && OB.auftragsNrObracuna({ zaglavlje: [{ oznaka: "Auftrags-Nr.:", tekst: " " }], grupe: [{ auftragNr: "4500-1" }, { auftragNr: "4500-2" }, { auftragNr: "4500-1" }, {}] }) === "4500-1, 4500-2"
+  && OB.auftragsNrObracuna({ zaglavlje: [], grupe: [] }) === "");
 provjeri("Fertig % ograničen na 0–100", OB.ocistiObracun({ ...dokument(), listovi: [{ id: "l1", rb: 1, redovi: { s1: [{ kolicina: 1, posto: 180 }] } }] }).listovi[0].redovi.s1[0].posto === 100);
 provjeri("isti id stavke → 400", baca(() => OB.ocistiObracun({ ...dokument(), grupe: [{ id: "g1", stavke: [{ id: "a" }, { id: "a" }] }] }))?.httpStatus === 400);
 provjeri("isti redni broj lista → 400", baca(() => OB.ocistiObracun({ ...dokument(), listovi: [{ id: "a", rb: 1 }, { id: "b", rb: 1 }] }))?.httpStatus === 400);

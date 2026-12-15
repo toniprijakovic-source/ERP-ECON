@@ -56,3 +56,36 @@ test("stvarna izrada PDF-a (pdfmake) s njemačkim i hrvatskim slovima", async ()
   assert.equal(buf.slice(0, 5).toString(), "%PDF-");
   assert.ok(buf.length > 5000, `PDF je premalen: ${buf.length}`);
 });
+
+test("Aufmaßblatt: stupac Fertig (%) kao na Abrechnungsblattu (8 × 80 %, 42 × 95 %)", () => {
+  const o = obracun();
+  const dd = definicijaPdfObracuna({ vrsta: "aufmass", obracun: o, list: o.listovi[1], tvrtka: { naziv: "ECON d.o.o." }, projekt: { sifra: "RN 170-001" } });
+  const t = tekstovi(dd.content);
+  assert.ok(t.includes("Fertig (%)") && t.includes("80 %") && t.includes("95 %"), "postotci na Aufmaßu");
+  assert.ok(!t.includes("E.P. (€)") && !t.includes("7.240,00"), "i dalje bez cijena");
+  const tablica = dd.content.find((c) => c.table?.headerRows === 1).table;
+  assert.ok(tablica.body.every((r) => r.length === 5), "svaki redak ima 5 stupaca (naslovi grupa colSpan 5)");
+});
+
+const retciZaglavlja = (dd) => dd.content[1].table.body.map((r) => [r[0].text, r[1]]);
+test("zaglavlje: Auftrags-Nr. odmah ispod BV — iz retka zaglavlja ili iz grupa; više naloga pobrojano", () => {
+  const o = obracun();
+  // Samo redak zaglavlja (stari obračuni): broj ostaje, odmah ispod BV, bez ponavljanja.
+  let z = retciZaglavlja(definicijaPdfObracuna({ vrsta: "aufmass", obracun: o, list: o.listovi[0], tvrtka: {}, projekt: {} }));
+  assert.deepEqual(z, [["BV:", "Musterstraße 5, 12345 Musterstadt"], ["Auftrags-Nr.:", "1000-2000"]]);
+  // Brojevi po grupama, list sa stavkama obje grupe → oba naloga s nazivima.
+  const o2 = { ...obracun(), zaglavlje: [{ oznaka: "BV:", tekst: "Musterstraße 5" }, { oznaka: "Kostenstelle:", tekst: "202589" }, { oznaka: "Leistung:", tekst: "Balkone" }] };
+  o2.grupe[0].auftragNr = "4500-1"; o2.grupe[1].auftragNr = "4500-2";
+  z = retciZaglavlja(definicijaPdfObracuna({ vrsta: "aufmass", obracun: o2, list: o2.listovi[1], tvrtka: {}, projekt: {} }));
+  assert.deepEqual(z, [["BV:", "Musterstraße 5"], ["Auftrags-Nr.:", "4500-1 (Hauptauftrag); 4500-2 (Nachtrag 01)"], ["Kostenstelle:", "202589"], ["Leistung:", "Balkone"]]);
+  // List samo sa stavkama glavnog ugovora → samo njegov nalog.
+  z = retciZaglavlja(definicijaPdfObracuna({ vrsta: "abrechnung", obracun: o2, list: o2.listovi[0], tvrtka: {}, projekt: {} }));
+  assert.deepEqual(z[1], ["Auftrags-Nr.:", "4500-1"]);
+  // Isti broj u obje grupe → naveden jednom, bez naziva.
+  o2.grupe[1].auftragNr = "4500-1";
+  z = retciZaglavlja(definicijaPdfObracuna({ vrsta: "aufmass", obracun: o2, list: o2.listovi[1], tvrtka: {}, projekt: {} }));
+  assert.deepEqual(z[1], ["Auftrags-Nr.:", "4500-1"]);
+  // Ni redak ni grupe nemaju broj → zaglavlje kakvo jest.
+  const o3 = { ...obracun(), zaglavlje: [{ oznaka: "BV:", tekst: "X" }, { oznaka: "Gewerk:", tekst: "Balkone" }] };
+  assert.deepEqual(retciZaglavlja(definicijaPdfObracuna({ vrsta: "aufmass", obracun: o3, list: o3.listovi[1], tvrtka: {}, projekt: {} })), [["BV:", "X"], ["Gewerk:", "Balkone"]]);
+});

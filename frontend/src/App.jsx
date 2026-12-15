@@ -20031,7 +20031,7 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
       <div className="card" style={{ padding: 16 }}>
         <p style={{ fontSize: 13, marginTop: 0 }}>Projekt još nema obračun. Upišite ugovor (pozicije s jediničnim cijenama, može se zalijepiti iz Excela) i Nachträge, a zatim radite obračunske listove I, II, III … — ERP računa iznose, „Bis jetzt fakturiert” i iznos računa te izrađuje Aufmaßblatt i Abrechnungsblatt na njemačkom.</p>
         {mozeMijenjati ? <Btn variant="primary" icon={Plus} onClick={() => setUgovorOtvoren(prazanObracun({ projekt, kupac }))}>Započni obračun</Btn> : <p style={{ fontSize: 12, color: "var(--ink-faint)" }}>Obračun može započeti tko smije mijenjati projekte.</p>}
-        {ugovorOtvoren && <UgovorObracunaModal pocetno={ugovorOtvoren} onClose={() => setUgovorOtvoren(null)} sprema={sprema} onSpremi={async (novi) => { if (await spremi(novi, "Obračun je spremljen.")) setUgovorOtvoren(null); }} />}
+        {ugovorOtvoren && <UgovorObracunaModal pocetno={ugovorOtvoren} brojeviNarudzbiKupca={(db.narudzbe || []).filter((n) => n.projektId === projekt.id).map((n) => n.broj).filter(Boolean)} onClose={() => setUgovorOtvoren(null)} sprema={sprema} onSpremi={async (novi) => { if (await spremi(novi, "Obračun je spremljen.")) setUgovorOtvoren(null); }} />}
       </div>
     );
   }
@@ -20207,7 +20207,7 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
         {stanje.izmijenio && <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 8 }}>Zadnja izmjena: {stanje.izmijenio}{stanje.izmijenjeno ? `, ${new Date(stanje.izmijenjeno).toLocaleString("hr-HR")}` : ""}</div>}
       </div>
 
-      {ugovorOtvoren && <UgovorObracunaModal pocetno={ugovorOtvoren} onClose={() => setUgovorOtvoren(null)} sprema={sprema} onSpremi={async (novi) => {
+      {ugovorOtvoren && <UgovorObracunaModal pocetno={ugovorOtvoren} brojeviNarudzbiKupca={(db.narudzbe || []).filter((n) => n.projektId === projekt.id).map((n) => n.broj).filter(Boolean)} onClose={() => setUgovorOtvoren(null)} sprema={sprema} onSpremi={async (novi) => {
         // Uklonjene stavke nestaju i iz redova nefakturiranih listova (fakturirani imaju snimku).
         const ids = new Set(sveStavkeObracuna(novi).map((s) => s.id));
         const listoviOciseni = novi.listovi.map((l) => (l.status === "fakturirano" ? l : { ...l, redovi: Object.fromEntries(Object.entries(l.redovi || {}).filter(([k]) => ids.has(k))) }));
@@ -20242,7 +20242,7 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
 }
 
 // Uređivanje zaglavlja, ugovora i Nachträge (lokalna kopija; sprema se tek na "Spremi").
-function UgovorObracunaModal({ pocetno, onClose, onSpremi, sprema }) {
+function UgovorObracunaModal({ pocetno, brojeviNarudzbiKupca = [], onClose, onSpremi, sprema }) {
   const [d, setD] = useState(pocetno);
   const [lijepi, setLijepi] = useState(null); // { grupaId, tekst }
   const setGrupa = (gid, patch) => setD((x) => ({ ...x, grupe: x.grupe.map((g) => (g.id === gid ? { ...g, ...patch } : g)) }));
@@ -20289,6 +20289,7 @@ function UgovorObracunaModal({ pocetno, onClose, onSpremi, sprema }) {
             <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 8 }}>
               <div style={{ flex: "1 1 200px" }}><div className="label">{g.vrsta === "nachtrag" ? "Nachtrag (naziv na listu)" : "Glavni ugovor (naziv na listu)"}</div><input {...inp} value={g.naziv} onChange={(e) => setGrupa(g.id, { naziv: e.target.value })} /></div>
               {g.vrsta === "nachtrag" && <div style={{ width: 110 }}><div className="label">Broj</div><input {...inp} value={g.broj} placeholder="NA01" onChange={(e) => setGrupa(g.id, { broj: e.target.value })} /></div>}
+              <div style={{ width: 170 }} title="Broj narudžbe kupca (Auftrag/Bestellung) za ovaj dio ugovora — ispisuje se ispod BV na Aufmaß- i Abrechnungsblattu; ako se stavke lista odnose na više naloga, navode se svi."><div className="label">Auftrag-Nr. kupca</div><input {...inp} list="obracun-narudzbe-kupca" value={g.auftragNr || ""} placeholder={g.vrsta === "nachtrag" ? "npr. 4500-0002" : "npr. 4500-0001"} onChange={(e) => setGrupa(g.id, { auftragNr: e.target.value })} /></div>
               <div style={{ width: 150 }}><div className="label">Datum narudžbe</div><input {...inp} type="date" value={g.datum || ""} onChange={(e) => setGrupa(g.id, { datum: e.target.value })} /></div>
               <div style={{ width: 110 }}><div className="label">Popust %</div><input {...inp} type="number" min="0" max="100" step="0.01" value={g.popustPct} onChange={(e) => setGrupa(g.id, { popustPct: e.target.value })} /></div>
               <div style={{ marginLeft: "auto", fontSize: 12.5 }} className="f-mono">{ug?.popust ? `${fmtCurDec(ug.bruto)} − ${fmtCurDec(ug.popust)} = ` : ""}<strong>{fmtCurDec(ug?.neto)}</strong></div>
@@ -20330,6 +20331,7 @@ function UgovorObracunaModal({ pocetno, onClose, onSpremi, sprema }) {
           </div>
         );
       })}
+      <datalist id="obracun-narudzbe-kupca">{[...new Set(brojeviNarudzbiKupca)].map((b) => <option key={b} value={b} />)}</datalist>
       <Btn icon={Plus} onClick={dodajNachtrag}>Dodaj Nachtrag</Btn>
       <div style={{ textAlign: "right", fontSize: 13, marginTop: 8 }}>{Number(d.ugovorenaVrijednost) > 0 ? <>Po stavkama: <span className="f-mono">{fmtCurDec(u.neto)}</span> · iznos ugovora (ručno): <strong className="f-mono">{fmtCurDec(Number(d.ugovorenaVrijednost))}</strong></> : <>Naručeno ukupno: <strong className="f-mono">{fmtCurDec(u.neto)}</strong></>}</div>
       {lijepi && (

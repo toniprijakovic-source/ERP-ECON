@@ -2,7 +2,7 @@
 // (količina × E.P. × Fertig % = G.P., zbrojevi po grupi, Gesamt Summe, Bis jetzt fakturiert, iznos ovog računa). Raspored je isti kao u
 // dosadašnjem Excelu "<RN>_Aufmaß, Abrechnungsblatt.xls". Izračun daje obracunSituacija.js (fakturirani list = njegova snimka).
 import { ucitajPdfMake } from "./pdfNabave.js";
-import { izracunLista, rimski } from "./obracunSituacija.js";
+import { izracunLista, rimski, nalogaNaListu, tekstNaloga, jeRedakAuftraga } from "./obracunSituacija.js";
 
 const de = (n, dec = 2) => (Number(n) || 0).toLocaleString("de-DE", { minimumFractionDigits: dec, maximumFractionDigits: dec });
 const deKol = (n) => (Number(n) || 0).toLocaleString("de-DE", { maximumFractionDigits: 3 });
@@ -22,9 +22,9 @@ export function definicijaPdfObracuna({ vrsta, obracun, list, tvrtka, projekt })
   const iz = izracunLista(obracun, list);
   const siva = "#555";
   const viseGrupa = iz.grupe.filter((g) => g.linije.length).length > 1;
-  const brojStupaca = cijene ? 7 : 4;
+  const brojStupaca = cijene ? 7 : 5;
   const prazno = (n) => Array.from({ length: n }, () => "");
-  const zaglavljeTablice = (cijene ? ["Pos. Nr.", "Leistungsbeschreibung", "Menge", "Einheit", "E.P. (€)", "Fertig (%)", "G.P. (€)"] : ["Pos. Nr.", "Leistungsbeschreibung", "Menge", "Einheit"])
+  const zaglavljeTablice = (cijene ? ["Pos. Nr.", "Leistungsbeschreibung", "Menge", "Einheit", "E.P. (€)", "Fertig (%)", "G.P. (€)"] : ["Pos. Nr.", "Leistungsbeschreibung", "Menge", "Einheit", "Fertig (%)"])
     .map((x, i) => ({ text: x, bold: true, fillColor: "#EEF1F4", alignment: i >= 2 && i !== 3 ? "right" : "left" }));
   const tijelo = [zaglavljeTablice];
   iz.grupe.forEach((g) => {
@@ -34,7 +34,9 @@ export function definicijaPdfObracuna({ vrsta, obracun, list, tvrtka, projekt })
       if (l.tip === "naslov") { tijelo.push([{ text: l.pozicija || "", bold: true }, { text: l.opis || "", bold: true, colSpan: brojStupaca - 1 }, ...prazno(brojStupaca - 2)]); return; }
       const opis = [l.opis, l.dodatak].filter(Boolean).join(" ");
       const red = [{ text: l.prvi ? l.pozicija : "", noWrap: true }, opis, { text: deKol(l.kolicina), alignment: "right" }, l.jm || ""];
+      // Aufmaßblatt pokazuje Fertig % kao i Abrechnungsblatt (količina 8 × 80 % — kupac potvrđuje i stupanj gotovosti).
       if (cijene) red.push({ text: de(l.cijena), alignment: "right" }, { text: `${deKol(l.posto)} %`, alignment: "right" }, { text: de(l.iznos), alignment: "right" });
+      else red.push({ text: `${deKol(l.posto)} %`, alignment: "right" });
       tijelo.push(red);
     });
     if (cijene) tijelo.push([{ text: `Summe${viseGrupa && g.naziv ? ` ${g.naziv}` : ""}:`, bold: true, alignment: "right", colSpan: 6 }, ...prazno(5), { text: de(g.zbroj), bold: true, alignment: "right" }]);
@@ -53,6 +55,17 @@ export function definicijaPdfObracuna({ vrsta, obracun, list, tvrtka, projekt })
     ],
   };
   const naslov = naslovPdfObracuna(vrsta, list);
+  // Zaglavlje: ispod BV ide broj narudžbe kupca (Auftrags-Nr.) — svi nalozi na koje se odnose stavke lista (glavni ugovor, Nachträge).
+  // Redak "Auftrags-Nr." iz zaglavlja tada se ne ponavlja (njegova oznaka ostaje, a broj je već u popisu naloga).
+  const nalozi = nalogaNaListu(obracun, list);
+  const retciZaglavlja = (obracun?.zaglavlje || []).filter((z) => z.oznaka || z.tekst);
+  let zaglavlje = retciZaglavlja;
+  if (nalozi.length) {
+    const oznakaNaloga = (retciZaglavlja.find(jeRedakAuftraga) || {}).oznaka || "Auftrags-Nr.:";
+    zaglavlje = retciZaglavlja.filter((z) => !jeRedakAuftraga(z));
+    const iBv = zaglavlje.findIndex((z) => /^\s*BV\b/i.test(z.oznaka || ""));
+    zaglavlje.splice(iBv + 1, 0, { oznaka: oznakaNaloga, tekst: tekstNaloga(nalozi) });
+  }
   return {
     pageSize: "A4",
     pageMargins: [36, 36, 36, 44],
@@ -67,10 +80,10 @@ export function definicijaPdfObracuna({ vrsta, obracun, list, tvrtka, projekt })
         ],
         margin: [0, 0, 0, 12],
       },
-      { table: { widths: [80, "*"], body: (obracun?.zaglavlje || []).filter((z) => z.oznaka || z.tekst).map((z) => [{ text: z.oznaka || "", bold: true }, z.tekst || ""]) }, layout: "noBorders", margin: [0, 0, 0, 10] },
+      { table: { widths: [80, "*"], body: zaglavlje.map((z) => [{ text: z.oznaka || "", bold: true }, z.tekst || ""]) }, layout: "noBorders", margin: [0, 0, 0, 10] },
       { columns: [{ width: "*", text: naslov, bold: true, fontSize: 13 }, { width: 150, text: `Stand: ${datumDe(list?.datum)}`, alignment: "right", margin: [0, 3, 0, 0] }], margin: [0, 0, 0, 8] },
       {
-        table: { headerRows: 1, widths: cijene ? [50, "*", 40, 34, 56, 44, 66] : [56, "*", 56, 50], body: tijelo },
+        table: { headerRows: 1, widths: cijene ? [50, "*", 40, 34, 56, 44, 66] : [56, "*", 56, 50, 56], body: tijelo },
         layout: { hLineWidth: (i, node) => (i === 0 || i === 1 || i === node.table.body.length ? 0.8 : 0.3), vLineWidth: () => 0, hLineColor: () => "#9AA3AD", paddingTop: () => 2.5, paddingBottom: () => 2.5 },
       },
       ...(zbrojevi.length ? [{ table: { widths: ["*", 100], body: zbrojevi }, layout: "noBorders", margin: [0, 8, 0, 0] }] : []),

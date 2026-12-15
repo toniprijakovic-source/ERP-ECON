@@ -128,6 +128,26 @@ export const snimkaLista = (obracun, list) => JSON.parse(JSON.stringify(izracunL
 // Obračunata količina stavke na listu: Σ količina × % (npr. 8 kom × 80 % + 42 kom × 95 %) — za usporedbu s ugovorom gleda se samo količina.
 export const kolicinaNaListu = (list, stavkaId) => r2((list?.redovi?.[stavkaId] || []).reduce((a, r) => a + broj(r.kolicina), 0));
 
+// Narudžbe kupca (Auftrag-Nr.) na koje se odnose stavke lista: grupe (glavni ugovor, Nachträge) koje na listu imaju obračunatu količinu
+// (ako nijedna nema, sve grupe). Broj je auftragNr grupe; glavnom ugovoru bez broja vrijedi redak zaglavlja "Auftrags-Nr.".
+// Isti broj u više grupa navodi se jednom. Vraća [{ broj, nazivi: [naziv grupe, …] }].
+export const jeRedakAuftraga = (z) => /auftrag|bestell/i.test(String(z?.oznaka || ""));
+export function nalogaNaListu(obracun, list) {
+  const iz = izracunLista(obracun, list);
+  const aktivne = new Set(iz.grupe.filter((g) => g.linije.some((l) => l.tip === "stavka" && broj(l.kolicina))).map((g) => g.id));
+  const izZaglavlja = String(((obracun?.zaglavlje || []).find((z) => jeRedakAuftraga(z) && String(z?.tekst || "").trim()) || {}).tekst || "").trim();
+  const rezultat = [];
+  (obracun?.grupe || []).filter((g) => !aktivne.size || aktivne.has(g.id)).forEach((g) => {
+    const b = String(g.auftragNr || "").trim() || (g.vrsta === "ugovor" ? izZaglavlja : "");
+    if (!b) return;
+    const postoji = rezultat.find((x) => x.broj === b);
+    if (postoji) postoji.nazivi.push(g.naziv || ""); else rezultat.push({ broj: b, nazivi: [g.naziv || ""] });
+  });
+  return rezultat;
+}
+// Tekst za zaglavlje lista: jedan nalog = samo broj; više naloga = "4500-1 (Hauptauftrag); 4500-2 (Nachtrag 01)".
+export const tekstNaloga = (nalozi) => (nalozi.length === 1 ? nalozi[0].broj : nalozi.map((n) => `${n.broj}${n.nazivi.filter(Boolean).length ? ` (${n.nazivi.filter(Boolean).join(", ")})` : ""}`).join("; "));
+
 // Novi list kopira redove zadnjeg lista (kumulativno: sljedeći obračun kreće od dosadašnjeg stanja), redni broj +1, status nacrt.
 export function noviList(obracun, datum) {
   const listovi = poRb(obracun?.listovi);
