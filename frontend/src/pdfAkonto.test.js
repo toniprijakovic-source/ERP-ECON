@@ -18,7 +18,7 @@ const podaci = {
 test("A-Konto Rechnung: sadržaj kao u dosadašnjem dokumentu", () => {
   const d = definicijaPdfAkonto(podaci);
   const t = tekstovi(d.content) + tekstovi(d.footer(1, 1));
-  for (const x of ["A-Konto Rechnung Nr.:", "9/1/3", "Balkonanlage - Vorauszahlung", "30%", "176.411,76 €", "52.923,53 €", "Summe 1(€)=", "Bis jetzt fakturiert (€)=", "Gesamt zu zahlen (€)=", "Auftrags-Nr.:", "4500123", "USt-IdNr.: DE123456789", "Steuerfreie innergemeinschaftliche Lieferung;", "Direktor: Test Direktor", "Durch: Test Izradio", "11.12.2026.", "25.12.2026."]) assert.ok(t.includes(x), `nedostaje: ${x}`);
+  for (const x of ["A-Konto Rechnung Nr.:", "9/1/3", "Balkonanlage - Vorauszahlung", "30%", "176.411,76 €", "52.923,53 €", "Summe 1(€)=", "Bis jetzt fakturiert (€)=", "Gesamt zu zahlen (€)=", "KST:", "4500123", "USt-IdNr.: DE123456789", "Steuerfreie innergemeinschaftliche Lieferung;", "Direktor: Test Direktor", "Durch: Test Izradio", "11.12.2026.", "25.12.2026."]) assert.ok(t.includes(x), `nedostaje: ${x}`);
   assert.equal(d.watermark, undefined, "izdan račun nema oznaku nacrta");
   assert.equal(nazivPdfAkonto(podaci.avans, podaci.projekt), "RN 170-900 A-Konto Rechnung 9-1-3.pdf");
 });
@@ -50,4 +50,11 @@ test("stvarna izrada PDF-a (pdfmake)", async () => {
   const buf = Buffer.from(await pdfMake.createPdf(definicijaPdfAkonto(podaci)).getBuffer());
   assert.equal(buf.slice(0, 5).toString(), "%PDF-");
   assert.equal((buf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) || []).length, 1, "jedna stranica");
+});
+
+test("A-Konto: broj narudžbe kupca kao KST, BV i Gewerk iz projekta", () => {
+  const d = definicijaPdfAkonto({ ...podaci, projekt: { ...podaci.projekt, bv: "Projekt-BV 3, Musterstadt", gewerk: "Balkonanlagen" } });
+  const c = JSON.stringify(d.content);
+  assert.ok(c.includes("KST: ") && !c.includes("Auftrags-Nr.:") && c.includes("4500123"), "Auftrags-Nr. → KST");
+  assert.ok(c.includes("Projekt-BV 3, Musterstadt") && !c.includes("Musterstadt, Musterweg 7") && c.includes("Balkonanlagen"), "BV i Gewerk iz projekta");
 });

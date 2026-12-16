@@ -116,6 +116,12 @@ async function dohvatiObracun(sifra, broj) {
   return { auftragsNr: r.auftragsNr || "", list: r.list || {}, vorauszahlung: r.vorauszahlung || null, gesamtauftrag: Number(r.gesamtauftrag) || 0, prilozi, kumulativ: r.kumulativ || null, racunErp: r.racunErp || null };
 }
 
+// Zaglavlje XRechnunga iz projekta (Osnovni podaci): { bv, gewerk, kostenstelle, gewerkenummer } ili null.
+async function dohvatiProjektPodatke(sifra) {
+  const r = await api("GET", `/api/most/projekt-podaci?sifra=${encodeURIComponent(sifra)}`);
+  return r?.nadjeno ? { bv: r.bv || "", gewerk: r.gewerk || "", kostenstelle: r.kostenstelle || "", gewerkenummer: r.gewerkenummer || "" } : null;
+}
+
 // Je li račun izrađen u Fakture-IZVOZ (ERP) — tada XRechnung prilaže gotov Rechnung PDF iz mape računa (lib/izvoz.js).
 async function dohvatiIzvoz(sifra, broj) {
   const r = await api("GET", `/api/most/izvoz/racun?sifra=${encodeURIComponent(sifra)}&broj=${encodeURIComponent(broj)}`);
@@ -134,7 +140,7 @@ async function obradiZadatak(z) {
       : vrsta === "izvoz-skenovi" ? await popisSkenova(z, okolina)
       : vrsta === "izvoz-sken" ? await spremiSken(z, okolina, { apiBajtovi, api })
       : vrsta === "izvoz-rechnung" ? await izradiRechnung(z, okolina, { apiBajtovi, dohvatiObracun })
-      : await obradi(z, { ...okolina, dohvatiObracun, dohvatiIzvoz });
+      : await obradi(z, { ...okolina, dohvatiObracun, dohvatiIzvoz, dohvatiProjektPodatke });
   } catch (e) {
     if (!(e instanceof Greska)) console.error(e);
     rezultat = { status: "Greška", poruke: [e instanceof Greska ? e.message : `Neočekivana greška: ${e.message}`] };

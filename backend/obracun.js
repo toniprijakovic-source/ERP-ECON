@@ -68,6 +68,18 @@ function auftragsNrObracuna(ob) {
   return tekst(izZaglavlja || izGrupa, 100);
 }
 
+// Zaglavlje računa iz projekta (Osnovni podaci: Bauvorhaben, Gewerk, Kostenstelle, Gewerkenummer — od 16.12.2026.); BV i Gewerk bez upisa u
+// projektu uzimaju se kao dosad iz zaglavlja obračuna. Isto koriste XRechnung (most), A-Konto i PDF-ovi obračuna u aplikaciji (obracunSituacija.js).
+function podaciProjektaZaRacun(projekt, ob) {
+  const izZaglavlja = (re) => tekst(((ob?.zaglavlje || []).find((z) => re.test(z?.oznaka || "") && String(z?.tekst || "").trim()) || {}).tekst, 200);
+  return {
+    bv: tekst(projekt?.bv, 200) || izZaglavlja(/^\s*(bv|bauvorhaben)\b/i),
+    gewerk: tekst(projekt?.gewerk, 120) || izZaglavlja(/^\s*gewerk(?!e?nummer)/i),
+    kostenstelle: tekst(projekt?.kostenstelle, 60),
+    gewerkenummer: tekst(projekt?.gewerkenummer, 60),
+  };
+}
+
 // Oblik i granice dokumenta (vrijednosti se ne izračunavaju ovdje — to radi preglednik; ovdje samo da u bazu ne uđe ništa neočekivano).
 function ocistiObracun(p) {
   if (!p || typeof p !== "object" || Array.isArray(p)) throw greska(400, "Neispravan obračun.");
@@ -439,7 +451,7 @@ function registrirajObracun(app, d) {
         const pr = (await pool.query(SQL.priloziLista, [p.id, avans.id])).rows.filter((x) => x.vrsta === "akonto").map((x) => ({ id: x.id, vrsta: x.vrsta, naziv: x.naziv, mime: x.mime }));
         // racunErp: sve što most treba za XRechnung bez Konplasta (kupac, tvrtka, IBAN, iznos, datumi); kontakt = tko je zadnji spremio obračun.
         const racunErp = AK.redniBrojAkonta(avans.racunBroj)
-          ? AK.racunErpAvansa({ avans, ob, projekt: p, kupac: await kupacProjekta(p), tvrtka: (await ucitajKljuc("postavkeTvrtke")) || {}, kontakt: red?.izmijenio || "" })
+          ? { ...AK.racunErpAvansa({ avans, ob, projekt: p, kupac: await kupacProjekta(p), tvrtka: (await ucitajKljuc("postavkeTvrtke")) || {}, kontakt: red?.izmijenio || "" }), bv: podaciProjektaZaRacun(p, ob).bv }
           : null;
         return res.json({ nadjeno: true, auftragsNr, gesamtauftrag: gesamtauftrag || avans.osnovica || 0, list: {}, vorauszahlung: { opis: avans.opis, postotak: avans.postotak, osnovica: avans.osnovica, iznos: avans.iznos }, prilozi: pr, ...(racunErp ? { racunErp } : {}) });
       }
@@ -449,6 +461,14 @@ function registrirajObracun(app, d) {
       const prilozi = (await pool.query(SQL.priloziLista, [p.id, list.id])).rows.sort((a, b) => redoslijed[a.vrsta] - redoslijed[b.vrsta]).map((x) => ({ id: x.id, vrsta: x.vrsta, naziv: x.naziv, mime: x.mime }));
       // kumulativ: avansi i prijašnji računi iz ERP obračuna — most ga koristi kad uz račune nema kumulativ.json (novi projekti, Fakture-IZVOZ).
       res.json({ nadjeno: true, auftragsNr, gesamtauftrag, list: { rb: list.rb, konacni: !!list.konacni, datumPotvrde: list.datumPotvrde || "", potvrdio: list.potvrdio || "" }, prilozi, kumulativ: kumulativZaMost(ob, broj) });
+    }));
+    // Zaglavlje XRechnunga iz projekta (BV, Gewerk, Kostenstelle, Gewerkenummer) — za svaki račun projekta, i bez obračuna.
+    app.get("/api/most/projekt-podaci", mostAutentikacija, obradi(async (req, res) => {
+      const sifra = tekst(req.query.sifra, 60);
+      const p = ((await ucitajKljuc("projekti")) || []).find((x) => String(x.sifra || "").trim() === sifra);
+      if (!p) return res.json({ nadjeno: false });
+      const ob = (await pool.query(SQL.jedan, [p.id])).rows[0]?.podaci;
+      res.json({ nadjeno: true, ...podaciProjektaZaRacun(p, ob) });
     }));
     // Avansni računi u Konplastu (IP) i datoteke u mapi PREDUJAM (most/lib/avansi-konplast.js, svake 2 minute kad se nešto promijeni).
     app.post("/api/most/avansi-konplast", mostAutentikacija, obradi(async (req, res) => {
@@ -487,4 +507,4 @@ async function fakturirajListIzvoz(client, { projektId, podaci, verzija, listId,
   return list;
 }
 
-module.exports = { registrirajObracun, ocistiObracun, zastitiFakturirane, provjeriPrijelaze, auftragsNrObracuna, samoFakturiranjeLista, kumulativZaMost, fakturirajListIzvoz, SQL_OBRACUNA: SQL };
+module.exports = { podaciProjektaZaRacun, registrirajObracun, ocistiObracun, zastitiFakturirane, provjeriPrijelaze, auftragsNrObracuna, samoFakturiranjeLista, kumulativZaMost, fakturirajListIzvoz, SQL_OBRACUNA: SQL };

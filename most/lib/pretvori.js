@@ -181,7 +181,14 @@ export async function izradi(racun, ctx) {
   const projektBr = (racun.napomena.match(/(?:Projekt-Nr|Auftragsnummer|Auftrags-Nr)\.*:\s*(\S+)/i) || [])[1] || ctx.sifra;
   const referenca = ctx.referenca || projektBr;
   const abschlag = !!ctx.kumulativ && !jeAkonto;
-  let k = null, cfg = null, pdfBytes = null, pdfNaziv = "", napomena = racun.napomena;
+  // Zaglavlje iz projekta (ERP → Osnovni podaci: Bauvorhaben, Gewerk, Kostenstelle, Gewerkenummer; od 16.12.2026.): redci napomene "BV: …",
+  // "Gewerk: …", "Kostenstelle: …", "Gewerkenummer: …" (prikaz ih stavlja pod Rechnungsdaten), Kostenstelle i kao BT-19 (AccountingCost).
+  // Kad ih ERP ima, isti podaci iz Konplastove napomene (BV, Auftragsnummer, Gewerk, Projekt) se izostavljaju.
+  const pp = ctx.projekt || {};
+  const kopfRedovi = [pp.bv && `BV: ${pp.bv}`, pp.gewerk && `Gewerk: ${pp.gewerk}`, pp.kostenstelle && `Kostenstelle: ${pp.kostenstelle}`, pp.gewerkenummer && `Gewerkenummer: ${pp.gewerkenummer}`].filter(Boolean);
+  const KOPF_U_NAPOMENI = /^(BV|Bauvorhaben|Gewerk|Gewerkenummer|Kostenstelle|KST|Auftrags?nummer|Auftrags-Nr|Projekt)\b/i;
+  const napomenaRacuna = kopfRedovi.length ? [...kopfRedovi, ...racun.napomena.split("\n").map((s) => s.trim()).filter((s) => s && !KOPF_U_NAPOMENI.test(s))].join("\n") : racun.napomena;
+  let k = null, cfg = null, pdfBytes = null, pdfNaziv = "", napomena = napomenaRacuna;
 
   for (const l of racun.linije) {
     if (Math.abs(r2((l.kolicina * l.cijena) / l.osnovnaKolicina) - l.iznos) > 0.011) poruke.push(`Stavka ${l.id}: količina × cijena (${iznosDe(r2((l.kolicina * l.cijena) / l.osnovnaKolicina))}) ne odgovara iznosu stavke (${iznosDe(l.iznos)}).`);
@@ -193,7 +200,7 @@ export async function izradi(racun, ctx) {
     pdfBytes = await napraviPdf({ k, cfg, racun, razdoblje, projektBr });
     pdfNaziv = `Zahlungsspezifikation_${racun.broj.replace(/\//g, "-")}.pdf`;
     napomena = [
-      racun.napomena.split("\n").map((s) => s.trim()).filter(Boolean).join("; "),
+      kopfRedovi.length ? napomenaRacuna : racun.napomena.split("\n").map((s) => s.trim()).filter(Boolean).join("; "),
       ctx.schluss ? "Schlussrechnung" : `${cfg.racuni.filter((q) => q.vrsta === "racun").length + 1}. Abschlagsrechnung`,
     ].join("\n");
   } else if (jeAkonto && (ctx.obracun?.prilozi || []).some((p) => p.vrsta === "akonto" && p.bajtovi?.length)) {
@@ -295,7 +302,8 @@ export async function izradi(racun, ctx) {
   <cbc:DueDate>${racun.dospijece}</cbc:DueDate>` : ""}
   <cbc:InvoiceTypeCode>${racun.tip}</cbc:InvoiceTypeCode>${napomena ? `
   <cbc:Note>${x(napomena)}</cbc:Note>` : ""}
-  <cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>
+  <cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>${pp.kostenstelle ? `
+  <cbc:AccountingCost>${x(pp.kostenstelle)}</cbc:AccountingCost>` : ""}
   <cbc:BuyerReference>${x(referenca)}</cbc:BuyerReference>${narudzbaXml}${refs}${prilogXml}${priloziObracunaXml}${anlagenXml}
   <cac:ProjectReference><cbc:ID>${x(projektBr)}</cbc:ID></cac:ProjectReference>
   <cac:AccountingSupplierParty><cac:Party>
@@ -313,10 +321,11 @@ export async function izradi(racun, ctx) {
     <cac:PartyTaxScheme><cbc:CompanyID>${x(pdvKupac)}</cbc:CompanyID><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:PartyTaxScheme>
     <cac:PartyLegalEntity><cbc:RegistrationName>${x(kup.naziv)}</cbc:RegistrationName></cac:PartyLegalEntity>
   </cac:Party></cac:AccountingCustomerParty>
+${`
   <cac:Delivery>
     <cbc:ActualDeliveryDate>${racun.isporuka || racun.datum}</cbc:ActualDeliveryDate>
     <cac:DeliveryLocation><cac:Address>${isp?.ulica ? `<cbc:StreetName>${x(isp.ulica)}</cbc:StreetName>` : ""}${isp?.grad ? `<cbc:CityName>${x(isp.grad)}</cbc:CityName>` : ""}${isp?.posta ? `<cbc:PostalZone>${x(isp.posta)}</cbc:PostalZone>` : ""}<cac:Country><cbc:IdentificationCode>${x(isp?.drzava || kup.drzava)}</cbc:IdentificationCode></cac:Country></cac:Address></cac:DeliveryLocation>
-  </cac:Delivery>
+  </cac:Delivery>`}
   <cac:PaymentMeans>
     <cbc:PaymentMeansCode>58</cbc:PaymentMeansCode>
     <cbc:PaymentID>${x(racun.broj)}</cbc:PaymentID>

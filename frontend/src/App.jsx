@@ -46,7 +46,7 @@ import { jeAvans, vrijednostNarudzbe, stanjeAvansaProjekta, prijedlogOdbitka, op
 import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, napraviExcelRazduzenja, rokZakljucavanja, MJESECI as MJESECI_RAZDUZENJA } from "./razduzenje";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
-import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna, dostupniStatusi, ugovorenaVrijednost, noviAvans, iznosAvansa, postotakAvansa, zbrojAvansa, odbitakAvansa, prijasnjiAvansi, zahlungsspezifikacija } from "./obracunSituacija";
+import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna, dostupniStatusi, ugovorenaVrijednost, noviAvans, iznosAvansa, postotakAvansa, zbrojAvansa, odbitakAvansa, prijasnjiAvansi, zahlungsspezifikacija, zaglavljeSProjektom } from "./obracunSituacija";
 import { napraviPdfAkonto, nazivPdfAkonto } from "./pdfAkonto";
 import { napraviPdfObracuna, nazivDatotekePdfObracuna, zaglavljeLista } from "./pdfObracuna";
 import { kandidati as kandidatiFaktureIzvoz, predloziKonplast as predloziKonplastIzvoza, konplastZaProjekt as konplastZaProjektIzvoz, zadnjiRechnungProjekta, zahlungsziel as zahlungszielIzvoza, danaZahlungsziel as danaZahlungszielIzvoza, oznakaDokumenta as oznakaDokumentaIzvoza, predlozeneOtpremnice as predlozeneOtpremniceIzvoza, isporukaRechnunga as isporukaRechnungaIzvoza, erstellt as erstelltIzvoza, brojAbschlaga as brojAbschlagaIzvoza, IZVOZ_POCETAK } from "./izvozRacuni";
@@ -14576,7 +14576,7 @@ function PlanSatiUnos({ nalog, onSpremi }) {
 /* ---------- Polja projekta (obrazac "Novi projekt" i tabovi "Osnovni podaci" / "Faze izrade" u detalju projekta) ---------- */
 // Polja koja se uređuju u obrascu; u detalju projekta spremaju se samo ona, preko najnovije verzije projekta (zadaci, isporuke i sl.
 // koje se u međuvremenu mijenjaju u drugim tabovima ne prepisuju se starom kopijom).
-const POLJA_OBRASCA_PROJEKTA = ["sifra", "naziv", "kupacId", "voditeljId", "kontaktOsoba", "kontaktEmail", "kontaktTelefon", "mjestoIsporuke", "status", "vrijednost", "zavrsnaObrada", "rokPocetka", "rokZavrsetka", "opis", "mapa", "faze", "dodaci"];
+const POLJA_OBRASCA_PROJEKTA = ["sifra", "naziv", "kupacId", "voditeljId", "kontaktOsoba", "kontaktEmail", "kontaktTelefon", "mjestoIsporuke", "bv", "gewerk", "kostenstelle", "gewerkenummer", "status", "vrijednost", "zavrsnaObrada", "rokPocetka", "rokZavrsetka", "opis", "mapa", "faze", "dodaci"];
 const obrazacIzProjekta = (p) => ({
   ...Object.fromEntries(POLJA_OBRASCA_PROJEKTA.map((k) => [k, p?.[k] ?? ""])),
   faze: { ...praznaFazaSati(), ...(p?.faze || {}) },
@@ -14602,8 +14602,11 @@ const dodaciObrasca = (setForma, radniNalozi, showToast) => ({
   },
 });
 // Osnovni podaci: sve iz obrasca osim faza izrade. termini = termini isporuke projekta (tada je rok završetka zadnji termin).
-function ProjektPoljaOsnovno({ forma, setForma, db, termini = [], disabled = false }) {
+function ProjektPoljaOsnovno({ forma, setForma, db, termini = [], disabled = false, projektId = "" }) {
   const postavi = (patch) => setForma((f) => ({ ...f, ...patch }));
+  // Broj narudžbe kupca oblika "30000000-6600000-0001" = Kostenstelle + Gewerkenummer (Kurzauftrag kupca, "KST").
+  const kstIzNarudzbe = projektId && !String(forma.kostenstelle || "").trim() && !String(forma.gewerkenummer || "").trim()
+    ? (db.narudzbe || []).filter((n) => n.projektId === projektId).map((n) => String(n.broj || "").trim().match(/^(\d{5,10})-(\d{4,9}-\d{2,6})$/)).find(Boolean) : null;
   return (
     <>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
@@ -14624,6 +14627,14 @@ function ProjektPoljaOsnovno({ forma, setForma, db, termini = [], disabled = fal
         <Field label="Telefon"><input className="input" disabled={disabled} value={forma.kontaktTelefon || ""} onChange={(e) => postavi({ kontaktTelefon: e.target.value })} /></Field>
       </div>
       <Field label="Mjesto isporuke"><input className="input" disabled={disabled} placeholder="npr. ulica i broj, poštanski broj, grad, država" value={forma.mjestoIsporuke || ""} onChange={(e) => postavi({ mjestoIsporuke: e.target.value })} /></Field>
+      <div className="label" style={{ marginTop: 6 }}>Za račune (njemački kupci) — zaglavlje XRechnunga i A-Konto Rechnunga</div>
+      <Field label="Bauvorhaben (BV)"><input className="input" disabled={disabled} placeholder="npr. naziv gradilišta, ulica, grad" value={forma.bv || ""} maxLength={200} onChange={(e) => postavi({ bv: e.target.value })} /></Field>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
+        <Field label="Gewerk"><input className="input" disabled={disabled} placeholder="npr. Balkonanlagen" value={forma.gewerk || ""} maxLength={120} onChange={(e) => postavi({ gewerk: e.target.value })} /></Field>
+        <Field label="Kostenstelle"><input className="input f-mono" disabled={disabled} placeholder="npr. 30000000" value={forma.kostenstelle || ""} maxLength={60} onChange={(e) => postavi({ kostenstelle: e.target.value })} /></Field>
+        <Field label="Gewerkenummer"><input className="input f-mono" disabled={disabled} placeholder="npr. 6600000-0001" value={forma.gewerkenummer || ""} maxLength={60} onChange={(e) => postavi({ gewerkenummer: e.target.value })} /></Field>
+      </div>
+      {kstIzNarudzbe && !disabled && <div style={{ fontSize: 12, color: "var(--ink-soft)", margin: "-4px 0 10px" }}>Broj narudžbe kupca {kstIzNarudzbe[0]} = Kostenstelle {kstIzNarudzbe[1]} + Gewerkenummer {kstIzNarudzbe[2]}. <button type="button" style={{ ...STIL_LINK_GUMBA }} onClick={() => postavi({ kostenstelle: kstIzNarudzbe[1], gewerkenummer: kstIzNarudzbe[2] })}>Upiši ih</button></div>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
         <Field label="Status"><select className="select" disabled={disabled} value={forma.status} onChange={(e) => postavi({ status: e.target.value })}>{STATUSI_PROJEKTA.map((s) => <option key={s}>{s}</option>)}</select></Field>
         <Field label="Vrijednost (€)"><input className="input f-mono" type="number" disabled={disabled} value={forma.vrijednost} onChange={(e) => postavi({ vrijednost: e.target.value })} /></Field>
@@ -15364,7 +15375,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
 
       {tab === "osnovno" && (
         <div style={{ marginBottom: 16 }}>
-          <ProjektPoljaOsnovno forma={forma} setForma={setForma} db={db} termini={projekt.termini || []} disabled={!mozeUredjivati} />
+          <ProjektPoljaOsnovno forma={forma} setForma={setForma} db={db} termini={projekt.termini || []} disabled={!mozeUredjivati} projektId={projekt.id} />
           <div className="card" style={{ padding: "10px 14px", marginTop: 12, background: "var(--surface-alt)", fontSize: 12.5, display: "grid", gap: 4 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               Voditelj projekta: <strong>{voditelj ? `${voditelj.prezime} ${voditelj.ime}` : "nije dodijeljen"}</strong>
@@ -22763,7 +22774,7 @@ function RechnungIzvozModal({ red, zamjena, pregled, db, mojId, showToast, onOsv
     broj: konplast.broj.trim(), datum: konplast.datum, lieferdatum, zahlungsziel: zahlungszielDatum, erstellt: erstelltIzvoza(imeJa), durch: imeJa,
     naslov: vrsta === "obracun" ? (list.konacni ? "Schlussrechnung" : `${brojAbschlagaIzvoza(ob, list)}. Abschlagsrechnung`) : "", schluss: vrsta === "obracun" && !!list.konacni,
     kupac: { naziv: kupac?.naziv || "", adresa: kupac?.adresa || "", vatId: kupac?.oib || "" },
-    zaglavlje: vrsta === "obracun" ? zaglavljeLista(ob, list) : [{ oznaka: "BV:", tekst: projekt.naziv || "" }, ...(podloga?.narudzbaId ? [{ oznaka: "Bestellung Nr.:", tekst: (db.narudzbe || []).find((n) => n.id === podloga.narudzbaId)?.broj || "" }] : [])],
+    zaglavlje: vrsta === "obracun" ? zaglavljeLista({ ...ob, zaglavlje: zaglavljeSProjektom(ob?.zaglavlje, projekt) }, list) : [{ oznaka: "BV:", tekst: projekt.naziv || "" }, ...(podloga?.narudzbaId ? [{ oznaka: "Bestellung Nr.:", tekst: (db.narudzbe || []).find((n) => n.id === podloga.narudzbaId)?.broj || "" }] : [])],
     sifra: projekt.sifra,
     stavke: vrsta === "obracun"
       ? [{ pozicija: 1, opis: opisStavke, jm: "Kpl", kolicina: 1, cijena: izracun.ukupno, iznos: izracun.ukupno }]

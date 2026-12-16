@@ -132,6 +132,19 @@ export const kolicinaNaListu = (list, stavkaId) => r2((list?.redovi?.[stavkaId] 
 // (ako nijedna nema, sve grupe). Broj je auftragNr grupe; glavnom ugovoru bez broja vrijedi redak zaglavlja "Auftrags-Nr.".
 // Isti broj u više grupa navodi se jednom. Vraća [{ broj, nazivi: [naziv grupe, …] }].
 export const jeRedakAuftraga = (z) => /auftrag|bestell/i.test(String(z?.oznaka || ""));
+// Zaglavlje dokumenata iz projekta (Osnovni podaci: Bauvorhaben, Gewerk, Kostenstelle, Gewerkenummer; od 16.12.2026.): upisano u projektu ima
+// prednost pred zaglavljem obračuna, bez upisa ostaje kao dosad. KST (Kostenstelle-Gewerkenummer) ide ispod BV kad obračun nema redak Auftrags-Nr.
+export function zaglavljeSProjektom(zaglavlje, projekt) {
+  const t = (v) => String(v ?? "").trim();
+  const z = (zaglavlje || []).map((r) => ({ ...r }));
+  const jeBv = (r) => /^\s*(bv|bauvorhaben)\b/i.test(r.oznaka || "");
+  const bv = t(projekt?.bv), gewerk = t(projekt?.gewerk);
+  if (bv) { const i = z.findIndex(jeBv); if (i >= 0) z[i].tekst = bv; else z.unshift({ oznaka: "BV:", tekst: bv }); }
+  if (gewerk) { const i = z.findIndex((r) => /^\s*gewerk(?!e?nummer)/i.test(r.oznaka || "")); if (i >= 0) z[i].tekst = gewerk; else z.push({ oznaka: "Gewerk:", tekst: gewerk }); }
+  const kst = [t(projekt?.kostenstelle), t(projekt?.gewerkenummer)].filter(Boolean).join("-");
+  if (kst && !z.some((r) => (jeRedakAuftraga(r) || /^\s*kst\b/i.test(r.oznaka || "")) && t(r.tekst))) z.splice(z.findIndex(jeBv) + 1, 0, { oznaka: "KST:", tekst: kst });
+  return z;
+}
 export function nalogaNaListu(obracun, list) {
   const iz = izracunLista(obracun, list);
   const aktivne = new Set(iz.grupe.filter((g) => g.linije.some((l) => l.tip === "stavka" && broj(l.kolicina))).map((g) => g.id));

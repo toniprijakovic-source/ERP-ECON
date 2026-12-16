@@ -224,3 +224,14 @@ test("ručni iznos ugovora: vrijedi za naručeno, prijedlog avansa i odbitak (ka
   o.ugovorenaVrijednost = 0;
   assert.equal(sazetakObracuna(o).narucenoRucno, false);
 });
+
+test("zaglavlje iz projekta: BV i Gewerk iz Osnovnih podataka imaju prednost, KST ispod BV kad nema broja narudžbe", async () => {
+  const { zaglavljeSProjektom } = await import("./obracunSituacija.js");
+  const zag = [{ oznaka: "BV:", tekst: "Staro" }, { oznaka: "Auftrags-Nr.:", tekst: "4500-1" }, { oznaka: "Gewerk:", tekst: "Balkon" }];
+  assert.deepEqual(zaglavljeSProjektom(zag, {}), zag, "bez upisa u projektu ostaje kao u obračunu");
+  const n = zaglavljeSProjektom(zag, { bv: "Novi BV 1, Musterstadt", gewerk: "Balkonanlagen", kostenstelle: "300", gewerkenummer: "66-1" });
+  assert.deepEqual(n.map((z) => z.tekst), ["Novi BV 1, Musterstadt", "4500-1", "Balkonanlagen"], "BV i Gewerk zamijenjeni, broj narudžbe ostaje (nema dodatnog KST)");
+  assert.equal(zag[0].tekst, "Staro", "ulaz se ne mijenja");
+  const bez = zaglavljeSProjektom([], { bv: "BV X", gewerk: "G", kostenstelle: "300", gewerkenummer: "66-1" });
+  assert.deepEqual(bez.map((z) => `${z.oznaka} ${z.tekst}`), ["BV: BV X", "KST: 300-66-1", "Gewerk: G"], "prazno zaglavlje: BV, KST, Gewerk");
+});

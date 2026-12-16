@@ -2,7 +2,7 @@
 // (količina × E.P. × Fertig % = G.P., zbrojevi po grupi, Gesamt Summe, Bis jetzt fakturiert, iznos ovog računa). Raspored je isti kao u
 // dosadašnjem Excelu "<RN>_Aufmaß, Abrechnungsblatt.xls". Izračun daje obracunSituacija.js (fakturirani list = njegova snimka).
 import { ucitajPdfMake } from "./pdfNabave.js";
-import { izracunLista, rimski, nalogaNaListu, tekstNaloga, jeRedakAuftraga } from "./obracunSituacija.js";
+import { izracunLista, rimski, nalogaNaListu, tekstNaloga, jeRedakAuftraga, zaglavljeSProjektom } from "./obracunSituacija.js";
 
 const de = (n, dec = 2) => (Number(n) || 0).toLocaleString("de-DE", { minimumFractionDigits: dec, maximumFractionDigits: dec });
 const deKol = (n) => (Number(n) || 0).toLocaleString("de-DE", { maximumFractionDigits: 3 });
@@ -68,7 +68,7 @@ export function definicijaPdfObracuna({ vrsta, obracun, list, tvrtka, projekt })
     ],
   };
   const naslov = naslovPdfObracuna(vrsta, list);
-  const zaglavlje = zaglavljeLista(obracun, list);
+  const zaglavlje = zaglavljeLista({ ...obracun, zaglavlje: zaglavljeSProjektom(obracun?.zaglavlje, projekt) }, list); // BV/Gewerk iz projekta (Osnovni podaci)
   return {
     pageSize: "A4",
     pageMargins: [36, 36, 36, 44],

@@ -68,7 +68,7 @@ provjeri("Z: bez broja N/1/3 ili datuma → 400", baca(() => DZ.odrediDokument("
 const seed = {
   zaposlenici: [zap("pro", "Projekti", "poz-pro"), zap("fin", "Financije", "poz-fin"), zap("otp", "Otprema", "poz-otp"), zap("kup", "Kupci", "poz-kup")],
   pozicijeZaposlenika: [{ id: "poz-pro", naziv: "Voditelj projekta", moduli: ["projekti"] }, { id: "poz-fin", naziv: "Knjigovodstvo", moduli: ["fakturiranje"] }, { id: "poz-otp", naziv: "Otprema", moduli: ["otpremnice"] }, { id: "poz-kup", naziv: "Kupci", moduli: ["partneri"] }],
-  projekti: [{ id: "p1", sifra: "RN 170-900", naziv: "Test", status: "U izradi", kupacId: "k1" }, { id: "p2", sifra: "RN 170-950", naziv: "Test 2", status: "U izradi", kupacId: "k1" }],
+  projekti: [{ id: "p1", sifra: "RN 170-900", naziv: "Test", status: "U izradi", kupacId: "k1", bv: "Projekt-BV 9, Musterstadt", gewerk: "Balkonanlagen", kostenstelle: "30000001", gewerkenummer: "6600000-0001" }, { id: "p2", sifra: "RN 170-950", naziv: "Test 2", status: "U izradi", kupacId: "k1" }],
   kupci: [kupac],
   postavkeTvrtke: tvrtka,
   __obracuni: { p1: { zaglavlje: [], grupe: [], listovi: [], vorauszahlungen: [{ id: "a1", rb: 1, datum: "2026-12-04", opis: "Vorauszahlung", osnovica: 20000, postotak: 25, iznos: 5491.63, racunBroj: "9/1/3" }] } },
@@ -122,6 +122,13 @@ const PDF = Buffer.from("%PDF-1.4\n%test\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
   provjeri("broj 10/1/3 spremljen; usporedba: razlika u iznosu (Konplast 24.000)", x.s === 200 && x.j.akontoKonplast?.b1?.status === "razlika" && /iznos/.test(x.j.akontoKonplast.b1.razlike[0]), JSON.stringify(x.j?.akontoKonplast));
   x = await h("GET", "/api/most/obracun/racun?sifra=RN%20170-950&broj=10%2F1%2F3", undefined, M);
   provjeri("most: racunErp avansa (kupac rastavljen, tvrtka, IBAN, kontakt), ništa ne nedostaje", x.j?.nadjeno && x.j.racunErp?.broj === "10/1/3" && x.j.racunErp.kupac.posta === "22047" && x.j.racunErp.prodavatelj.pdvId === "HR12345678903" && x.j.racunErp.nedostaje.length === 0 && x.j.racunErp.prodavatelj.kontakt === "Test Projekti", JSON.stringify(x.j?.racunErp));
+  x = await h("GET", "/api/most/obracun/racun?sifra=RN%20170-950&broj=10-1-3", undefined, M);
+  x = await h("GET", "/api/most/projekt-podaci?sifra=RN%20170-900");
+  provjeri("most: podaci projekta bez tokena → 401", x.s === 401, x.s);
+  x = await h("GET", "/api/most/projekt-podaci?sifra=RN%20170-900", undefined, M);
+  provjeri("most: BV, Gewerk, Kostenstelle, Gewerkenummer iz projekta", x.j?.nadjeno && x.j.bv === "Projekt-BV 9, Musterstadt" && x.j.gewerk === "Balkonanlagen" && x.j.kostenstelle === "30000001" && x.j.gewerkenummer === "6600000-0001", JSON.stringify(x.j));
+  x = await h("GET", "/api/most/projekt-podaci?sifra=RN%20170-950", undefined, M);
+  provjeri("most: projekt bez upisa → BV iz zaglavlja obračuna", x.j?.nadjeno && x.j.bv === "Musterstraße 1" && x.j.kostenstelle === "", JSON.stringify(x.j));
   x = await h("GET", "/api/most/obracun/racun?sifra=RN%20170-950&broj=10-1-3", undefined, M);
   provjeri("most: broj 10-1-3 nalazi isti avans", x.j?.nadjeno && x.j.racunErp?.broj === "10/1/3", JSON.stringify(x.j).slice(0, 200));
 

@@ -57,7 +57,8 @@ try {
   const java = fs.existsSync(path.join(mapa, "alati", "java")) ? fs.readdirSync(path.join(mapa, "alati", "java")).map((d) => path.join(mapa, "alati", "java", d, "bin", "java.exe")).find((p) => fs.existsSync(p)) : null;
   let pozvano = 0;
   const okolina = { korijen, korijenKonplasta: konplast, postavke: { ...postavke, mapeRacuna: ["Fakture", "Rechnungen"] }, probno: false, primjeri: path.join(mapa, "primjeri"),
-    java, jar: path.join(mapa, "alati", "validator.jar"), konfig: path.join(mapa, "alati", "konfig"), dohvatiObracun: async (sifra, broj) => { pozvano++; return broj === "10/1/3" ? obracun : null; } };
+    java, jar: path.join(mapa, "alati", "validator.jar"), konfig: path.join(mapa, "alati", "konfig"), dohvatiObracun: async (sifra, broj) => { pozvano++; return broj === "10/1/3" ? obracun : null; },
+    dohvatiProjektPodatke: async () => ({ bv: "Musterpunkt 1-5, Musterstraße, Hamburg", gewerk: "Balkonanlagen", kostenstelle: "30000001", gewerkenummer: "6600000-0001" }) };
   const z = { sifra: "RN 170-950", mapa: "", eAdresa: "e-rechnung@example.com", referenca: "", racunBroj: "10-1-3" };
   const rez = await obradi(z, okolina);
   provjeri(rez.poruke.some((p) => /iz ERP-a/.test(p)) && rez.poruke.some((p) => /još nije upisan/.test(p)), "obradi: A-Konto 10-1-3 iz ERP-a, Konplast još nema IP");
@@ -65,6 +66,9 @@ try {
   const fakture = path.join(mapaProjekta, "Fakture");
   provjeri(fs.existsSync(path.join(fakture, "XRechnung")) && fs.readdirSync(path.join(fakture, "XRechnung")).some((f) => /^XRechnung_10-1-3/.test(f)), "obradi: mapa Fakture stvorena, XRechnung u njoj");
   provjeri(!fs.existsSync(path.join(fakture, "kumulativ.json")), "obradi: kumulativ.json se za ERP avans ne stvara");
+  const xmlA = fs.readFileSync(path.join(fakture, "XRechnung", fs.readdirSync(path.join(fakture, "XRechnung")).find((f) => /^XRechnung_10-1-3.*\.xml$/.test(f))), "utf8");
+  provjeri(xmlA.includes("<cbc:AccountingCost>30000001</cbc:AccountingCost>") && /BV: Musterpunkt 1-5, Musterstraße, Hamburg\nGewerk: Balkonanlagen\nKostenstelle: 30000001\nGewerkenummer: 6600000-0001/.test(xmlA) && !/Projekt: RN/.test(xmlA), "obradi: zaglavlje iz projekta (BV, Gewerk, Kostenstelle, Gewerkenummer) u napomeni, Kostenstelle u BT-19");
+  provjeri(xmlA.includes("<cbc:ActualDeliveryDate>"), "obradi: avans u XML-u ipak ima datum i adresu isporuke (BR-IC-11/12), prikaz ih skriva");
   if (java) provjeri(rez.status === "Valjano", `Službena provjera: ${rez.status}${(rez.validacija?.greske || []).length ? " — " + rez.validacija.greske.map((g) => g.id).join(", ") : ""}`);
   else console.log("-- Java nije u most/alati/java — službena provjera preskočena");
 

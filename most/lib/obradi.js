@@ -166,7 +166,12 @@ export async function obradi(zadatak, okolina) {
   }
   poruke.push(...anl.poruke);
   if (zadatak.schluss) poruke.push("Označeno kao Schlussrechnung — odbija se sav preostali avans.");
-  const ishod = await izradi(racun, { prodavatelj: okolina.postavke.prodavatelj, eAdresa: zadatak.eAdresa, referenca: zadatak.referenca, sifra: zadatak.sifra, kumulativ: cfg, obracun, anlagen: anl.datoteke, schluss: !!zadatak.schluss });
+  // Zaglavlje iz projekta (BV, Gewerk, Kostenstelle, Gewerkenummer — ERP Osnovni podaci); bez ERP-a račun ide bez njega, kao dosad.
+  let projekt = null;
+  if (okolina.dohvatiProjektPodatke) {
+    try { projekt = await okolina.dohvatiProjektPodatke(zadatak.sifra); } catch (e) { poruke.push(`Podaci projekta (BV, Gewerk, Kostenstelle) nisu dohvaćeni iz ERP-a (${e.message}).`); }
+  }
+  const ishod = await izradi(racun, { projekt, prodavatelj: okolina.postavke.prodavatelj, eAdresa: zadatak.eAdresa, referenca: zadatak.referenca, sifra: zadatak.sifra, kumulativ: cfg, obracun, anlagen: anl.datoteke, schluss: !!zadatak.schluss });
   poruke.push(...ishod.poruke);
 
   // Provjera se radi u privremenoj mapi; u mapu računa ide samo gotov rezultat.

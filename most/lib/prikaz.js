@@ -42,9 +42,11 @@ export async function napraviPrikazPdf(xmlTekst) {
   const prilozi = niz(inv.AdditionalDocumentReference).map((r) => ({ naziv: tekst(r.Attachment?.EmbeddedDocumentBinaryObject?.["@_filename"]), opis: tekst(r.DocumentDescription) })).filter((r) => r.naziv);
   // Napomena (BT-22): redak "BV: ..." ide pod Rechnungsdaten, "N. Abschlagsrechnung" u zaglavlje uz broj, ostalo pod Bemerkung (korekcije 14.12.2026).
   const reciNapomene = niz(inv.Note).map(tekst).flatMap((n) => n.split(/\r?\n/)).map((r) => r.trim()).filter(Boolean);
-  const bvRedovi = reciNapomene.filter((r) => /^BV\s*:/i.test(r));
+  // Zaglavlje iz projekta (16.12.2026.): "BV:", "Gewerk:", "Kostenstelle:", "Gewerkenummer:" kao redovi Rechnungsdaten, tim redom.
+  const KOPF = [["BV", /^BV\s*:\s*/i], ["Gewerk", /^Gewerk\s*:\s*/i], ["Kostenstelle", /^Kostenstelle\s*:\s*/i], ["Gewerkenummer", /^Gewerkenummer\s*:\s*/i]];
+  const kopf = KOPF.map(([oznaka, re]) => { const r = reciNapomene.find((x) => re.test(x)); return r ? [oznaka, r.replace(re, "").trim(), r] : null; }).filter(Boolean);
   const oznakaVrste = reciNapomene.find((r) => /^(\d+\.\s*Abschlagsrechnung|Schlussrechnung)$/i.test(r)) || "";
-  const napomene = reciNapomene.filter((r) => !bvRedovi.includes(r) && r !== oznakaVrste);
+  const napomene = reciNapomene.filter((r) => !kopf.some((k) => k[2] === r) && r !== oznakaVrste);
   const linije = niz(inv.InvoiceLine).map((l) => ({
     id: tekst(l.ID), naziv: tekst(l.Item?.Name), opis: tekst(l.Item?.Description), kolicina: tekst(l.InvoicedQuantity), jedinica: l.InvoicedQuantity?.["@_unitCode"] || "",
     cijena: tekst(l.Price?.PriceAmount), iznos: tekst(l.LineExtensionAmount), pdv: tekst(l.Item?.ClassifiedTaxCategory?.ID),
@@ -103,11 +105,14 @@ export async function napraviPrikazPdf(xmlTekst) {
 
   // --- Podaci računa
   naslovOdjeljka("Rechnungsdaten");
-  if (bvRedovi.length) { for (const r of bvRedovi) blok(r, L + 3, SIRINA - 6, { bold: true }); y -= 3; }
+  // Redoslijed (korisnik 16.12.2026.): BV, Gewerk, Kostenstelle, Gewerkenummer, Rechnungsdatum, Zahlungsziel, Lieferdatum, Lieferadresse.
+  // Käuferreferenz i Projekt-/Auftragsnummer su u XML-u (Käuferreferenz je obavezna), ali se ovdje ne ispisuju; avans nema Lieferdatum ni adresu.
+  // Avans (386): Lieferdatum i Lieferadresse moraju biti u XML-u (BR-IC-11/12, isporuka u EU), ali se na prikazu ne ispisuju.
+  const avans = tekst(inv.InvoiceTypeCode) === "386";
   const podaci = [
-    ["Rechnungsdatum", datumDe(tekst(inv.IssueDate))], ["Zahlungsziel", datumDe(tekst(inv.DueDate))], ["Lieferdatum", datumDe(tekst(inv.Delivery?.ActualDeliveryDate))],
-    ["Käuferreferenz", tekst(inv.BuyerReference)], ["Projekt-/Auftragsnummer", tekst(inv.ProjectReference?.ID)],
-    ["Lieferadresse", [tekst(isp.StreetName), `${tekst(isp.PostalZone)} ${tekst(isp.CityName)}`.trim(), tekst(isp.Country?.IdentificationCode)].filter(Boolean).join(", ")],
+    ...kopf.map(([k, v]) => [k, v]),
+    ["Rechnungsdatum", datumDe(tekst(inv.IssueDate))], ["Zahlungsziel", datumDe(tekst(inv.DueDate))], ["Lieferdatum", avans ? "" : datumDe(tekst(inv.Delivery?.ActualDeliveryDate))],
+    ["Lieferadresse", avans ? "" : [tekst(isp.StreetName), `${tekst(isp.PostalZone)} ${tekst(isp.CityName)}`.trim(), tekst(isp.Country?.IdentificationCode)].filter(Boolean).join(", ")],
   ].filter(([, v]) => v);
   for (const [k, v] of podaci) { trebaMjesta(14); pisi(k, L + 3, y, { size: 9, boja: tamna }); const redovi = omotaj(v, SIRINA - 175); redovi.forEach((r, i) => { pisi(r, L + 170, y - i * 12, { bold: true }); }); y -= 12 * redovi.length + 2; }
 

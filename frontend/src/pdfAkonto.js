@@ -7,6 +7,7 @@
 // oslobođenja PDV-a — jedno ispod drugog, ista veličina slova kao ostatak računa.
 // Podatke priprema App.jsx (obracunSituacija.js → noviAvans, prijasnjiAvansi); ovdje je samo izgled.
 import { ucitajPdfMake } from "./pdfNabave.js";
+import { zaglavljeSProjektom, jeRedakAuftraga } from "./obracunSituacija.js";
 
 const de = (n) => (Number(n) || 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const datumDe = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || "") ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}.` : "");
@@ -33,7 +34,9 @@ export function definicijaPdfAkonto(podaci) {
   const summe2 = Math.round((summe1 - bisJetzt) * 100) / 100;
   const nacrt = !String(a.racunBroj || "").trim();
   const adresaTvrtke = String(t.adresa || "").split(/\n|,\s*(?=\d{5})/).map((x) => x.trim()).filter(Boolean);
-  const zaglavlje = (podaci.zaglavlje || []).filter((z) => z.tekst && /bv|auftrag|bestell|gewerk/i.test(z.oznaka || ""));
+  // BV i Gewerk iz projekta (Osnovni podaci) ako su upisani; broj narudžbe kupca ispisuje se kao "KST:" (korisnik 16.12.2026.).
+  const zaglavlje = zaglavljeSProjektom(podaci.zaglavlje, podaci.projekt).filter((z) => z.tekst && /bv|bauvorhaben|auftrag|bestell|gewerk|kst/i.test(z.oznaka || ""))
+    .map((z) => (jeRedakAuftraga(z) ? { ...z, oznaka: "KST:" } : z));
   const red = (oznaka, vrijednost, jako) => [{ text: oznaka, alignment: "right", italics: true, bold: jako }, { text: vrijednost, alignment: "right", italics: true, bold: jako }];
   return {
     pageSize: "A4",
