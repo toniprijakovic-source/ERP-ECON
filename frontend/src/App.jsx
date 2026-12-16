@@ -4,7 +4,7 @@ import {
   Plus, Pencil, Trash2, X, Search, AlertTriangle, CheckCircle2, ArrowRight,
   Clock, ChevronRight, Save, PackageCheck, PackageMinus, Settings, Layers,
   ChevronDown, ChevronUp, ChevronLeft, FolderInput, Eye, UserCog, CalendarRange,
-  Database, Download, Upload, AlertCircle, Copy, GripVertical, FileText, Scissors, Printer, Bell, Menu, ShieldCheck, Container, Mail, HistoryIcon, HardHat, Lightbulb, Gauge, Camera
+  Database, Download, Upload, AlertCircle, Copy, GripVertical, FileText, Scissors, Printer, Bell, Menu, Inbox, ShieldCheck, Container, Mail, HistoryIcon, HardHat, Lightbulb, Gauge, Camera
 } from "lucide-react";
 import logoEcon from "./assets/logo-econ.jpg";
 import QRCode from "qrcode";
@@ -582,8 +582,8 @@ const VRSTE_DANA = [
 ];
 // Kratke oznake za ćelije evidencije i legendu — boja + slovna kratica po vrsti dana (osim "rad").
 const OZNAKA_VRSTE_DANA = {
-  godisnji: { kratica: "GO", boja: "#215C77", bg: "#EAF3F7", naziv: "Godišnji odmor" },
-  bolovanje: { kratica: "BO", boja: "#8A6100", bg: "#FDF6E3", naziv: "Bolovanje" },
+  godisnji: { kratica: "GO", boja: "var(--info)", bg: "var(--info-soft)", naziv: "Godišnji odmor" },
+  bolovanje: { kratica: "BO", boja: "var(--warning)", bg: "var(--warning-soft)", naziv: "Bolovanje" },
   ocinski: { kratica: "OČ", boja: "#9A4A1B", bg: "#FBEEE4", naziv: "Očinski" },
   roditeljski: { kratica: "RD", boja: "#8A2E63", bg: "#F8E8F1", naziv: "Roditeljski" },
   detasman: { kratica: "DE", boja: "#4A6A21", bg: "#EEF3E6", naziv: "Detašman" },
@@ -1413,118 +1413,45 @@ const upozorenjaEvidencije = (db) => {
 /* ============================== STYLE TOKENS ============================== */
 const GlobalStyle = () => (
   <style>{`
-    @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
-    :root{
-      --bg:#E9ECEE; --surface:#FFFFFF; --surface-alt:#F3F4F6;
-      --ink:#1A1D21; --ink-soft:#5B6470; --ink-faint:#8A9198;
-      --line:#D7DBDF; --line-strong:#B7BEC4;
-      --accent:#F5B700; --accent-ink:#1A1D21;
-      --steel:#2E5E7A; --rust:#B8442C; --green:#256B45;
-      --sidebar:#14181C; --sidebar-ink:#AEB6BD; --sidebar-ink-active:#FFFFFF;
-      --font-display:'Oswald',sans-serif; --font-body:'Inter',sans-serif; --font-mono:'IBM Plex Mono',monospace;
+    /* Boje, fontovi i komponente (gumbi, kartice, tablice, oznake, prozori, kartice/tabovi, bočna traka)
+       dolaze iz novi-izgled.css (dizajn sustav "Econ ERP"). Ovdje ostaje samo ono što je specifično za ERP. */
+
+    /* Ljuska aplikacije visoka točno kao zaslon: bočna i gornja traka stoje, pomiče se samo sadržaj (.erp-sadrzaj) */
+    .erp-root.app-ljuska{ height:100vh; height:100dvh; }
+
+    /* Nazivi stupaca ostaju vidljivi dok se popis pomiče. Tablica u omotu koji se pomiče vodoravno (kartica s
+       overflow-x) pomiče se i okomito unutar tog omota, visokog najviše koliko stane na zaslon; ostale tablice
+       drže zaglavlje na vrhu područja sadržaja. */
+    .erp-root table.erp-table thead th{ position:sticky; top:0; z-index:3; }
+    @media screen and (min-width:761px){
+      .erp-sadrzaj [style*="overflow-x: auto"]:has(> table.erp-table),
+      .erp-sadrzaj [style*="overflow: auto"]:has(> table.erp-table),
+      .erp-sadrzaj .table-wrap{ max-height:calc(100vh - 150px); max-height:calc(100dvh - 150px); overflow:auto; }
     }
-    .erp-root *{ box-sizing:border-box; }
-    .erp-root{ font-family:var(--font-body); color:var(--ink); background:var(--bg); }
-    .f-display{ font-family:var(--font-display); letter-spacing:0.01em; }
-    .f-mono{ font-family:var(--font-mono); }
 
-    .beam-tick{ position:relative; }
-    .beam-tick::before{ content:''; position:absolute; left:0; top:0; width:3px; height:100%; background:var(--accent); }
-
-    .sidebar-item{ display:flex; align-items:center; gap:10px; padding:10px 14px; color:var(--sidebar-ink); font-size:13px; font-weight:500; border-left:3px solid transparent; cursor:pointer; transition:background .15s,color .15s; }
-    .sidebar-item:hover{ background:rgba(255,255,255,0.05); color:var(--sidebar-ink-active); }
-    .sidebar-item.active{ background:rgba(245,183,0,0.09); color:var(--sidebar-ink-active); border-left-color:var(--accent); }
-
-    .btn{ display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600; padding:8px 14px; border-radius:2px; cursor:pointer; border:1px solid transparent; transition:filter .15s,background .15s; white-space:nowrap; }
-    .btn:active{ filter:brightness(0.95); }
-    .btn-primary{ background:var(--accent); color:var(--accent-ink); }
-    .btn-primary:hover{ filter:brightness(1.05); }
-    .btn-ghost{ background:transparent; color:var(--ink-soft); border-color:var(--line); }
-    .btn-ghost:hover{ background:var(--surface-alt); }
-    .btn-danger{ background:transparent; color:var(--rust); border-color:#EAC3BA; }
-    .btn-danger:hover{ background:#FBEAE6; }
-    .btn-sm{ padding:5px 9px; font-size:12px; }
-    .btn-icon{ padding:6px; }
-
-    .card{ background:var(--surface); border:1px solid var(--line); border-radius:3px; }
-    .input, .select, .textarea{ width:100%; font-size:13px; padding:8px 10px; border:1px solid var(--line-strong); border-radius:2px; background:var(--surface); color:var(--ink); font-family:var(--font-body); }
-    .input:focus, .select:focus, .textarea:focus{ outline:2px solid var(--steel); outline-offset:0; border-color:var(--steel); }
-    .label{ font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.05em; color:var(--ink-soft); margin-bottom:5px; display:block; }
-
-    table.erp-table{ width:100%; border-collapse:collapse; font-size:13px; }
-    table.erp-table thead th{ text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:0.04em; color:var(--ink-soft); font-weight:600; padding:9px 12px; border-bottom:2px solid var(--line-strong); background:var(--surface-alt); white-space:nowrap; }
-    table.erp-table tbody td{ padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:middle; }
-    table.erp-table tbody tr:hover{ background:var(--surface-alt); }
-    table.erp-table tbody tr.row-warn{ background:#FDF6E9; }
-    table.erp-table tbody tr.row-warn:hover{ background:#FBEFD4; }
-
-    .badge{ display:inline-flex; align-items:center; gap:4px; padding:3px 8px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.045em; border:1px solid; border-radius:2px; font-family:var(--font-mono); white-space:nowrap; }
-    .badge-muted{ background:#F0F1F2; color:#5B6470; border-color:#D7DBDF; }
-    .badge-info{ background:#EAF3F7; color:#215C77; border-color:#BFE0EC; }
-    .badge-warning{ background:#FFF6DE; color:#8A6100; border-color:#F5D98A; }
-    .badge-success{ background:#EAF6EF; color:#1F6B41; border-color:#B9E3C9; }
-    .badge-danger{ background:#FBEAE6; color:#9A2E1B; border-color:#F0C2B5; }
-
-    .kpi-card{ background:var(--surface); border:1px solid var(--line); border-radius:3px; padding:16px 18px; position:relative; overflow:hidden; }
-    .kpi-num{ font-family:var(--font-display); font-size:28px; font-weight:600; line-height:1; }
-    .kpi-label{ font-size:11.5px; color:var(--ink-soft); text-transform:uppercase; letter-spacing:0.04em; margin-top:6px; font-weight:600; }
-
-    .modal-overlay{ position:fixed; inset:0; background:rgba(20,24,28,0.55); display:flex; align-items:flex-start; justify-content:center; padding:40px 16px; z-index:50; overflow-y:auto; }
-    .modal-panel{ background:var(--surface); width:100%; max-width:640px; border-radius:3px; box-shadow:0 20px 50px rgba(0,0,0,0.25); margin-bottom:40px; }
-    .modal-header{ display:flex; align-items:center; justify-content:space-between; padding:16px 20px; border-bottom:1px solid var(--line); }
-    .modal-body{ padding:20px; }
-    .modal-footer{ padding:14px 20px; border-top:1px solid var(--line); display:flex; justify-content:flex-end; gap:8px; }
-
-    .nav-tab{ padding:9px 4px; font-size:13px; font-weight:600; color:var(--ink-soft); border-bottom:2px solid transparent; cursor:pointer; }
-    .nav-tab.active{ color:var(--ink); border-bottom-color:var(--accent); }
-
-    ::-webkit-scrollbar{ width:9px; height:9px; }
-    ::-webkit-scrollbar-thumb{ background:#C6CBCF; border-radius:5px; }
-    ::-webkit-scrollbar-track{ background:transparent; }
+    /* Grupe modula u bočnoj traci vide se samo kad je traka široka (s nazivima) */
+    .sidebar-wrap .sidebar-group, .sidebar-wrap .sidebar-sub{ display:none; }
+    .sidebar-wrap .sidebar-item{ width:auto; }
+    .sidebar-wrap .sidebar-item .nav-label{ white-space:nowrap; }
 
     /* ---------- Mobitel ----------
        Na računalu se ništa ne mijenja: sve ispod vrijedi samo za zaslon uži od 760 px ("screen", da
        ispis na A4 — koji je također uži od 760 px — ostane kakav je bio). */
     .samo-mobitel{ display:none !important; }
-    .mob-izbornik-pozadina{ position:fixed; inset:0; background:rgba(20,24,28,0.55); z-index:70; }
+    .mob-izbornik-pozadina{ position:fixed; inset:0; background:var(--overlay); z-index:70; }
     .mob-izbornik{ position:absolute; top:0; left:0; bottom:0; width:min(290px, 85vw); background:var(--sidebar); display:flex; flex-direction:column; overflow-y:auto; }
-    .mob-izbornik .sidebar-item{ padding:13px 16px; font-size:14px; }
-    .mob-kartice{ display:flex; flex-direction:column; gap:10px; }
-    .mob-kartica{ background:var(--surface); border:1px solid var(--line); border-radius:3px; padding:12px 14px; }
-    .mob-kartica.row-warn{ background:#FDF6E9; }
-    .mob-kartica-naslov{ font-weight:600; font-size:14px; display:flex; flex-direction:column; gap:2px; margin-bottom:8px; }
-    .mob-kartica-polja{ display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 12px; margin:0; font-size:13px; align-items:center; }
-    .mob-kartica-polja dt{ font-size:11px; text-transform:uppercase; letter-spacing:0.04em; color:var(--ink-soft); font-weight:600; }
-    .mob-kartica-polja dd{ margin:0; min-width:0; overflow-wrap:anywhere; }
-    .mob-kartica-akcije{ display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; padding-top:10px; border-top:1px solid var(--line); align-items:center; }
-    .mob-kartica-akcije:empty{ display:none; }
-    /* Tabovi u detalju projekta: na računalu svi u jednom redu, na mobitelu po tri u redu (vidi media upit ispod). */
-    .proj-tabovi{ display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:6px; margin:6px 0 16px; }
-    .proj-tab{ border:1px solid var(--line-strong); background:var(--surface); border-radius:3px; padding:8px 6px; font-size:12.5px; font-weight:600; color:var(--ink-soft); cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; line-height:1.2; text-align:center; font-family:inherit; }
-    .proj-tab:hover{ border-color:var(--steel); color:var(--ink); }
-    .proj-tab .broj{ font-family:var(--font-mono); font-size:11px; font-weight:500; color:var(--ink-faint); }
-    .proj-tab.aktivan{ background:var(--steel); border-color:var(--steel); color:#fff; }
-    .proj-tab.aktivan .broj{ color:rgba(255,255,255,0.85); }
-    @media screen and (max-width:760px){
-      .proj-tabovi{ grid-auto-flow:row; grid-template-columns:repeat(3, minmax(0,1fr)); }
-      .proj-tab{ min-height:46px; }
-    }
+    .mob-izbornik .sidebar-item{ height:var(--control-lg); font-size:15px; }
     @media screen and (max-width:760px){
       .samo-mobitel{ display:inline-flex !important; }
       .samo-racunalo{ display:none !important; }
       .sidebar-wrap{ display:none !important; }
-      .erp-zaglavlje{ padding:8px 12px !important; }
+      .erp-zaglavlje{ padding:0 12px !important; }
       .erp-sadrzaj{ padding:12px !important; }
       /* iPhone zumira cijelu stranicu kad je slovo u polju manje od 16 px */
       .erp-root input, .erp-root select, .erp-root textarea{ font-size:16px !important; }
-      .btn{ min-height:40px; }
-      .btn-sm{ min-height:36px; }
-      .btn-icon{ min-width:40px; min-height:40px; justify-content:center; }
       /* Rasporedi u više stupaca (obrasci, podaci) idu jedan ispod drugog; kartice s brojkama po dvije */
       .erp-root [style*="grid-template-columns"]{ grid-template-columns:minmax(0,1fr) !important; }
       .erp-root [style*="minmax(190px"], .erp-root [style*="minmax(170px"]{ grid-template-columns:repeat(2, minmax(0,1fr)) !important; }
-      .kpi-card{ padding:12px 14px; }
-      .kpi-num{ font-size:22px; }
       /* Tablice koje nisu kartice pomiču se vodoravno same za sebe (ne cijela stranica), a redovi
          elemenata koji ne stanu u širinu prelamaju se u novi red — osim unutar područja koja se
          ionako pomiču vodoravno (gantogram, trake po danima), gdje red mora ostati jedan */
@@ -1536,15 +1463,19 @@ const GlobalStyle = () => (
       .erp-root div:has(> .nav-tab){ overflow-x:auto; flex-wrap:nowrap !important; max-width:100%; scrollbar-width:none; }
       .erp-root div:has(> div > .nav-tab){ flex-wrap:wrap; gap:8px; }
       .nav-tab{ white-space:nowrap; flex-shrink:0; }
-      /* Prozori (obrasci) preko cijelog zaslona; naslov i gumbi uvijek vidljivi */
-      .modal-overlay{ padding:0; }
-      .modal-panel{ max-width:none !important; min-height:100%; border-radius:0; margin:0; }
-      .modal-header{ position:sticky; top:0; background:var(--surface); z-index:2; padding:10px 14px; }
-      .modal-body{ padding:14px; }
-      .modal-footer{ position:sticky; bottom:0; background:var(--surface); z-index:2; padding:10px 14px; flex-wrap:wrap; }
     }
 
+    /* Okvir za ispis (ispisPdf: <body class="erp-root">) ostaje kao prije novog izgleda: bijela stranica, zadana veličina
+       slova i razmaci — dokumenti (ponuda, otpremnica, račun…) izgledaju isto kao ranije, i u tamnoj temi aplikacije. */
+    html:has(> body.erp-root){ color-scheme:light; background:#fff; }
+    body.erp-root{ font-family:Arial, Helvetica, sans-serif; font-size:medium; line-height:normal; color:#111; background:#fff !important; color-scheme:light; }
+    body.erp-root h1, body.erp-root h2, body.erp-root h3, body.erp-root h4, body.erp-root p{ margin:revert; }
+    /* Pregled dokumenta u prozoru izgleda kao ispis (bez razmaka i slova novog izgleda) */
+    .erp-root .print-doc{ font-size:medium; line-height:normal; }
+    .erp-root .print-doc h1, .erp-root .print-doc h2, .erp-root .print-doc h3, .erp-root .print-doc h4, .erp-root .print-doc p{ margin:revert; }
+
     @media print{
+      html{ color-scheme:light; }
       body *{ visibility:hidden; }
       .print-doc, .print-doc *{ visibility:visible; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
       .print-doc{ position:fixed; inset:0; background:#fff; padding:28px 34px; z-index:99999; overflow:visible; }
@@ -1821,7 +1752,7 @@ const Modal = ({ title, onClose, children, footer, wide, xwide, maxSirina }) => 
   <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
     <div className="modal-panel" style={maxSirina ? { maxWidth: maxSirina } : xwide ? { maxWidth: 1140 } : wide ? { maxWidth: 820 } : undefined}>
       <div className="modal-header">
-        <h3 className="f-display" style={{ fontSize: 17, fontWeight: 600 }}>{title}</h3>
+        <h3>{title}</h3>
         <button className="btn btn-icon btn-ghost" onClick={onClose}><X size={16} /></button>
       </div>
       <div className="modal-body">{children}</div>
@@ -1857,7 +1788,7 @@ const ConfirmDelete = ({ label, onConfirm, onCancel }) => (
 );
 
 const EmptyState = ({ text }) => (
-  <div style={{ padding: "40px 20px", textAlign: "center", color: "var(--ink-faint)", fontSize: 13 }}>{text}</div>
+  <div className="empty-state"><span className="empty-state-icon"><Inbox /></span><div className="empty-state-text">{text}</div></div>
 );
 
 /* ============================== LINE ITEMS EDITOR ============================== */
@@ -2281,38 +2212,105 @@ function EntityPage({ title, icon: Icon, subtitle, data, onAdd, onEdit, onDelete
 }
 
 const PageHeader = ({ title, subtitle, icon: Icon, action }) => (
-  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", marginBottom: 18, flexWrap: "wrap", gap: 10 }}>
-    <div>
-      <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-        {Icon && <Icon size={19} color="var(--steel)" />}
-        <h2 className="f-display" style={{ fontSize: 22, fontWeight: 600 }}>{title}</h2>
+  <div className="page-header">
+    <div className="page-header-title">
+      {Icon && <span className="page-header-icon"><Icon /></span>}
+      <div>
+        <h2>{title}</h2>
+        {subtitle && <p className="page-header-sub">{subtitle}</p>}
       </div>
-      {subtitle && <p style={{ fontSize: 13, color: "var(--ink-soft)", marginTop: 3 }}>{subtitle}</p>}
     </div>
-    {action}
+    {action && <div className="page-header-action">{action}</div>}
   </div>
 );
 
+
+// Popis modula u bočnoj traci i mobilnom izborniku: modul s više kartica ima padajući popis svojih kartica
+// (samo onih kojima pozicija ima pristup). Klik na modul otvara modul i njegov popis; strelica samo otvara/zatvara popis.
+function ModuliIzbornik({ nav, aktivnaStranica, aktivnaKartica, mojaPozicija, onModul, onKartica, mobitel = false }) {
+  const [otvoren, setOtvoren] = useState(aktivnaStranica);
+  useEffect(() => { setOtvoren(aktivnaStranica); }, [aktivnaStranica]);
+  const tipka = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } };
+  return nav.map((item, i) => {
+    const kartice = dozvoljeneKarticeModula(mojaPozicija, item.key);
+    const imaPopis = kartice.length > 1;
+    const jeOtvoren = imaPopis && otvoren === item.key;
+    const oznaka = mobitel ? {} : { className: "nav-label", style: { display: "none" } };
+    return (
+      <React.Fragment key={item.key}>
+        {item.group && item.group !== nav[i - 1]?.group && <div className="sidebar-group">{item.group}</div>}
+        <div className={`sidebar-item ${aktivnaStranica === item.key ? "active" : ""}`} role="button" tabIndex={0} title={mobitel ? undefined : item.label}
+          aria-expanded={imaPopis ? jeOtvoren : undefined} onKeyDown={tipka}
+          onClick={() => { onModul(item.key); if (imaPopis) setOtvoren(item.key); }}>
+          <item.icon size={mobitel ? 18 : 17} style={{ flexShrink: 0 }} />
+          <span {...oznaka}>{item.label}</span>
+          {imaPopis && (
+            <span {...oznaka} className={`sidebar-chevron${mobitel ? "" : " nav-label"}`} role="button" tabIndex={0} aria-label={jeOtvoren ? `Sakrij kartice: ${item.label}` : `Prikaži kartice: ${item.label}`}
+              onKeyDown={(e) => { e.stopPropagation(); tipka(e); }} onClick={(e) => { e.stopPropagation(); setOtvoren(jeOtvoren ? null : item.key); }}>
+              <ChevronDown size={15} />
+            </span>
+          )}
+        </div>
+        {jeOtvoren && (
+          <div className="sidebar-sub" role="group" aria-label={`Kartice: ${item.label}`}>
+            {kartice.map((k) => (
+              <div key={k.key} role="button" tabIndex={0} onKeyDown={tipka} onClick={() => onKartica(item.key, k.key)}
+                className={`sidebar-subitem ${aktivnaStranica === item.key && aktivnaKartica?.modul === item.key && aktivnaKartica?.kartica === k.key ? "active" : ""}`}
+                aria-current={aktivnaStranica === item.key && aktivnaKartica?.kartica === k.key ? "page" : undefined}>
+                <span>{k.naziv}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </React.Fragment>
+    );
+  });
+}
+
 /* ============================== APP ============================== */
-// Redoslijed prati tijek posla: ponuda → projekt → proizvodnja → nabava/skladište → otprema → financije.
+// Moduli po grupama bočne trake (redoslijed grupa: Prodaja → Proizvodnja → Logistika → Skladište → Financije → Ljudski resursi → Zaštita na radu).
 // "fakturiranje" je ključ modula Financije (zadržan zbog postojećih pozicija).
 const MODULI_APLIKACIJE = [
   { key: "dashboard", label: "Nadzorna ploča", icon: LayoutDashboard },
-  { key: "direktor", label: "Direktorski pregled", icon: Gauge },
-  { key: "ponude", label: "Ponude", icon: FileText },
-  { key: "projekti", label: "Projekti", icon: Building2 },
-  { key: "proizvodnja", label: "Proizvodnja", icon: Factory },
-  { key: "nabava", label: "Nabava", icon: Truck },
-  { key: "transporti", label: "Transporti", icon: Container },
-  { key: "skladiste", label: "Skladište", icon: Package },
-  { key: "kontrola", label: "Kontrola kvalitete", icon: ShieldCheck },
-  { key: "otpremnice", label: "Otpremnice i CMR", icon: PackageCheck },
-  { key: "fakturiranje", label: "Financije", icon: Receipt },
-  { key: "partneri", label: "Kupci i dobavljači", icon: Users },
-  { key: "evidencijasati", label: "Evidencija sati", icon: Clock },
-  { key: "zaposlenici", label: "Zaposlenici", icon: UserCog },
-  { key: "zastita", label: "Zaštita na radu", icon: HardHat },
+  { key: "direktor", label: "Pregled poslovanja", icon: Gauge }, // ključ "direktor" ostaje zbog postojećih pozicija
+  { key: "ponude", label: "Ponude", icon: FileText, group: "Prodaja" },
+  { key: "projekti", label: "Projekti", icon: Building2, group: "Proizvodnja" },
+  { key: "proizvodnja", label: "Proizvodnja", icon: Factory, group: "Proizvodnja" },
+  { key: "kontrola", label: "Kontrola kvalitete", icon: ShieldCheck, group: "Proizvodnja" },
+  { key: "nabava", label: "Nabava", icon: Truck, group: "Logistika" },
+  { key: "otpremnice", label: "Otpremnice i CMR", icon: PackageCheck, group: "Logistika" },
+  { key: "transporti", label: "Transporti", icon: Container, group: "Logistika" },
+  { key: "skladiste", label: "Skladište", icon: Package, group: "Skladište" },
+  { key: "fakturiranje", label: "Financije", icon: Receipt, group: "Financije" },
+  { key: "partneri", label: "Kupci i dobavljači", icon: Users, group: "Financije" },
+  { key: "evidencijasati", label: "Evidencija sati", icon: Clock, group: "Ljudski resursi" },
+  { key: "zaposlenici", label: "Zaposlenici", icon: UserCog, group: "Ljudski resursi" },
+  { key: "zastita", label: "Zaštita na radu", icon: HardHat, group: "Zaštita na radu" },
 ];
+
+// Kartica odabrana u padajućem popisu modula u bočnoj traci. Stranica modula je preuzima čim se otvori (ili odmah,
+// ako je već otvorena), a svoju trenutnu karticu javlja natrag da bočna traka označi pravu stavku.
+let zatrazenaKartica = null; // { modul, kartica }
+const slusateljiKartice = new Set();
+let javiAktivnuKarticu = null; // postavlja App
+const zatraziKarticu = (modul, kartica) => { zatrazenaKartica = { modul, kartica }; slusateljiKartice.forEach((f) => f()); };
+function useKarticaIzIzbornika(modul, tab, setTab, dopustene) {
+  const dopusteneRef = useRef(dopustene);
+  dopusteneRef.current = dopustene;
+  useEffect(() => {
+    const primijeni = () => {
+      if (zatrazenaKartica?.modul !== modul) return;
+      const k = zatrazenaKartica.kartica;
+      zatrazenaKartica = null;
+      if (!dopusteneRef.current || dopusteneRef.current.some((d) => d.key === k)) setTab(k);
+    };
+    primijeni();
+    slusateljiKartice.add(primijeni);
+    return () => { slusateljiKartice.delete(primijeni); };
+  }, [modul]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (javiAktivnuKarticu) javiAktivnuKarticu({ modul, kartica: tab }); }, [modul, tab]);
+}
+
 
 // Kartice (tabovi) unutar svakog modula — isti popis kao stvarni nav-tabovi svake stranice.
 // Koristi se za "Pozicije" ekran (dodjela pristupa/izmjena po kartici, ne samo po cijelom
@@ -2397,7 +2395,7 @@ const KIOSK_PROVJERA_VERZIJE_MS = 33 * 60 * 1000;
 // Tipka "Potrošni materijal" na zaslonu za evidenciju radnog vremena (?kiosk=1) za sada je skrivena — potrošni materijal se bilježi na posebnom zaslonu
 // (?kiosk=potrosni). Postavi na true da se tipka vrati.
 const KIOSK_TIPKA_POTROSNI = false;
-// Oznaka ovog uređaja (nasumična, trajno u pregledniku) — kiosk je šalje uz svaki ping, pa poslužitelj zna koji je kiosk živ (kartica Evidencija rada → Kiosk zasloni).
+// Oznaka ovog uređaja (nasumična, trajno u pregledniku) — kiosk je šalje uz svaki ping, pa poslužitelj zna koji je kiosk živ (Pregled poslovanja → Stanje servera → Kiosk zasloni).
 const idUredajaKioska = () => {
   try {
     let v = localStorage.getItem("erp_kiosk_uredaj");
@@ -2434,7 +2432,7 @@ function KioskPotrosniOdabir({ ime, prezime, artikli, onPotvrdi, onOdustani, onA
         {prikazani.map((a) => {
           const k = kolicine[a.id] || 0;
           return (
-            <div key={a.id} style={{ background: k > 0 ? "#EAF6EF" : "var(--surface)", border: `2px solid ${k > 0 ? "#1F6B41" : "var(--line)"}`, borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+            <div key={a.id} style={{ background: k > 0 ? "var(--success-soft)" : "var(--surface)", border: `2px solid ${k > 0 ? "var(--success)" : "var(--line)"}`, borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={{ fontSize: 26, fontWeight: 600, lineHeight: 1.15, minHeight: 60 }}>{a.naziv}</div>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                 <button type="button" aria-label={`Smanji ${a.naziv}`} style={{ ...gumb, opacity: k > 0 ? 1 : 0.35 }} onClick={() => promijeni(a.id, -1)}>−</button>
@@ -2445,10 +2443,10 @@ function KioskPotrosniOdabir({ ime, prezime, artikli, onPotvrdi, onOdustani, onA
           );
         })}
       </div>
-      {greska && <div style={{ background: "#FBEAE6", border: "1px solid #F0C2B5", borderRadius: 8, padding: "14px 18px", fontSize: 24, color: "#9A2E1B", textAlign: "center" }}>{greska}</div>}
+      {greska && <div style={{ background: "var(--danger-soft)", border: "1px solid var(--danger-line)", borderRadius: 8, padding: "14px 18px", fontSize: 24, color: "var(--danger)", textAlign: "center" }}>{greska}</div>}
       <div style={{ position: "sticky", bottom: 0, display: "flex", gap: 14, justifyContent: "center", padding: "10px 0", background: "var(--sidebar)" }}>
         <button type="button" onClick={onOdustani} disabled={saljem} style={{ ...gumb, width: "auto", height: 76, fontSize: 28, padding: "0 40px" }}>Odustani</button>
-        <button type="button" disabled={saljem || odabrano.length === 0} onClick={() => onPotvrdi(odabrano.map((a) => ({ artiklId: a.id, kolicina: kolicine[a.id] })))} style={{ ...gumb, width: "auto", height: 76, fontSize: 30, padding: "0 56px", background: odabrano.length ? "#1F6B41" : "#9AA3A9", color: "#fff", border: "none", opacity: saljem ? 0.6 : 1 }}>
+        <button type="button" disabled={saljem || odabrano.length === 0} onClick={() => onPotvrdi(odabrano.map((a) => ({ artiklId: a.id, kolicina: kolicine[a.id] })))} style={{ ...gumb, width: "auto", height: 76, fontSize: 30, padding: "0 56px", background: odabrano.length ? "var(--success)" : "#9AA3A9", color: "#fff", border: "none", opacity: saljem ? 0.6 : 1 }}>
           {saljem ? "Spremam…" : odabrano.length ? `Potvrdi (${odabrano.length})` : "Odaberi artikl"}
         </button>
       </div>
@@ -2661,7 +2659,7 @@ function KioskView({ onPrijava, samoPotrosni = false }) {
   }, []);
 
   const zatvoriKiosk = () => { window.location.href = window.location.pathname; };
-  const bojePoruke = { dolazak: { bg: "#EAF6EF", border: "#B9E3C9", naslov: "#1F6B41" }, odlazak: { bg: "#EAF3F7", border: "#BFE0EC", naslov: "#215C77" }, greska: { bg: "#FBEAE6", border: "#F0C2B5", naslov: "#9A2E1B" } };
+  const bojePoruke = { dolazak: { bg: "var(--success-soft)", border: "var(--success-line)", naslov: "var(--success)" }, odlazak: { bg: "var(--info-soft)", border: "var(--info-line)", naslov: "var(--info)" }, greska: { bg: "var(--danger-soft)", border: "var(--danger-line)", naslov: "var(--danger)" } };
 
   return (
     // translate="no": preglednik na kiosku ne smije sam prevoditi zaslon (prevedeni tekst pokvari prikaz koji se stalno osvježava).
@@ -2688,8 +2686,8 @@ function KioskView({ onPrijava, samoPotrosni = false }) {
             <button type="button" className="btn" style={{ fontSize: 24, padding: "14px 40px" }} onClick={() => promijeniNacin("dolazak")}>Odustani</button>
           </div>
         ) : nacin === "potrosniGotovo" && potrosniGotovo ? (
-          <div style={{ padding: "30px 24px", borderRadius: 6, background: "#EAF6EF", border: "1px solid #B9E3C9" }}>
-            <div style={{ fontSize: 44, fontWeight: 700, color: "#1F6B41" }}>{potrosniGotovo.vec ? "VEĆ ZABILJEŽENO" : "ZABILJEŽENO 🙂"}</div>
+          <div style={{ padding: "30px 24px", borderRadius: 6, background: "var(--success-soft)", border: "1px solid var(--success-line)" }}>
+            <div style={{ fontSize: 44, fontWeight: 700, color: "var(--success)" }}>{potrosniGotovo.vec ? "VEĆ ZABILJEŽENO" : "ZABILJEŽENO 🙂"}</div>
             <div style={{ fontSize: 28, margin: "6px 0 10px" }}>{potrosniGotovo.ime} {potrosniGotovo.prezime}</div>
             {potrosniGotovo.stavke.map((st, i) => <div key={i} style={{ fontSize: 24, color: "var(--ink-soft)" }}>{st.kolicina} {st.jm} — {st.naziv}</div>)}
           </div>
@@ -2893,6 +2891,8 @@ function BackupModal({ db, update, showToast, onClose }) {
 export default function App() {
   const [db, setDb] = useState(null);
   const [page, setPage] = useState("dashboard");
+  const [aktivnaKartica, setAktivnaKartica] = useState(null); // { modul, kartica } — javlja je stranica modula (useKarticaIzIzbornika)
+  useEffect(() => { javiAktivnuKarticu = setAktivnaKartica; return () => { javiAktivnuKarticu = null; }; }, []);
   const [transportiTab, setTransportiTab] = useState(null); // kartica Transporta koja se otvara iz nadzorne ploče
   const [evidencijaSatiPocetak, setEvidencijaSatiPocetak] = useState(null); // { tab, prikaz, grupa } kartice Evidencije sati koja se otvara iz nadzorne ploče
   const [kkProjektId, setKkProjektId] = useState(null); // projekt čiji se popis ugrađenog materijala otvara u Kontroli kvalitete
@@ -3414,36 +3414,32 @@ export default function App() {
   };
 
   return (
-    <div className="erp-root" style={{ display: "flex", minHeight: 640, background: "var(--bg)" }}>
+    <div className="erp-root app-ljuska" style={{ display: "flex", background: "var(--bg)" }}>
       <GlobalStyle />
 
       {/* SIDEBAR */}
-      <div style={{ width: 60, background: "var(--sidebar)", flexShrink: 0, display: "flex", flexDirection: "column" }} className="sidebar-wrap">
-        <div style={{ padding: "18px 14px", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
-          <div style={{ width: 26, height: 26, background: "var(--accent)", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 2 }}>
-            <Building2 size={15} color="var(--accent-ink)" />
-          </div>
+      <div style={{ width: "var(--sidebar-rail)", background: "var(--sidebar)", flexShrink: 0, display: "flex", flexDirection: "column", minHeight: 0 }} className="sidebar-wrap">
+        <div className="sidebar-brand">
+          <span className="sidebar-mark"><Building2 /></span>
+          <span className="nav-label" style={{ display: "none" }}>{db.postavkeTvrtke?.naziv || "ECON d.o.o."}</span>
         </div>
-        <nav style={{ paddingTop: 8, flex: 1 }}>
-          {NAV.map((item) => (
-            <div key={item.key} className={`sidebar-item ${aktivnaStranica === item.key ? "active" : ""}`} onClick={() => setPage(item.key)} title={item.label}>
-              <item.icon size={17} style={{ flexShrink: 0 }} />
-              <span className="nav-label" style={{ display: "none" }}>{item.label}</span>
-            </div>
-          ))}
+        <nav className="sidebar-nav">
+          <ModuliIzbornik nav={NAV} aktivnaStranica={aktivnaStranica} aktivnaKartica={aktivnaKartica} mojaPozicija={mojaPozicija}
+            onModul={(k) => setPage(k)} onKartica={(m, k) => { zatraziKarticu(m, k); setPage(m); }} />
         </nav>
       </div>
 
       {/* WIDE SIDEBAR FOR LARGER SCREENS */}
       <style>{`
         @media (min-width:820px){
-          .sidebar-wrap{ width:230px !important; }
+          .sidebar-wrap{ width:var(--sidebar-width) !important; }
           .sidebar-wrap .nav-label{ display:inline !important; }
+          .sidebar-wrap .sidebar-group, .sidebar-wrap .sidebar-sub{ display:block; }
         }
       `}</style>
 
       {/* MAIN */}
-      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
         <div className="erp-zaglavlje" style={{ padding: "14px 24px", borderBottom: "1px solid var(--line)", background: "var(--surface)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
             <button type="button" className="btn btn-ghost btn-icon samo-mobitel" aria-label="Izbornik" onClick={() => setIzbornikOtvoren(true)}><Menu size={18} /></button>
@@ -3491,12 +3487,9 @@ export default function App() {
                 <button type="button" className="btn btn-icon" aria-label="Zatvori izbornik" style={{ color: "var(--sidebar-ink)", background: "transparent", borderColor: "rgba(255,255,255,0.15)" }} onClick={() => setIzbornikOtvoren(false)}><X size={18} /></button>
               </div>
               <div style={{ paddingTop: 6, flex: 1 }}>
-                {NAV.map((item) => (
-                  <div key={item.key} className={`sidebar-item ${aktivnaStranica === item.key ? "active" : ""}`} onClick={() => { setPage(item.key); setIzbornikOtvoren(false); }}>
-                    <item.icon size={18} style={{ flexShrink: 0 }} />
-                    <span>{item.label}</span>
-                  </div>
-                ))}
+                <ModuliIzbornik mobitel nav={NAV} aktivnaStranica={aktivnaStranica} aktivnaKartica={aktivnaKartica} mojaPozicija={mojaPozicija}
+                  onModul={(k) => { setPage(k); if (dozvoljeneKarticeModula(mojaPozicija, k).length < 2) setIzbornikOtvoren(false); }}
+                  onKartica={(m, k) => { zatraziKarticu(m, k); setPage(m); setIzbornikOtvoren(false); }} />
               </div>
               <div style={{ padding: "12px 16px", borderTop: "1px solid rgba(255,255,255,0.08)", color: "var(--sidebar-ink)" }}>
                 <div style={{ fontSize: 13, fontWeight: 600, color: "#fff" }}>{zaposlenik?.ime} {zaposlenik?.prezime}</div>
@@ -3517,7 +3510,7 @@ export default function App() {
           </div>
         )}
 
-        <div className="erp-sadrzaj" style={{ padding: 24, flex: 1, overflowY: "auto", minWidth: 0 }}>
+        <div className="erp-sadrzaj" style={{ padding: 24, flex: 1, overflowY: "auto", minWidth: 0, minHeight: 0 }}>
           <PracenjeAktivnosti modul={aktivnaStranica} />
           {aktivnaStranica === "dashboard" && <Dashboard db={db} update={update} showToast={showToast} setPage={setPage} otvoriProjekt={(id) => { if (dopusteniKljucevi.includes("projekti")) setOtvoriProjektId(id); setPage("projekti"); }} mojId={zaposlenik?.id} mojaPozicija={mojaPozicija} patchZadatakIzvrseno={patchZadatakIzvrseno} patchZadatakNapomena={patchZadatakNapomena} dodajZadatakNaProjekt={dodajZadatakNaProjekt} potvrdiObavijesti={potvrdiObavijesti} otvoriTransporte={() => { setTransportiTab("narudzbe"); setPage("transporti"); }} otvoriUskladenost={(grupa) => { setEvidencijaSatiPocetak({ tab: "satinalozi", prikaz: "uskladenost", grupa: grupa || "radiona" }); setPage("evidencijasati"); }} refetchKljuc={refetchKljuc} osvjeziTroskoveRacuna={osvjeziTroskoveRacuna} />}
           {aktivnaStranica === "direktor" && <DirektorskiPregledPage db={db} mojId={zaposlenik?.id} showToast={showToast} mojaPozicija={mojaPozicija} otvoriProjekt={(id) => { if (dopusteniKljucevi.includes("projekti")) { setOtvoriProjektId(id); setPage("projekti"); } else showToast("Nemate pristup modulu Projekti."); }} />}
@@ -3729,6 +3722,7 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
   const vidiZaradu = NADZOR_POZICIJE.includes(mojaPozicija?.id);
   const tabovi = vidiZaradu ? [...dozvKartice, { key: "zarada", naziv: "Zarada po projektima" }] : dozvKartice;
   const [tab, setTab] = useState(tabovi[0]?.key || "pregled");
+  useKarticaIzIzbornika("direktor", tab, setTab, tabovi);
   useEffect(() => { if (tabovi.length && !tabovi.some((k) => k.key === tab)) setTab(tabovi[0].key); }, [tabovi, tab]);
   const [prikaziSve, setPrikaziSve] = useState(false);
   const [filtar, setFiltar] = useState("sve"); // sve | crveno | zuto
@@ -3753,7 +3747,7 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
       const { napraviPdfDirektorskogPregleda } = await import("./pdfDirektorskiPregled.js");
       const izradio = db.zaposlenici.find((z) => z.id === mojId);
       const bajtovi = await napraviPdfDirektorskogPregleda({ pregled, danas, tvrtka: db.postavkeTvrtke || {}, izradio: izradio ? `${izradio.ime} ${izradio.prezime}` : "", izradeno: new Date().toLocaleString("hr-HR") });
-      preuzmiDatoteku(new Blob([bajtovi], { type: "application/pdf" }), `Direktorski pregled ${danas}.pdf`);
+      preuzmiDatoteku(new Blob([bajtovi], { type: "application/pdf" }), `Pregled poslovanja ${danas}.pdf`);
     } catch (e) {
       console.error(e);
       showToast("Greška pri izradi PDF-a.");
@@ -3771,8 +3765,8 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
   const jeProjekt = (id) => db.projekti.some((p) => p.id === id);
   return (
     <div>
-      <PageHeader title="Direktorski pregled" icon={Gauge}
-        subtitle={tab === "zarada" ? "Fakturirano iz izlaznih računa u Konplastu i zarada po projektu — vide samo direktor i glavni administrator" : tab === "server" ? "Server ECON-R550: most, sigurnosne kopije, probna obnova i mape projekata" : `Najveći aktivni projekti i iznimke koje traže pažnju — stanje na dan ${fmtDate(danas)}`}
+      <PageHeader title="Pregled poslovanja" icon={Gauge}
+        subtitle={tab === "zarada" ? "Fakturirano iz izlaznih računa u Konplastu i zarada po projektu — vide samo direktor i glavni administrator" : tab === "server" ? "Kiosk zasloni i server ECON-R550: most, sigurnosne kopije, probna obnova i mape projekata" : `Najveći aktivni projekti i iznimke koje traže pažnju — stanje na dan ${fmtDate(danas)}`}
         action={tab === "pregled" ? <Btn icon={FileText} onClick={izradiPdf} disabled={izrada}>{izrada ? "Izrada…" : "Ispis / PDF"}</Btn> : undefined} />
       {tabovi.length === 0 && <EmptyState text="Nemate pristup ni jednoj kartici ovog modula." />}
       {tabovi.length > 1 && (
@@ -3780,7 +3774,10 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
           {tabovi.map((k) => <div key={k.key} className={`nav-tab ${tab === k.key ? "active" : ""}`} onClick={() => setTab(k.key)}>{k.naziv}</div>)}
         </div>
       )}
-      {tab === "server" && dozvKartice.some((k) => k.key === "server") && <StanjeServeraTab db={db} showToast={showToast} mozeMijenjati={dozvolaZaKarticu(mojaPozicija, "direktor", "server").izmjene} />}
+      {tab === "server" && dozvKartice.some((k) => k.key === "server") && <>
+        <KioskStatusPanel db={db} showToast={showToast} mozeUredi={dozvolaZaKarticu(mojaPozicija, "direktor", "server").izmjene} />
+        <StanjeServeraTab db={db} showToast={showToast} mozeMijenjati={dozvolaZaKarticu(mojaPozicija, "direktor", "server").izmjene} />
+      </>}
       {tab === "zarada" && vidiZaradu && <ZaradaPoProjektimaTab db={db} otvoriProjekt={otvoriProjekt} showToast={showToast} />}
       {tab === "pregled" && dozvKartice.some((k) => k.key === "pregled") && (<>
 
@@ -3808,7 +3805,7 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
               <tbody>
                 {vidljivi.map((r) => {
                   const sat = r.sati;
-                  const satBoja = sat.posto != null && sat.plan >= PRAGOVI_PREGLEDA.minPlanSati ? (sat.posto >= PRAGOVI_PREGLEDA.satiCrveno ? "var(--rust)" : sat.posto >= PRAGOVI_PREGLEDA.satiZuto ? "#8A6100" : undefined) : undefined;
+                  const satBoja = sat.posto != null && sat.plan >= PRAGOVI_PREGLEDA.minPlanSati ? (sat.posto >= PRAGOVI_PREGLEDA.satiCrveno ? "var(--rust)" : sat.posto >= PRAGOVI_PREGLEDA.satiZuto ? "var(--warning)" : undefined) : undefined;
                   const bezIzdatnice = sat.ostvareno >= PRAGOVI_PREGLEDA.satiBezMaterijala && r.materijal.izdatnica === 0;
                   const [ton, tekstSemafora] = SEMAFOR_BADGE[r.semafor];
                   return (
@@ -3821,8 +3818,8 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
                       <td style={td} className="f-mono">{r.rok ? fmtDate(r.rok) : <span style={{ color: "var(--ink-faint)" }}>nema</span>}{r.danaDoRoka != null && <div style={{ fontSize: 11, color: r.danaDoRoka < 0 ? "var(--rust)" : "var(--ink-faint)", fontWeight: r.danaDoRoka < 0 ? 600 : 400 }}>{r.danaDoRoka < 0 ? `kasni ${-r.danaDoRoka} d` : `za ${r.danaDoRoka} d`}</div>}{r.projekt?.sljedeciTermin && <div style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>{r.projekt.sljedeciTermin.naziv || "isporuka"} {r.projekt.sljedeciTermin.redni}/{r.projekt.sljedeciTermin.ukupno}</div>}</td>
                       <td style={td} className="f-mono">{r.nalozi.ukupno ? `${r.nalozi.zavrseno}/${r.nalozi.ukupno}` : "—"}{r.nalozi.posto != null && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{r.nalozi.posto} %</div>}</td>
                       <td style={{ ...td, color: satBoja, fontWeight: satBoja ? 600 : 400 }} className="f-mono">{sat.plan > 0 ? <>{fmtSati(sat.ostvareno)} / {fmtSati(sat.plan)} h<div style={{ fontSize: 11 }}>{Math.round(sat.posto)} %</div></> : sat.ostvareno > 0 ? <>{fmtSati(sat.ostvareno)} h<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>bez plana</div></> : "—"}</td>
-                      <td style={{ ...td, color: bezIzdatnice ? "#8A6100" : undefined }} className="f-mono" title={bezIzdatnice ? "Ima upisane sate, a materijal nije izdan sa skladišta" : undefined}>{r.materijal.izdatnica} izd.<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{r.materijal.narudzbenica} narudžbenica</div></td>
-                      <td style={td} className="f-mono">{r.isporuceno.posto} %{r.isporuceno.upozorenje && <span title="Postotak je približan (stavke bez cijene u narudžbi)" style={{ color: "#8A6100" }}> ~</span>}</td>
+                      <td style={{ ...td, color: bezIzdatnice ? "var(--warning)" : undefined }} className="f-mono" title={bezIzdatnice ? "Ima upisane sate, a materijal nije izdan sa skladišta" : undefined}>{r.materijal.izdatnica} izd.<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{r.materijal.narudzbenica} narudžbenica</div></td>
+                      <td style={td} className="f-mono">{r.isporuceno.posto} %{r.isporuceno.upozorenje && <span title="Postotak je približan (stavke bez cijene u narudžbi)" style={{ color: "var(--warning)" }}> ~</span>}</td>
                       <td style={td} className="f-mono">{r.podloge.iznos > 0 ? <>{fmtCur(r.podloge.iznos)}{r.podloge.posto != null && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{r.podloge.posto} % vrijednosti</div>}</> : <span style={{ color: "var(--ink-faint)" }}>—</span>}</td>
                       <td style={td}><span className={`badge badge-${ton}`}>{tekstSemafora}</span>{r.razlozi.map((z) => <div key={z} style={{ fontSize: 11, color: "var(--ink-soft)" }}>{z}</div>)}</td>
                     </tr>
@@ -4601,7 +4598,7 @@ function Dashboard({ db, update, showToast, setPage, otvoriProjekt, mojId, mojaP
         {naloziPriKraju.length > 0 && (
           <div className="card" style={{ padding: 16, borderLeft: `3px solid ${naloziPriKraju.some((x) => x.razina === "100") ? "var(--rust)" : "#D4A017"}` }}>
             <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 4 }}>
-              <AlertTriangle size={15} color={naloziPriKraju.some((x) => x.razina === "100") ? "var(--rust)" : "#A07800"} />
+              <AlertTriangle size={15} color={naloziPriKraju.some((x) => x.razina === "100") ? "var(--rust)" : "var(--warning)"} />
               <h3 className="f-display" style={{ fontSize: 14.5, fontWeight: 600 }}>Nalozi pri kraju planiranih sati ({naloziPriKraju.length})</h3>
             </div>
             <p style={{ fontSize: 11.5, color: "var(--ink-soft)", margin: "0 0 8px" }}>Otvoreni nalozi koji su potrošili 80 % ili više planiranih sati{vidiSveNaloge ? "" : " (vaši projekti)"}. Plan nalog s potrošenim satima računa kao gotov — ako posla još ima, dogovorite dodatne sate.</p>
@@ -4613,7 +4610,7 @@ function Dashboard({ db, update, showToast, setPage, otvoriProjekt, mojId, mojaP
                     <td><span className="f-mono">{x.nalog.broj}</span><div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{x.projekt.naziv}</div></td>
                     <td style={{ fontSize: 12.5 }}>{nazivFaze(x.nalog.faza)}</td>
                     <td className="f-mono" style={{ textAlign: "right", whiteSpace: "nowrap" }}>{fmtSati0(x.utroseno)} / {fmtSati0(x.plan)} h</td>
-                    <td className="f-mono" style={{ textAlign: "right", fontWeight: 700, color: x.razina === "100" ? "var(--rust)" : "#A07800" }}>{Math.round(x.udio * 100)} %</td>
+                    <td className="f-mono" style={{ textAlign: "right", fontWeight: 700, color: x.razina === "100" ? "var(--rust)" : "var(--warning)" }}>{Math.round(x.udio * 100)} %</td>
                   </tr>
                 ))}
               </tbody>
@@ -5285,7 +5282,7 @@ function MontazaStranica({ token }) {
         </>
       )}
       dodatak={({ p, ukupno, zauzet, osvjezi }) => (
-        <div style={{ border: `1px solid ${p.montirano ? "var(--green)" : "var(--line)"}`, background: p.montirano ? "#EAF6EF" : "var(--surface-alt)", borderRadius: 3, padding: 12, marginBottom: 12 }}>
+        <div style={{ border: `1px solid ${p.montirano ? "var(--green)" : "var(--line)"}`, background: p.montirano ? "var(--success-soft)" : "var(--surface-alt)", borderRadius: 3, padding: 12, marginBottom: 12 }}>
           {p.montirano ? (
             <>
               <div style={{ fontWeight: 700, color: "var(--green)", fontSize: 16 }}>✔ Montirano — {vrijemeMontaze(p.montirano)}</div>
@@ -5412,8 +5409,8 @@ function FotografijeUtovaraKartica({ projekt, showToast }) {
 // (MontazaStranica); slike su u ERP-u i u mapi projekta na Z: (Fotografije - Montaža\<oznaka>). Podaci su u SQL tablicama (montaza.js), ne u projektu.
 const rijecPozicija = (n) => (n % 10 === 1 && n % 100 !== 11 ? "pozicija" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "pozicije" : "pozicija");
 const BOJE_POZICIJE = {
-  montirano: { pozadina: "#EAF6EF", rub: "var(--green)", tekst: "var(--green)" },
-  slike: { pozadina: "#FFF6DE", rub: "#F5D98A", tekst: "#8A6100" },
+  montirano: { pozadina: "var(--success-soft)", rub: "var(--green)", tekst: "var(--green)" },
+  slike: { pozadina: "var(--warning-soft)", rub: "var(--warning-line)", tekst: "var(--warning)" },
   prazno: { pozadina: "var(--surface-alt)", rub: "var(--line-strong)", tekst: "var(--ink-soft)" },
 };
 
@@ -5609,7 +5606,7 @@ function DokumentiKartica({ projekt, db, showToast }) {
         <strong style={{ fontSize: 14 }}>Dokumenti na serveru</strong>
         {sazetak?.mapa && <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>{sazetak.ukupno} {mnozinaHr(sazetak.ukupno, "datoteka", "datoteke", "datoteka")}{sazetak.zadnja ? ` · zadnja izmjena ${fmtDate(sazetak.zadnja)}` : ""}</span>}
         {nepotvrdjene.length > 0 && <span style={{ fontSize: 12, fontWeight: 700, color: "var(--rust)" }}>{nepotvrdjene.length} {mnozinaHr(nepotvrdjene.length, "izmjena nacrta čeka potvrdu", "izmjene nacrta čekaju potvrdu", "izmjena nacrta čeka potvrdu")}</span>}
-        {fali.length > 0 && <span style={{ fontSize: 12, color: "#8A6100" }}>⚠ {fali.length} {mnozinaHr(fali.length, "stvar fali", "stvari fale", "stvari fali")}</span>}
+        {fali.length > 0 && <span style={{ fontSize: 12, color: "var(--warning)" }}>⚠ {fali.length} {mnozinaHr(fali.length, "stvar fali", "stvari fale", "stvari fali")}</span>}
         <span style={{ flex: 1 }} />
         {mapa && <MapaGumbi putanja={mapa} />}
         {otvoreno ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
@@ -5622,8 +5619,8 @@ function DokumentiKartica({ projekt, db, showToast }) {
           {!sazetak && <div style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>Most još nije pregledao mapu ovog projekta (pregled svakih 5 minuta).</div>}
           {sazetak?.greska && <div style={{ fontSize: 12.5, color: "var(--rust)" }}>{sazetak.greska}</div>}
           {fali.length > 0 && (
-            <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#FDF6E3", borderColor: "#F0C36B" }}>
-              {fali.map((f) => <div key={f} style={{ fontSize: 12.5, color: "#6b5511" }}>⚠ {f}</div>)}
+            <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--warning-soft)", borderColor: "var(--warning-line)" }}>
+              {fali.map((f) => <div key={f} style={{ fontSize: 12.5, color: "var(--warning)" }}>⚠ {f}</div>)}
             </div>
           )}
           {sazetak?.podmape?.length > 0 && (
@@ -6513,7 +6510,7 @@ function ZaprimanjeModal({ narudzbenica, db, onPotvrdi, onClose }) {
           })}
         </tbody>
       </table>
-      {greska && <div style={{ marginTop: 10, padding: "8px 12px", background: "#FBEAE6", border: "1px solid #F0C2B5", borderRadius: 3, fontSize: 12.5, color: "var(--rust)" }}>{greska}</div>}
+      {greska && <div style={{ marginTop: 10, padding: "8px 12px", background: "var(--danger-soft)", border: "1px solid var(--danger-line)", borderRadius: 3, fontSize: 12.5, color: "var(--rust)" }}>{greska}</div>}
       <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, fontSize: 13, cursor: "pointer" }}>
         <input type="checkbox" checked={ispis} onChange={(e) => setIspis(e.target.checked)} /> Nakon zaprimanja ispiši naljepnice (70 × 48 mm)
       </label>
@@ -6527,6 +6524,7 @@ function ZaprimanjeModal({ narudzbenica, db, onPotvrdi, onClose }) {
 function KontrolaKvalitetePage({ db, update, showToast, mojaPozicija, mojId, projektId, ocistiProjekt }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "kontrola");
   const [tab, setTab] = useState(() => (projektId && dozvKartice.some((k) => k.key === "ugradeni") ? "ugradeni" : (dozvKartice[0]?.key || "maticna")));
+  useKarticaIzIzbornika("kontrola", tab, setTab, dozvKartice);
   useEffect(() => { if (!dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0]?.key || "maticna"); }, [dozvKartice, tab]);
   useEffect(() => { if (projektId && ocistiProjekt) ocistiProjekt(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
@@ -6836,6 +6834,7 @@ function ZalihaStupac({ materijal, knjiga, katalog, vrsta }) {
 function SkladistePage({ db, update, showToast, mojaPozicija, dodajMaticne, refetchKljuc, mojId }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "skladiste");
   const [tab, setTab] = useState(dozvKartice[0]?.key || "zalihe");
+  useKarticaIzIzbornika("skladiste", tab, setTab, dozvKartice);
   useEffect(() => { if (!dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0]?.key || "zalihe"); }, [dozvKartice, tab]);
   const mozeZalihe = dozvolaZaKarticu(mojaPozicija, "skladiste", "zalihe").izmjene;
   const mozeKatalog = dozvolaZaKarticu(mojaPozicija, "skladiste", "katalog").izmjene;
@@ -7342,7 +7341,7 @@ function SkladistePage({ db, update, showToast, mojaPozicija, dodajMaticne, refe
               const razlika = zaokruziKolicinu(staro - (jeRedUnos ? ukupnoKomadaUnos : Number(form.kolicina) || 0));
               if (!(razlika > 0.0005)) return null;
               return (
-                <div style={{ gridColumn: "1 / -1", padding: 10, border: "1px solid #F0C2B5", background: "#FBEAE6", borderRadius: 3 }}>
+                <div style={{ gridColumn: "1 / -1", padding: 10, border: "1px solid var(--danger-line)", background: "var(--danger-soft)", borderRadius: 3 }}>
                   <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>Stanje se smanjuje za {razlika} {form.jm} ({staro} → {zaokruziKolicinu(staro - razlika)}) — zašto?</div>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <select className="select" aria-label="Razlog smanjenja stanja" style={{ width: 300 }} value={smanjenje.razlog} onChange={(e) => setSmanjenje({ ...smanjenje, razlog: e.target.value })}>
@@ -8683,7 +8682,7 @@ function UpitDetaljModal({ upit, db, update, patchUpiti, showToast, onClose, onO
                 {ponudeSaCijenom.map(({ p, ukupno }) => {
                   const najjeftinija = ukupno != null && ukupno === najnizaCijena;
                   return (
-                  <tr key={p.id} style={s.odabranaPonudaId === p.id ? { background: "#EAF6EF" } : undefined}>
+                  <tr key={p.id} style={s.odabranaPonudaId === p.id ? { background: "var(--success-soft)" } : undefined}>
                     <td><input type="radio" name={`odabir-${s.id}`} checked={s.odabranaPonudaId === p.id} onChange={() => odaberiPonudu(s.id, p.id)} disabled={!!jeStavkaNarucena(s, db)} /></td>
                     <td><select className="select" style={{ fontSize: 12.5 }} value={p.dobavljacId} disabled={!!jeStavkaNarucena(s, db)} onChange={(e) => promijeniDobavljaca(s.id, p.id, e.target.value)}>{db.dobavljaci.map((d) => <option key={d.id} value={d.id}>{d.naziv}</option>)}</select></td>
                     <td><input className="input f-mono" type="number" min="0" step="0.01" disabled={!!jeStavkaNarucena(s, db)} value={p.cijena} onChange={(e) => azurirajPonudu(s.id, p.id, { cijena: e.target.value })} /></td>
@@ -9278,6 +9277,7 @@ function UlazniRacuniTab({ db, showToast, mojId, refetchKljuc, osvjeziTroskoveRa
 function NabavaPage({ db, update, patchUpiti, showToast, mojaPozicija, mojId, dodajMaticne, refetchKljuc, osvjeziTroskoveRacuna }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "nabava");
   const [tab, setTab] = useState(dozvKartice[0]?.key || "narudzbenice");
+  useKarticaIzIzbornika("nabava", tab, setTab, dozvKartice);
   useEffect(() => { if (!dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0]?.key || "narudzbenice"); }, [dozvKartice, tab]);
   const mozeNarudzbenice = dozvolaZaKarticu(mojaPozicija, "nabava", "narudzbenice").izmjene;
   const mozeUpiti = dozvolaZaKarticu(mojaPozicija, "nabava", "upiti").izmjene;
@@ -9803,19 +9803,19 @@ const zavrsnaObradaProjekta = (projekt, radniNalozi) => projekt?.zavrsnaObrada
   || ((radniNalozi || []).some((n) => n.projektId === projekt?.id && n.faza === "Bojanje" && n.status !== "Završen" && (Number(n.planiranoSati) || 0) > 0) ? "bojanje" : "bez");
 const PLAN_KUP_KOMPETENCIJA = "Sklapanje - kupaonice";
 const PLAN_BOJA = {
-  "Pila": "#2E5E7A", "Laser za profile": "#2E5E7A", "Laser za limove": "#2E5E7A",
-  "Kutno savijanje": "#4F7F9C", "Strojna obrada": "#4F7F9C",
-  "Priprema pozicija za sklapanje": "#7A6A4C", "Ostalo": "#6B737B",
-  "Sklapanje - konstrukcije": "#A86F0E", "Sklapanje - kupaonice": "#A86F0E",
-  "Zavarivanje": "#B8442C", "Brušenje": "#7E4A3C", "Ravnanje": "#4B5560", "Kontrola kvalitete": "#256B45",
-  "Bojanje": "#F5B700", "Cinčanje": "#A3ABB2",
+  "Pila": "var(--steel)", "Laser za profile": "var(--steel)", "Laser za limove": "var(--steel)",
+  "Kutno savijanje": "var(--info)", "Strojna obrada": "var(--info)",
+  "Priprema pozicija za sklapanje": "#7A6A4C", "Ostalo": "var(--ink-soft)",
+  "Sklapanje - konstrukcije": "var(--warning)", "Sklapanje - kupaonice": "var(--warning)",
+  "Zavarivanje": "var(--danger)", "Brušenje": "#7E4A3C", "Ravnanje": "var(--ink-soft)", "Kontrola kvalitete": "var(--success)",
+  "Bojanje": "var(--accent)", "Cinčanje": "var(--ink-faint)",
 };
 const PLAN_LEGENDA = [
-  ["Rezanje (pila, laseri)", "#2E5E7A"], ["Savijanje, strojna obrada", "#4F7F9C"], ["Priprema / ostalo", "#7A6A4C"],
-  ["Sklapanje", "#A86F0E"], ["Zavarivanje", "#B8442C"], ["Brušenje", "#7E4A3C"], ["Ravnanje", "#4B5560"],
-  ["Kontrola", "#256B45"], ["Bojanje", "#F5B700"], ["Cinčanje", "#A3ABB2"],
+  ["Rezanje (pila, laseri)", "var(--steel)"], ["Savijanje, strojna obrada", "var(--info)"], ["Priprema / ostalo", "#7A6A4C"],
+  ["Sklapanje", "var(--warning)"], ["Zavarivanje", "var(--danger)"], ["Brušenje", "#7E4A3C"], ["Ravnanje", "var(--ink-soft)"],
+  ["Kontrola", "var(--success)"], ["Bojanje", "var(--accent)"], ["Cinčanje", "var(--ink-faint)"],
 ];
-const bojaTekstaNa = (boja) => (boja === "#F5B700" || boja === "#A3ABB2" ? "#1A1D21" : "#FFFFFF");
+const bojaTekstaNa = (boja) => (boja === "var(--accent)" || boja === "var(--ink-faint)" ? "#1A1D21" : "#FFFFFF");
 
 // Kalendarski pomoćnici (radni dani bez vikenda i praznika) — datumi kao "YYYY-MM-DD", računa se u
 // podne UTC da prijelaz na ljetno/zimsko vrijeme ne pomakne dan.
@@ -9837,6 +9837,38 @@ const radnihDanaRijec = (n) => { const a = Math.abs(n); if (a % 10 === 1 && a % 
 const fmtSati = (n) => (Math.round((Number(n) || 0) * 10) / 10).toLocaleString("hr-HR");
 const fmtSati0 = (n) => Math.round(Number(n) || 0).toLocaleString("hr-HR");
 const kratkiDatum = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.` : "—");
+// ISO kalendarski tjedan (KW) za datum "YYYY-MM-DD"
+const tjedanKW = (iso) => { const d = new Date(`${iso}T12:00:00Z`); const dan = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - dan + 3); const prvi = new Date(Date.UTC(d.getUTCFullYear(), 0, 4)); return 1 + Math.round(((d - prvi) / 86400000 - 3 + ((prvi.getUTCDay() + 6) % 7)) / 7); };
+
+// Vremenska os na kojoj se u vidljivom dijelu vide točno dva tjedna (14 dana), a dalje se pomiče vodoravno.
+// Širina dana = (širina okvira − lijevi stupac) / 14, najmanje minDan px. Pri prvom prikazu okvir se pomakne na pocetniDan.
+function useDvaTjednaVidljivo({ lijevo = 0, minDan = 44, pocetniDan = 0 } = {}) {
+  const [el, setEl] = useState(null);
+  const [sirina, setSirina] = useState(0);
+  useEffect(() => {
+    if (!el) return undefined;
+    const mjeri = () => setSirina(el.clientWidth);
+    mjeri();
+    const ro = new ResizeObserver(mjeri);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el]);
+  const dan = Math.max(minDan, sirina ? (sirina - lijevo - 1) / 14 : minDan);
+  const postavljeno = useRef(false);
+  useEffect(() => {
+    if (el && sirina && !postavljeno.current) { el.scrollLeft = pocetniDan * dan; postavljeno.current = true; }
+  }, [el, sirina]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pomakni = (dana) => el?.scrollBy({ left: dana * dan, behavior: "smooth" });
+  const naDan = (i) => el?.scrollTo({ left: i * dan, behavior: "smooth" });
+  return { ref: setEl, dan, pomakni, naDan };
+}
+const PomakTjedana = ({ pomakni, naDanas }) => (
+  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+    <Btn size="sm" icon={ChevronLeft} onClick={() => pomakni(-7)}>Prethodni tjedan</Btn>
+    <Btn size="sm" onClick={naDanas}>Danas</Btn>
+    <Btn size="sm" onClick={() => pomakni(7)}>Sljedeći tjedan<ChevronRight size={14} /></Btn>
+  </div>
+);
 const PLAN_DANI = ["nedjelja", "ponedjeljak", "utorak", "srijeda", "četvrtak", "petak", "subota"];
 const PLAN_MJESECI = ["siječanj", "veljača", "ožujak", "travanj", "svibanj", "lipanj", "srpanj", "kolovoz", "rujan", "listopad", "studeni", "prosinac"];
 
@@ -10085,10 +10117,10 @@ function izracunajPlanProizvodnje({ db, normativ, poProjektima, odsutnosti, dana
 const statusPosla = (r) => (r < 0 ? "kasni" : r <= 2 ? "rizik" : "ok");
 const tekstRezerve = (r) => (r < 0 ? `kasni ${-r} ${danaRijec(r)}` : `rezerva ${r} ${danaRijec(r)}`);
 const PLAN_CHIP = {
-  kasni: { background: "#FBEAE6", color: "#9A2E1B", borderColor: "#F0C2B5" },
-  rizik: { background: "#FFF6DE", color: "#7A5600", borderColor: "#F5D98A" },
-  ok: { background: "#EAF6EF", color: "#1F6B41", borderColor: "#B9E3C9" },
-  kup: { background: "#EAF3F7", color: "#215C77", borderColor: "#BFE0EC" },
+  kasni: { background: "var(--danger-soft)", color: "var(--danger)", borderColor: "var(--danger-line)" },
+  rizik: { background: "var(--warning-soft)", color: "var(--warning)", borderColor: "var(--warning-line)" },
+  ok: { background: "var(--success-soft)", color: "var(--success)", borderColor: "var(--success-line)" },
+  kup: { background: "var(--info-soft)", color: "var(--info)", borderColor: "var(--info-line)" },
   muted: { background: "#F0F1F2", color: "#5B6470", borderColor: "#D7DBDF" },
 };
 const PlanChip = ({ ton = "muted", children }) => (
@@ -10274,6 +10306,10 @@ function PlanPoProjektu({ plan, db, patchProjekt, mozeMijenjati, otvoriProjekt }
   const traka = (od, doD) => ({ left: `${Math.max(0, pct(od))}%`, width: `${Math.max(0.35, ((razlikaDanaPlana(od < start ? start : od, doD) + 1) / DANA) * 100)}%` });
   const LIJEVO = 340;
   const ponedjeljci = Array.from({ length: tjedana }, (_, i) => plusDanaPlana(start, i * 7));
+  // U vidljivom dijelu dva tjedna; os počinje 2 tjedna unatrag, a pri otvaranju se prikazuje ovaj i sljedeći tjedan
+  const os = useDvaTjednaVidljivo({ lijevo: LIJEVO, minDan: 44, pocetniDan: razlikaDanaPlana(start, ponTjedna) });
+  const sviDani = Array.from({ length: DANA }, (_, i) => plusDanaPlana(start, i));
+  const LJEPLJIVO = { position: "sticky", left: 0, zIndex: 2, boxShadow: "1px 0 0 var(--line)" };
   const mjeseci = Array.from({ length: DANA }, (_, i) => plusDanaPlana(start, i)).filter((d, i) => i === 0 || d.slice(8, 10) === "01");
 
   const prebaci = (k) => setOtvoreni((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
@@ -10283,12 +10319,12 @@ function PlanPoProjektu({ plan, db, patchProjekt, mozeMijenjati, otvoriProjekt }
     <div style={{ position: "absolute", top: gore - 3, left: `${pct(iso) + 50 / DANA}%`, width: 8, height: 8, marginLeft: -3, background: "var(--ink)", transform: "rotate(45deg)" }} />
   </> : null);
   const MiniFaze = ({ p, vrh, korak, debljina }) => <>
-    {p.faze.filter((f) => f.od).map((f) => <div key={f.nalogId} title={`${nazivFaze(f.faza)} · ${kratkiDatum(f.od)}–${kratkiDatum(f.do)} · ${fmtSati(Math.max(0, f.plan - f.utroseno))} h`} style={{ position: "absolute", top: vrh + Math.max(0, razinaFazePlana(f.faza) === -1 ? 2 : razinaFazePlana(f.faza)) * korak, height: debljina, ...traka(f.od, f.do), background: PLAN_BOJA[f.faza] || "#6B737B", borderRadius: 1 }} />)}
+    {p.faze.filter((f) => f.od).map((f) => <div key={f.nalogId} title={`${nazivFaze(f.faza)} · ${kratkiDatum(f.od)}–${kratkiDatum(f.do)} · ${fmtSati(Math.max(0, f.plan - f.utroseno))} h`} style={{ position: "absolute", top: vrh + Math.max(0, razinaFazePlana(f.faza) === -1 ? 2 : razinaFazePlana(f.faza)) * korak, height: debljina, ...traka(f.od, f.do), background: PLAN_BOJA[f.faza] || "var(--ink-soft)", borderRadius: 1 }} />)}
     {p.zavrsne.map((z) => <div key={z.vrsta} title={`${z.vrsta} · ${kratkiDatum(z.od)}–${kratkiDatum(z.do)}`} style={{ position: "absolute", top: vrh + 8 * korak, height: debljina, ...traka(z.od, z.do), background: PLAN_BOJA[z.vrsta], borderRadius: 1 }} />)}
   </>;
   const RedakFaze = ({ boja, naslov, podnaslov, od, doD, tekst }) => (
     <div style={{ display: "flex", height: 30 }}>
-      <div style={{ width: LIJEVO, flexShrink: 0, padding: "0 10px 0 38px", display: "flex", alignItems: "center", gap: 8, fontSize: 12, minWidth: 0 }}>
+      <div style={{ ...LJEPLJIVO, background: "var(--surface-alt)", width: LIJEVO, flexShrink: 0, padding: "0 10px 0 38px", display: "flex", alignItems: "center", gap: 8, fontSize: 12, minWidth: 0 }}>
         <span style={{ width: 10, height: 10, borderRadius: 2, background: boja, flexShrink: 0 }} />
         <span style={{ fontWeight: 600, whiteSpace: "nowrap" }}>{naslov}</span>
         <span style={{ color: "var(--ink-soft)", fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{podnaslov}</span>
@@ -10299,7 +10335,7 @@ function PlanPoProjektu({ plan, db, patchProjekt, mozeMijenjati, otvoriProjekt }
     </div>
   );
   const GumbRetka = ({ k, children }) => (
-    <button type="button" onClick={() => prebaci(k)} aria-expanded={otvoreni.has(k)} style={{ width: LIJEVO, flexShrink: 0, display: "flex", gap: 8, alignItems: "flex-start", padding: "8px 10px", background: "transparent", border: "none", textAlign: "left", cursor: "pointer", font: "inherit", color: "inherit" }}>
+    <button type="button" onClick={() => prebaci(k)} aria-expanded={otvoreni.has(k)} style={{ ...LJEPLJIVO, width: LIJEVO, flexShrink: 0, display: "flex", gap: 8, alignItems: "flex-start", padding: "8px 10px", background: "var(--surface)", border: "none", textAlign: "left", cursor: "pointer", font: "inherit", color: "inherit" }}>
       <span style={{ width: 18, flexShrink: 0, marginTop: 1, color: "var(--ink-soft)" }}>{otvoreni.has(k) ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
       <span style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0, flex: 1 }}>{children}</span>
     </button>
@@ -10335,7 +10371,7 @@ function PlanPoProjektu({ plan, db, patchProjekt, mozeMijenjati, otvoriProjekt }
       </div>
 
       {upozorenja.length > 0 && (
-        <div className="card" style={{ padding: 14, borderColor: "#F0C2B5" }}>
+        <div className="card" style={{ padding: 14, borderColor: "var(--danger-line)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 8 }}><AlertTriangle size={15} color="var(--rust)" /><strong className="f-display" style={{ fontWeight: 600, color: "var(--rust)" }}>Upozorenja plana</strong></div>
           <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 5, fontSize: 13, lineHeight: 1.45 }}>
             {upozorenja.map((u, i) => <li key={i}>{u}</li>)}
@@ -10344,18 +10380,22 @@ function PlanPoProjektu({ plan, db, patchProjekt, mozeMijenjati, otvoriProjekt }
       )}
 
       <div className="card" style={{ padding: 0 }}>
-        <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--line)" }}>
-          <h3 className="f-display" style={{ fontSize: 16, fontWeight: 600 }}>Plan po projektu</h3>
-          <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2 }}>Redoslijed je prioritet: hitni, pa najmanja rezerva do roka. Kupaonice su jedan redak po projektu, a svaka isporuka je zasebna serija. Klik na redak otvara detalje.</p>
+        <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <h3 className="f-display" style={{ fontSize: 16, fontWeight: 600 }}>Plan po projektu</h3>
+            <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2 }}>Redoslijed je prioritet: hitni, pa najmanja rezerva do roka. Kupaonice su jedan redak po projektu, a svaka isporuka je zasebna serija. Klik na redak otvara detalje. Vide se dva tjedna — pomakni udesno za dalje.</p>
+          </div>
+          {retci.length > 0 && <PomakTjedana pomakni={os.pomakni} naDanas={() => os.naDan(razlikaDanaPlana(start, ponTjedna))} />}
         </div>
         {retci.length === 0 ? <EmptyState text="Nema nezavršenih radnih naloga ni isporuka kupaonica za planiranje." /> : (
-        <div style={{ overflowX: "auto" }}>
-          <div style={{ minWidth: 1180 }}>
+        <div ref={os.ref} style={{ overflowX: "auto" }}>
+          <div style={{ width: LIJEVO + DANA * os.dan }}>
             <div style={{ display: "flex", borderBottom: "2px solid var(--line-strong)", background: "var(--surface-alt)" }}>
-              <div style={{ width: LIJEVO, flexShrink: 0, padding: "8px 12px", fontSize: 11, fontWeight: 700, color: "var(--ink-soft)", textTransform: "uppercase", letterSpacing: "0.04em", display: "flex", alignItems: "flex-end" }}>Projekt (po prioritetu)</div>
-              <div style={{ flex: 1, position: "relative", height: 46 }}>
+              <div style={{ ...LJEPLJIVO, background: "var(--surface-alt)", width: LIJEVO, flexShrink: 0, padding: "8px 12px", fontSize: 12, fontWeight: 600, color: "var(--ink-soft)", display: "flex", alignItems: "flex-end" }}>Projekt (po prioritetu)</div>
+              <div style={{ flex: 1, position: "relative", height: 64 }}>
                 {mjeseci.map((d) => <span key={d} style={{ position: "absolute", top: 5, left: `${pct(d)}%`, paddingLeft: 4, fontSize: 11, fontWeight: 600, color: "var(--ink-soft)", whiteSpace: "nowrap" }}>{PLAN_MJESECI[Number(d.slice(5, 7)) - 1]} {d.slice(0, 4)}</span>)}
-                {ponedjeljci.map((d) => <span key={d} className="f-mono" style={{ position: "absolute", top: 24, bottom: 0, left: `${pct(d)}%`, paddingLeft: 3, borderLeft: "1px solid var(--line)", fontSize: 10, color: "var(--ink-soft)", whiteSpace: "nowrap" }}>{kratkiDatum(d)}</span>)}
+                {ponedjeljci.map((d) => <span key={d} style={{ position: "absolute", top: 22, height: 20, left: `${pct(d)}%`, paddingLeft: 5, borderLeft: "1px solid var(--line-strong)", fontSize: 11, fontWeight: 600, color: d === ponTjedna ? "var(--ink)" : "var(--ink-soft)", whiteSpace: "nowrap" }}>KW {tjedanKW(d)} · {kratkiDatum(d)}</span>)}
+                {sviDani.map((d) => <span key={d} className="f-mono" style={{ position: "absolute", top: 44, height: 20, left: `${pct(d)}%`, width: `${100 / DANA}%`, textAlign: "center", fontSize: 10.5, lineHeight: "20px", borderLeft: "1px solid var(--line)", color: d === danas ? "var(--ink)" : (danUTjednuPlana(d) === 0 || danUTjednuPlana(d) === 6 ? "var(--ink-faint)" : "var(--ink-soft)"), fontWeight: d === danas ? 700 : 400, whiteSpace: "nowrap", overflow: "hidden" }}>{DAN_KRATICA[danUTjednuPlana(d)]} {d.slice(8, 10)}</span>)}
               </div>
             </div>
             <div style={{ position: "relative" }}>
@@ -10388,8 +10428,8 @@ function PlanPoProjektu({ plan, db, patchProjekt, mozeMijenjati, otvoriProjekt }
                         </div>
                       </div>
                       {otvoreni.has(r.k) && (
-                        <div style={{ background: "#F7F8F9", borderTop: "1px dashed var(--line)" }}>
-                          {p.faze.map((f) => <RedakFaze key={f.nalogId} boja={PLAN_BOJA[f.faza] || "#6B737B"} naslov={f.operacija ? `${nazivFaze(f.faza)} · ${f.operacija}` : nazivFaze(f.faza)} podnaslov={`${f.broj}${f.utroseno > 0 ? ` · utrošeno ${fmtSati(f.utroseno)} od ${fmtSati(f.plan)} h` : ` · ${fmtSati(f.plan)} h`}`} od={f.od} doD={f.do} tekst={`${fmtSati(Math.max(0, f.plan - f.utroseno))} h${f.status === "U tijeku" ? " · u tijeku" : ""}`} />)}
+                        <div style={{ background: "var(--surface-alt)", borderTop: "1px dashed var(--line)" }}>
+                          {p.faze.map((f) => <RedakFaze key={f.nalogId} boja={PLAN_BOJA[f.faza] || "var(--ink-soft)"} naslov={f.operacija ? `${nazivFaze(f.faza)} · ${f.operacija}` : nazivFaze(f.faza)} podnaslov={`${f.broj}${f.utroseno > 0 ? ` · utrošeno ${fmtSati(f.utroseno)} od ${fmtSati(f.plan)} h` : ` · ${fmtSati(f.plan)} h`}`} od={f.od} doD={f.do} tekst={`${fmtSati(Math.max(0, f.plan - f.utroseno))} h${f.status === "U tijeku" ? " · u tijeku" : ""}`} />)}
                           {p.zavrsne.map((z) => <RedakFaze key={z.vrsta} boja={PLAN_BOJA[z.vrsta]} naslov={z.vrsta} podnaslov={`${z.dana} ${radnihDanaRijec(z.dana)} nakon proizvodnje`} od={z.od} doD={z.do} tekst={`${z.dana} d`} />)}
                           <AkcijeProjekta projekt={p.projekt} />
                         </div>
@@ -10418,7 +10458,7 @@ function PlanPoProjektu({ plan, db, patchProjekt, mozeMijenjati, otvoriProjekt }
                       <div style={{ flex: 1, position: "relative" }}>
                         {ss.map((s, i) => {
                           const od = s.faze.filter((f) => f.od).map((f) => f.od).sort()[0];
-                          const boja = s.rezervaDana < 0 ? "#B8442C" : s.rezervaDana <= 2 ? "#C68A1A" : "#256B45";
+                          const boja = s.rezervaDana < 0 ? "var(--danger)" : s.rezervaDana <= 2 ? "var(--warning)" : "var(--success)";
                           return (
                             <React.Fragment key={s.id}>
                               {od && <div title={`Isporuka ${kratkiDatum(s.rok)} · izrada ${kratkiDatum(od)}–${kratkiDatum(s.gotovo)}`} style={{ position: "absolute", top: 7 + i * korak, height: 2, ...traka(od, s.gotovo), background: boja }} />}
@@ -10429,10 +10469,10 @@ function PlanPoProjektu({ plan, db, patchProjekt, mozeMijenjati, otvoriProjekt }
                       </div>
                     </div>
                     {otvoreni.has(r.k) && (
-                      <div style={{ background: "#F7F8F9", borderTop: "1px dashed var(--line)" }}>
+                      <div style={{ background: "var(--surface-alt)", borderTop: "1px dashed var(--line)" }}>
                         {ss.map((s) => (
                           <div key={s.id} style={{ display: "flex", minHeight: 40, borderBottom: "1px dashed #E3E6E9" }}>
-                            <div style={{ width: LIJEVO, flexShrink: 0, padding: "5px 10px 5px 38px", display: "flex", flexDirection: "column", justifyContent: "center", gap: 2, fontSize: 12, minWidth: 0 }}>
+                            <div style={{ ...LJEPLJIVO, background: "var(--surface-alt)", width: LIJEVO, flexShrink: 0, padding: "5px 10px 5px 38px", display: "flex", flexDirection: "column", justifyContent: "center", gap: 2, fontSize: 12, minWidth: 0 }}>
                               <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}><span style={{ fontWeight: 600 }}>Isporuka {kratkiDatum(s.rok)}</span><PlanChip ton={statusPosla(s.rezervaDana)}>{tekstRezerve(s.rezervaDana)}</PlanChip></span>
                               <span style={{ color: "var(--ink-soft)", fontSize: 11 }}>{s.pod} {s.pod === 1 ? "pod" : "poda"} + {s.stranica} {s.stranica === 1 ? "stranica" : "stranice"} · {fmtSati0(s.plan)} h · spremno {kratkiDatum(s.gotovo)}</span>
                             </div>
@@ -10589,12 +10629,12 @@ function PlanOpterecenje({ plan, db, podaci, update, showToast, mozeMijenjati })
             <tbody>
               {sveFaze.filter((f) => TJEDNI.some((t) => fazaTjedan(f, t).h > 0.05)).map((f) => (
                 <tr key={f}>
-                  <td style={{ fontWeight: 600, whiteSpace: "nowrap" }}><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 2, background: PLAN_BOJA[f] || "#6B737B", marginRight: 8 }} />{nazivFaze(f)}{PLAN_STROJEVI.includes(f) && <span style={{ fontWeight: 400, fontSize: 11, color: "var(--ink-soft)" }}> · stroj</span>}</td>
+                  <td style={{ fontWeight: 600, whiteSpace: "nowrap" }}><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 2, background: PLAN_BOJA[f] || "var(--ink-soft)", marginRight: 8 }} />{nazivFaze(f)}{PLAN_STROJEVI.includes(f) && <span style={{ fontWeight: 400, fontSize: 11, color: "var(--ink-soft)" }}> · stroj</span>}</td>
                   <td className="f-mono" style={{ textAlign: "center" }}>{f === "Ostalo" ? "svi" : plan.kompetentnih[f] || 0}</td>
                   {TJEDNI.map((t) => {
                     const c = fazaTjedan(f, t);
                     if (c.h < 0.05) return <td key={t} style={{ textAlign: "center", color: "var(--ink-faint)" }}>—</td>;
-                    const ton = c.posto >= 90 ? { bg: "#FBEAE6", fg: "#9A2E1B" } : c.posto >= 70 ? { bg: "#FFF6DE", fg: "#7A5600" } : { bg: "#EAF3F7", fg: "#215C77" };
+                    const ton = c.posto >= 90 ? { bg: "var(--danger-soft)", fg: "var(--danger)" } : c.posto >= 70 ? { bg: "var(--warning-soft)", fg: "var(--warning)" } : { bg: "var(--info-soft)", fg: "var(--info)" };
                     return (
                       <td key={t} style={{ padding: 6, textAlign: "center" }}>
                         <div style={{ background: ton.bg, color: ton.fg, borderRadius: 2, padding: "5px 4px" }}>
@@ -10648,7 +10688,7 @@ function PlanOpterecenje({ plan, db, podaci, update, showToast, mozeMijenjati })
             return (
               <div key={t} style={{ display: "grid", gridTemplateColumns: "130px minmax(0, 1fr) 200px", gap: 12, alignItems: "center", fontSize: 12.5 }}>
                 <span className="f-mono" style={{ color: "var(--ink-soft)" }}>{kratkiDatum(t)}–{kratkiDatum(plusDanaPlana(t, 4))}</span>
-                <div style={{ height: 14, background: "var(--line)", borderRadius: 2, overflow: "hidden" }}><div style={{ height: "100%", width: `${Math.min(100, posto)}%`, background: posto >= 90 ? "var(--rust)" : posto >= 70 ? "#C68A1A" : "var(--steel)" }} /></div>
+                <div style={{ height: 14, background: "var(--line)", borderRadius: 2, overflow: "hidden" }}><div style={{ height: "100%", width: `${Math.min(100, posto)}%`, background: posto >= 90 ? "var(--rust)" : posto >= 70 ? "var(--warning)" : "var(--steel)" }} /></div>
                 <span className="f-mono">{fmtSati0(isk)} / {fmtSati0(ras)} h ({posto} %)</span>
               </div>
             );
@@ -10789,7 +10829,7 @@ function PlanDanasUnos({ plan, db, update, patchProjekt, showToast, mozeMijenjat
                 {redovi.map((r) => (
                   <tr key={r.n.id}>
                     <td className="f-mono" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-                      <span style={{ display: "inline-block", width: 9, height: 9, borderRadius: 2, background: PLAN_BOJA[r.n.faza] || "#6B737B", marginRight: 6 }} />{r.n.broj}
+                      <span style={{ display: "inline-block", width: 9, height: 9, borderRadius: 2, background: PLAN_BOJA[r.n.faza] || "var(--ink-soft)", marginRight: 6 }} />{r.n.broj}
                       <div style={{ fontFamily: "var(--font-body)", fontSize: 11, color: "var(--ink-soft)" }}>{fazaNaloga(r.n)}{r.n.status === "U tijeku" ? " · u tijeku" : ""}</div>
                       {dodatakNaloga(r.n, db.projekti) && <div style={{ fontFamily: "var(--font-body)", fontSize: 11, color: "var(--steel)", fontWeight: 600 }}>Dodatak: {dodatakNaloga(r.n, db.projekti)}</div>}
                     </td>
@@ -10803,7 +10843,7 @@ function PlanDanasUnos({ plan, db, update, patchProjekt, showToast, mozeMijenjat
                       {r.trebaJos ? (
                         <label style={{ display: "inline-flex", flexDirection: "column", alignItems: "flex-end", gap: 2, fontFamily: "var(--font-body)", fontSize: 10.5, fontWeight: 600, color: "var(--rust)" }}>
                           Još treba (h)?
-                          <input className="input f-mono" inputMode="decimal" placeholder="?" disabled={!mozeMijenjati} style={{ width: 72, textAlign: "right", background: "#FBEAE6", borderColor: "#F0C2B5" }} value={jos[r.n.id] ?? ""} onChange={(e) => setJos({ ...jos, [r.n.id]: e.target.value })} />
+                          <input className="input f-mono" inputMode="decimal" placeholder="?" disabled={!mozeMijenjati} style={{ width: 72, textAlign: "right", background: "var(--danger-soft)", borderColor: "var(--danger-line)" }} value={jos[r.n.id] ?? ""} onChange={(e) => setJos({ ...jos, [r.n.id]: e.target.value })} />
                         </label>
                       ) : r.jeGotovo ? "gotovo" : `${fmtSati(r.preostalo || 0)} h`}
                     </td>
@@ -11000,7 +11040,7 @@ function PlanPostavke({ plan, db, update, showToast, mozeMijenjati }) {
           {tok.map(([n, faze], i) => (
             <React.Fragment key={n}>
               {i > 0 && <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontSize: 10.5, color: "var(--ink-soft)" }}><ArrowRight size={16} />+1 dan</div>}
-              <div style={{ padding: "8px 10px", border: "1px solid var(--line-strong)", borderTop: `4px solid ${PLAN_BOJA[faze[0]] || PLAN_BOJA[{ "Priprema pozicija": "Priprema pozicija za sklapanje", "Sklapanje": "Sklapanje - konstrukcije", "Kontrola (ako ima sati)": "Kontrola kvalitete" }[faze[0]]] || "#6B737B"}`, borderRadius: 3, background: "var(--surface)", minWidth: 130 }}>
+              <div style={{ padding: "8px 10px", border: "1px solid var(--line-strong)", borderTop: `4px solid ${PLAN_BOJA[faze[0]] || PLAN_BOJA[{ "Priprema pozicija": "Priprema pozicija za sklapanje", "Sklapanje": "Sklapanje - konstrukcije", "Kontrola (ako ima sati)": "Kontrola kvalitete" }[faze[0]]] || "var(--ink-soft)"}`, borderRadius: 3, background: "var(--surface)", minWidth: 130 }}>
                 <div style={{ fontSize: 10.5, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--ink-soft)", fontWeight: 700 }}>{n}</div>
                 {faze.map((f) => <div key={f} style={{ fontSize: 13, fontWeight: 600 }}>{nazivFaze(f)}</div>)}
               </div>
@@ -11257,12 +11297,13 @@ function PlanRezanjaView({ db, update, showToast, mojaPozicija, refetchKljuc }) 
   const ukupnoIskoristenoMin = dani.reduce((s, d) => s + d.iskoristenoMin, 0);
   const postotakPopunjenosti = ukupnoKapacitetMin > 0 ? Math.min(100, Math.round((ukupnoIskoristenoMin / ukupnoKapacitetMin) * 100)) : 0;
 
-  // Raspon dana za prikaz gantograma (min. 3 tjedna, produljuje se ako je reda čekanja duži)
+  // Raspon dana za prikaz gantograma (min. 8 tjedana, produljuje se ako je reda čekanja duži); vide se 2 tjedna, dalje se pomiče udesno
   const poDatumu = Object.fromEntries(dani.map((d) => [d.datum, d]));
-  let krajPrikaza = addDays(todayISO(), 20);
+  let krajPrikaza = addDays(todayISO(), 55);
   if (dani.length) { const zadnji = dani[dani.length - 1].datum; if (zadnji > krajPrikaza) krajPrikaza = addDays(zadnji, 2); }
   const nizDana = [];
   for (let d = todayISO(); d <= krajPrikaza; d = addDays(d, 1)) nizDana.push(d);
+  const osRezanja = useDvaTjednaVidljivo({ minDan: 64, pocetniDan: 0 });
 
   const dodajProgram = () => {
     if (!form.brojPrograma.trim()) return;
@@ -11405,7 +11446,7 @@ function PlanRezanjaView({ db, update, showToast, mojaPozicija, refetchKljuc }) 
   return (
     <div>
       {Math.abs(odstupanjeSataMin) >= 5 && (
-        <div className="card" style={{ padding: "10px 14px", marginBottom: 12, borderColor: "#F0C2B5", background: "#FBEAE6", fontSize: 12.5, display: "flex", gap: 8, alignItems: "flex-start" }}>
+        <div className="card" style={{ padding: "10px 14px", marginBottom: 12, borderColor: "var(--danger-line)", background: "var(--danger-soft)", fontSize: 12.5, display: "flex", gap: 8, alignItems: "flex-start" }}>
           <AlertTriangle size={15} color="var(--rust)" style={{ flexShrink: 0, marginTop: 1 }} />
           <span>Sat na ovom računalu {odstupanjeSataMin > 0 ? "kasni" : "žuri"} {fmtMin(Math.abs(odstupanjeSataMin))} u odnosu na stvarno vrijeme. Aplikacija zato početak i kraj rezanja bilježi prema vremenu poslužitelja, ali u postavkama računala ispravi datum, vrijeme i vremensku zonu (Zagreb, automatsko vrijeme).</span>
         </div>
@@ -11446,9 +11487,12 @@ function PlanRezanjaView({ db, update, showToast, mojaPozicija, refetchKljuc }) 
       </div>
 
       <div className="card" style={{ padding: 16, marginBottom: 16 }}>
-        <h3 className="f-display" style={{ fontSize: 16, fontWeight: 600, marginBottom: 12 }}>Gantogram — Redoslijed rezanja</h3>
-        <div style={{ overflowX: "auto" }}>
-          <div style={{ display: "flex", minWidth: nizDana.length * 72, borderTop: "1px solid var(--line)", borderLeft: "1px solid var(--line)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
+          <h3 className="f-display" style={{ fontSize: 16, fontWeight: 600 }}>Gantogram — Redoslijed rezanja <span style={{ fontSize: 12, fontWeight: 400, color: "var(--ink-soft)", fontFamily: "var(--font-body)" }}>· dva tjedna unaprijed, pomakni udesno za dalje</span></h3>
+          <PomakTjedana pomakni={osRezanja.pomakni} naDanas={() => osRezanja.naDan(0)} />
+        </div>
+        <div ref={osRezanja.ref} style={{ overflowX: "auto" }}>
+          <div style={{ display: "flex", width: nizDana.length * osRezanja.dan + 1, borderTop: "1px solid var(--line)", borderLeft: "1px solid var(--line)" }}>
             {nizDana.map((datum) => {
               const dow = new Date(datum).getDay();
               const jeVikend = dow === 0 || dow === 6;
@@ -11456,7 +11500,7 @@ function PlanRezanjaView({ db, update, showToast, mojaPozicija, refetchKljuc }) 
               const dan = poDatumu[datum];
               const kapMin = dan ? dan.kapacitetMin : kapacitetZaDanMin(db.kapacitetiDana, stroj, datum);
               return (
-                <div key={datum} style={{ width: 72, flexShrink: 0, borderRight: "1px solid var(--line)", background: jeDanas ? "var(--surface-alt)" : (jeVikend ? "#FBEAE6" : "transparent") }}>
+                <div key={datum} style={{ width: osRezanja.dan, flexShrink: 0, borderRight: "1px solid var(--line)", background: jeDanas ? "var(--surface-alt)" : (jeVikend ? "var(--danger-soft)" : "transparent"), boxSizing: "border-box" }}>
                   <div style={{ textAlign: "center", padding: "6px 2px 1px", fontSize: 11, fontWeight: 600, color: jeVikend ? "var(--rust)" : "var(--ink-soft)" }}>{DAN_KRATICA[dow]}</div>
                   <div style={{ textAlign: "center", fontSize: 10.5, color: "var(--ink-faint)", marginBottom: 4 }}>{datumKratica(datum)}</div>
                   <div className="f-mono" style={{ textAlign: "center", fontSize: 11, fontWeight: 600, padding: "4px 0", borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)", color: kapMin === 0 ? "var(--rust)" : "var(--ink)" }}>
@@ -11574,7 +11618,7 @@ function PlanRezanjaView({ db, update, showToast, mojaPozicija, refetchKljuc }) 
                     const uTijeku = p.status === "Početak" && p.segmentPocetak;
                     const odradjenoPrikaz = (p.odradjenoMin || 0) + (uTijeku ? Math.max(0, Math.round((sadaMs() - new Date(p.segmentPocetak).getTime()) / 60000)) : 0);
                     return (
-                      <tr key={p.id} style={jeAktivan ? { background: "#FBEAE6", boxShadow: "inset 3px 0 0 var(--rust)" } : undefined}>
+                      <tr key={p.id} style={jeAktivan ? { background: "var(--danger-soft)", boxShadow: "inset 3px 0 0 var(--rust)" } : undefined}>
                         <td className="f-mono" style={jeAktivan ? { color: "var(--rust)", fontWeight: 700 } : undefined}>{p.brojPrograma}{jeAktivan && <div style={{ fontFamily: "var(--font-body)", fontSize: 10.5, fontWeight: 600 }}>● u radu</div>}{p.autoPodijeljen && !jeAktivan && <div style={{ fontFamily: "var(--font-body)", fontSize: 10.5, color: "var(--ink-faint)" }}>nastavak nakon odjave</div>}</td>
                         <td style={{ fontSize: 12.5 }}>{radniNalogLabel(p.radniNalogId)}</td>
                         <td>
@@ -12113,20 +12157,20 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
     <Modal wide title={uredjivanje ? `Uredi otpremnicu ${otpremnica.broj}` : "Nova otpremnica"} onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={sprema || (imaGresaka && !uredjivanje)} onClick={() => spremi(false)}>{sprema ? "Spremam…" : uredjivanje ? "Spremi izmjene" : "Kreiraj otpremnicu"}</Btn></>}>
       {uredjivanje && <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 10 }}>Otpremnica još nije fakturirana, pa se smije mijenjati. Nakon spremanja PDF ide na Z: kao nova revizija (_rev1); stari PDF ostaje.{koristiNormativ ? " Komadi tipskog projekta se ovdje ne mijenjaju (obrišite otpremnicu i izdajte novu); mijenjaju se zaglavlje i stavke izvan narudžbe." : ""}</div>}
       {greskaServera && (
-        <div className="card" style={{ padding: "10px 12px", marginBottom: 12, background: "#FDECEA", borderColor: "#F0B4AE", fontSize: 12.5 }}>
+        <div className="card" style={{ padding: "10px 12px", marginBottom: 12, background: "var(--danger-soft)", borderColor: "var(--danger-line)", fontSize: 12.5 }}>
           <strong>Otpremnica nije spremljena.</strong> {greskaServera}
           <div style={{ marginTop: 4, color: "var(--ink-soft)" }}>Podaci su osvježeni — zatvorite ovaj prozor i ponovno složite otpremnicu.</div>
         </div>
       )}
       {prekoNaruceno.length > 0 && (
-        <div className="card" style={{ padding: "10px 12px", marginBottom: 12, background: "#FFF6DE", borderColor: "#F5D98A", fontSize: 12.5 }}>
+        <div className="card" style={{ padding: "10px 12px", marginBottom: 12, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>
           <strong>Ne može se otpremiti više od naručenog:</strong>
           <ul style={{ margin: "4px 0 6px 18px", padding: 0 }}>{prekoNaruceno.map((p) => <li key={p}>{p}</li>)}</ul>
           <Btn size="sm" onClick={() => setPrekoNaruceno([])}>Vrati se i ispravi</Btn>
         </div>
       )}
       {bezTezine > 0 && (
-        <div className="card" style={{ padding: "10px 12px", marginBottom: 12, background: "#FFF6DE", borderColor: "#F5D98A", fontSize: 12.5 }}>
+        <div className="card" style={{ padding: "10px 12px", marginBottom: 12, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>
           Za <strong>{bezTezine}</strong> {bezTezine === 1 ? "stavku" : "stavki"} težina nije poznata (nije upisana u stupcu „Masa (kg)“, a nema je ni u narudžbi ni u projektu), pa neće biti u Statistici isporuka za DZS.
           <span style={{ marginLeft: 10 }}>
             <Btn size="sm" onClick={() => setBezTezine(0)}>Vrati se i upiši</Btn>{" "}
@@ -12228,7 +12272,7 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
         <span>
           <strong>Evidencijska otpremnica — ne fakturira se</strong>
           <span style={{ display: "block", fontSize: 11.5, color: "var(--ink-soft)" }}>Roba se otprema, ali ne ide u podlogu za fakturu (npr. povrat ostatka materijala kupcu). Na ispisu piše „Evidencijska — ne fakturira se / Nur zur Dokumentation — keine Rechnung”.</span>
-          {imaSlobodnih && !form.evidencijska && <span style={{ display: "block", fontSize: 11.5, color: "#8A6100", marginTop: 2 }}>Stavke izvan narudžbe nemaju cijenu iz narudžbe — ako se ne fakturiraju, označite otpremnicu kao evidencijsku.</span>}
+          {imaSlobodnih && !form.evidencijska && <span style={{ display: "block", fontSize: 11.5, color: "var(--warning)", marginTop: 2 }}>Stavke izvan narudžbe nemaju cijenu iz narudžbe — ako se ne fakturiraju, označite otpremnicu kao evidencijsku.</span>}
         </span>
       </label>
     </Modal>
@@ -12881,14 +12925,14 @@ function PlanKupcaTjedniModal({ plan, onClose, onA3 }) {
         {tjedni.map((t) => (
           <table key={t.od} style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, tableLayout: "fixed" }}>
             <thead>
-              <tr><th colSpan={t.dani.length} style={{ background: "#c4dfc4", color: "#1a1a1a", padding: 4, border: "1px solid var(--line)" }}>{t.naslov}</th></tr>
+              <tr><th colSpan={t.dani.length} style={{ background: "var(--success-line)", color: "#1a1a1a", padding: 4, border: "1px solid var(--line)" }}>{t.naslov}</th></tr>
               <tr>{t.dani.map((d) => <th key={d.datum} style={{ background: "#f6b26b", color: "#1a1a1a", padding: 3, border: "1px solid var(--line)" }}>{d.naziv}</th>)}</tr>
             </thead>
             <tbody>
               {Array.from({ length: Math.max(1, ...t.dani.map((d) => d.nalozi.length)) }, (_, r) => (
                 <tr key={r}>{t.dani.map((d) => { const n = d.nalozi[r]; return <td key={d.datum} style={{ border: "1px solid var(--line)", padding: "2px 3px", textAlign: "center", background: n ? boja(n.kod) : "transparent", color: "#1a1a1a", verticalAlign: "top" }}>{n && <><div className="f-mono" style={{ fontWeight: 700 }}>{n.nalog}</div><div style={{ fontSize: 10.5, fontWeight: 600 }}>{n.typ || <span style={{ color: "#a33" }}>{n.pbPostoji ? "—" : "nema PB"}</span>}</div></>}</td>; })}</tr>
               ))}
-              <tr><td colSpan={t.dani.length} style={{ background: "#c4dfc4", color: "#1a1a1a", textAlign: "center", fontWeight: 600, padding: 3, border: "1px solid var(--line)" }}>Ukupno naloga: {t.ukupno}{t.ukupnoPdf !== null && t.ukupnoPdf !== t.ukupno ? ` (u planu kupca ${t.ukupnoPdf})` : ""}</td></tr>
+              <tr><td colSpan={t.dani.length} style={{ background: "var(--success-line)", color: "#1a1a1a", textAlign: "center", fontWeight: 600, padding: 3, border: "1px solid var(--line)" }}>Ukupno naloga: {t.ukupno}{t.ukupnoPdf !== null && t.ukupnoPdf !== t.ukupno ? ` (u planu kupca ${t.ukupnoPdf})` : ""}</td></tr>
             </tbody>
           </table>
         ))}
@@ -13404,7 +13448,7 @@ function ObavijestRadnogVremenaModal({ db, pocetna, radi, onSpremi, onClose }) {
         </div>
       </div>
 
-      <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 14, cursor: "pointer", padding: "8px 12px", border: `1px solid ${f.obavezniSvi ? "var(--accent)" : "var(--line-strong)"}`, background: f.obavezniSvi ? "#FFF6D6" : "var(--surface)", borderRadius: 6, marginBottom: 14 }}>
+      <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 14, cursor: "pointer", padding: "8px 12px", border: `1px solid ${f.obavezniSvi ? "var(--accent)" : "var(--line-strong)"}`, background: f.obavezniSvi ? "var(--warning-soft)" : "var(--surface)", borderRadius: 6, marginBottom: 14 }}>
         <input type="checkbox" checked={!!f.obavezniSvi} onChange={(e) => postavi({ obavezniSvi: e.target.checked })} />
         Obavezno za sve
       </label>
@@ -13442,6 +13486,7 @@ function ObavijestRadnogVremenaModal({ db, pocetna, radi, onSpremi, onClose }) {
 function ProizvodnjaPage({ db, update, patchProjekt, showToast, mojaPozicija, mojId, otvoriProjekt, refetchKljuc, spremiCiljano }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "proizvodnja");
   const [prikaz, setPrikaz] = useState(dozvKartice[0]?.key || "tablica");
+  useKarticaIzIzbornika("proizvodnja", prikaz, setPrikaz, dozvKartice);
   useEffect(() => { if (!dozvKartice.some((k) => k.key === prikaz)) setPrikaz(dozvKartice[0]?.key || "tablica"); }, [dozvKartice, prikaz]);
   const mozeTablica = dozvolaZaKarticu(mojaPozicija, "proizvodnja", "tablica").izmjene;
   const mozeIzdatnice = dozvolaZaKarticu(mojaPozicija, "skladiste", "izdatnice").izmjene;
@@ -14401,7 +14446,7 @@ function NormativiModal({ db, projekt, spremiNormativ, showToast, onClose }) {
   return (
     <Modal wide title={`Normativ projekta ${projekt.sifra} (ugovorene cijene)`} onClose={onClose}
       footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={sprema} onClick={spremi}>{sprema ? "Spremam…" : "Spremi"}</Btn></>}>
-      {greska && <div className="card" style={{ padding: "10px 12px", marginBottom: 12, background: "#FDECEA", borderColor: "#F0B4AE", fontSize: 12.5 }}><strong>Normativ nije spremljen.</strong> {greska}</div>}
+      {greska && <div className="card" style={{ padding: "10px 12px", marginBottom: 12, background: "var(--danger-soft)", borderColor: "var(--danger-line)", fontSize: 12.5 }}><strong>Normativ nije spremljen.</strong> {greska}</div>}
       <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 10 }}>
         Vrijedi <strong>samo za ovaj projekt</strong> — ostali projekti zadržavaju svoje cijene i sate. {imaVlastiti ? "Ovaj projekt već ima vlastiti normativ." : "Ovaj projekt trenutno koristi zadani normativ; spremanjem dobiva vlastiti."} Cijena i sati izvode se iz mase:
         <strong> vrijednost = masa × €/kg</strong>, <strong>sati = masa ÷ (kg/h)</strong>, a ti se sati raspoređuju po operacijama prema postotku ispod.
@@ -14770,7 +14815,7 @@ function SpojniProfiliKartica({ projekt, db, update, patchProjekt, showToast, mo
         </div>
       )}
 
-      <div className="card" style={{ padding: "10px 14px", marginTop: 12, fontSize: 12.5, display: "grid", gap: 4, background: rez.iznadPraga ? "#FDECEA" : "var(--surface-alt)", borderColor: rez.iznadPraga ? "#F0B4AE" : undefined }}>
+      <div className="card" style={{ padding: "10px 14px", marginTop: 12, fontSize: 12.5, display: "grid", gap: 4, background: rez.iznadPraga ? "var(--danger-soft)" : "var(--surface-alt)", borderColor: rez.iznadPraga ? "var(--danger-line)" : undefined }}>
         {rez.masaStranica > 0 ? (
           <>
             <div>Masa stranica projekta: <strong className="f-mono">{fmtKgSpoj(rez.masaStranica)} kg</strong> · spojni profili: <strong className="f-mono">{fmtKgSpoj(rez.ukupnoKg)} kg</strong> = <strong className="f-mono" style={{ color: rez.iznadPraga ? "var(--rust)" : "var(--green)" }}>{(Math.round((rez.postotak || 0) * 100) / 100).toLocaleString("hr-HR")} %</strong> <span style={{ color: "var(--ink-soft)" }}>(u cijeni do {Math.round(PRAG_SPOJNIH * 100)} % = {fmtKgSpoj(rez.dopustenoKg)} kg)</span></div>
@@ -14813,8 +14858,8 @@ function SpojniProfiliKartica({ projekt, db, update, patchProjekt, showToast, mo
                       <tr key={r.kljuc} style={{ opacity: r.odabran ? 1 : 0.65 }}>
                         <td><input type="checkbox" checked={r.odabran} onChange={(e) => urediUvoz(r.kljuc, { odabran: e.target.checked })} /></td>
                         <td><input className="input" value={r.naziv} onChange={(e) => urediUvoz(r.kljuc, { naziv: e.target.value })} /></td>
-                        <td><input className="input f-mono" style={{ textAlign: "right", borderColor: r.masaJed === "" ? "#F5D98A" : undefined }} value={String(r.masaJed).replace(".", ",")} onChange={(e) => urediUvoz(r.kljuc, { masaJed: e.target.value })} /></td>
-                        <td><input className="input f-mono" style={{ textAlign: "right", borderColor: r.kolicina === "" ? "#F5D98A" : undefined }} value={r.kolicina} onChange={(e) => urediUvoz(r.kljuc, { kolicina: e.target.value })} /></td>
+                        <td><input className="input f-mono" style={{ textAlign: "right", borderColor: r.masaJed === "" ? "var(--warning-line)" : undefined }} value={String(r.masaJed).replace(".", ",")} onChange={(e) => urediUvoz(r.kljuc, { masaJed: e.target.value })} /></td>
+                        <td><input className="input f-mono" style={{ textAlign: "right", borderColor: r.kolicina === "" ? "var(--warning-line)" : undefined }} value={r.kolicina} onChange={(e) => urediUvoz(r.kljuc, { kolicina: e.target.value })} /></td>
                         <td style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{r.izvor}</td>
                         <td style={{ fontSize: 11.5, color: "var(--rust)" }}>{r.napomene.join("; ")}</td>
                       </tr>
@@ -15378,7 +15423,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
             <StavkeNormativaTablica naslov="Stranice" rezultat={izracunNorm.komplet} rasporedjeno={(id) => rasporedjenoZaStavku("stavkeKomplet", id)} isporuceno={(id) => isporucenoZaStavku("stavkeKomplet", id)} onDodaj={() => dodajStavku("stavkeKomplet")} onAzuriraj={(id, patch) => azurirajStavku("stavkeKomplet", id, patch)} onObrisi={(id) => obrisiStavku("stavkeKomplet", id)} />
 
             {dvostrukeIsporukeProjekta.length > 0 && (
-              <div className="card" style={{ padding: "10px 12px", marginBottom: 14, background: "#FDECEA", borderColor: "#F0B4AE", fontSize: 12.5 }}>
+              <div className="card" style={{ padding: "10px 12px", marginBottom: 14, background: "var(--danger-soft)", borderColor: "var(--danger-line)", fontSize: 12.5 }}>
                 <strong>Upozorenje: na više otpremnica upisano je {dvostrukeIsporukeProjekta.length} {dvostrukeIsporukeProjekta.length === 1 ? "komad" : "komada"}</strong> — zato je stupac „Isporučeno“ prevelik, a komadi koji nikad nisu otpremljeni mogu izgledati isporučeno. Provjerite na kojoj su otpremnici stvarno otišli pa drugu ispravite ili obrišite.
                 <ul style={{ margin: "4px 0 0 18px", padding: 0 }}>
                   {Array.from(dvostrukeIsporukeProjekta.reduce((m, d) => {
@@ -16152,7 +16197,7 @@ function PonudaLaseraModal({ form, setForm, db, onSave, onClose, onRevizija }) {
         const spremljena = form.id ? (db.ponudeLasera || []).find((p) => p.id === form.id) : null;
         if (!spremljena || ponudaNijePoslana(spremljena) || imaNovijuReviziju(db.ponudeLasera, spremljena)) return null;
         return (
-          <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#EEF3F7", fontSize: 12.5, display: "flex", alignItems: "center", gap: 10 }}>
+          <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--info-soft)", fontSize: 12.5, display: "flex", alignItems: "center", gap: 10 }}>
             <span style={{ flex: 1 }}>Ova je ponuda već poslana. Za doradu napravite <strong>reviziju</strong>: poslana verzija ostaje sačuvana, a dorada se sprema kao <span className="f-mono">{brojRevizijePonude(db.ponudeLasera, spremljena)}</span>. (Status ponude i dalje možete mijenjati ovdje.)</span>
             <Btn size="sm" icon={HistoryIcon} onClick={onRevizija}>Napravi reviziju</Btn>
           </div>
@@ -16485,10 +16530,10 @@ function ispisiTablicuPdf({ naslov, zaglavlja, redovi, podnozje, podnaslov, nazi
 // Projekt može imati više rokova isporuke kupcu (terminiIsporuke.js): svaki termin nosi stavke i količine iz narudžbi kupca, a isporučeno se računa
 // iz otpremnica. Rok završetka projekta automatski je zadnji termin; plan proizvodnje planira po terminima; Kalendar isporuka pokazuje sve termine.
 const STATUS_TERMINA = {
-  isporuceno: { tekst: "Isporučeno", boja: "#1F6B41", bg: "#EAF6EF" },
-  djelomicno: { tekst: "Djelomično", boja: "#215C77", bg: "#EAF3F7" },
+  isporuceno: { tekst: "Isporučeno", boja: "var(--success)", bg: "var(--success-soft)" },
+  djelomicno: { tekst: "Djelomično", boja: "var(--info)", bg: "var(--info-soft)" },
   ceka: { tekst: "Čeka", boja: "#5b6670", bg: "#EEF0F2" },
-  kasni: { tekst: "KASNI", boja: "#9A2E1B", bg: "#FBEAE6" },
+  kasni: { tekst: "KASNI", boja: "var(--danger)", bg: "var(--danger-soft)" },
 };
 const StatusTermina = ({ status }) => {
   const s = STATUS_TERMINA[status] || STATUS_TERMINA.ceka;
@@ -16597,12 +16642,12 @@ function TerminiIsporukeKartica({ projekt, db, patchProjekt, showToast, mozeMije
             </table>
           </div>
           {stanja.bezTermina.length > 0 && (
-            <div style={{ fontSize: 12, color: "#8A6100", background: "#FDF6E3", border: "1px solid #F0C36B", borderRadius: 4, padding: "6px 10px", marginTop: 8 }}>
+            <div style={{ fontSize: 12, color: "var(--warning)", background: "var(--warning-soft)", border: "1px solid var(--warning-line)", borderRadius: 4, padding: "6px 10px", marginTop: 8 }}>
               <AlertTriangle size={13} style={{ verticalAlign: -2, marginRight: 4 }} /><strong>Nije u nijednom terminu:</strong> {stanja.bezTermina.map((b) => `${b.stavka.sifra || b.stavka.naziv} × ${b.kolicina}`).join(", ")}
             </div>
           )}
           {stanja.prekoraceno.length > 0 && (
-            <div style={{ fontSize: 12, color: "#9A2E1B", background: "#FBEAE6", border: "1px solid #F0C2B5", borderRadius: 4, padding: "6px 10px", marginTop: 8 }}>
+            <div style={{ fontSize: 12, color: "var(--danger)", background: "var(--danger-soft)", border: "1px solid var(--danger-line)", borderRadius: 4, padding: "6px 10px", marginTop: 8 }}>
               <strong>U terminima je više nego naručeno:</strong> {stanja.prekoraceno.map((b) => `${b.stavka.sifra || b.stavka.naziv} (+${b.visak})`).join(", ")}
             </div>
           )}
@@ -16694,7 +16739,7 @@ function KalendarIsporukaTab({ db, otvoriProjekt }) {
   const td = { padding: "7px 8px", borderTop: "1px solid var(--line)", verticalAlign: "top", fontSize: 12.5 };
   const IZVOR = { kupaonice: "kupaonice", rok: "rok projekta (nema termina)" };
   const Redak = ({ r }) => (
-    <tr onClick={() => otvoriProjekt(r.projektId)} style={{ cursor: "pointer", background: r.status === "kasni" ? "#FDF1EE" : undefined }} title="Otvori projekt">
+    <tr onClick={() => otvoriProjekt(r.projektId)} style={{ cursor: "pointer", background: r.status === "kasni" ? "var(--danger-soft)" : undefined }} title="Otvori projekt">
       <td style={td} className="f-mono">{datumSDanom(r.datum)}</td>
       <td style={td}><span className="f-mono" style={{ fontWeight: 600 }}>{r.sifra}</span> {r.naziv}<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{kupac(r.kupacId)}{voditelj(r.voditeljId) ? ` · ${voditelj(r.voditeljId)}` : ""}</div></td>
       <td style={td}>{r.nazivTermina}{r.ukupno > 1 && <span style={{ fontSize: 11, color: "var(--ink-faint)" }}> {r.redni}/{r.ukupno}</span>}{IZVOR[r.izvor] && <div style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>{IZVOR[r.izvor]}</div>}</td>
@@ -16901,6 +16946,7 @@ function RokoviIStatusiKartica({ analiza, db, mozeMijenjati, mojId, promijeniSta
 function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchProjekt, patchProjekti, pridruziPonudu, patchUpiti, showToast, setPage, mojaPozicija, mojId, otvoriProjektId, ocistiOtvoriProjekt, otvoriPonudu, ocistiOtvoriPonudu, naPonudu, otvoriKvalitetu }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, modul);
   const [tab, setTab] = useState(dozvKartice[0]?.key || modul);
+  useKarticaIzIzbornika(modul, tab, setTab, dozvKartice);
   useEffect(() => { if (!dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0]?.key || modul); }, [dozvKartice, tab, modul]);
   const mozeProjekti = dozvolaZaKarticu(mojaPozicija, "projekti", "projekti").izmjene;
   const mozePonude = dozvolaZaKarticu(mojaPozicija, "ponude", "ponude").izmjene;
@@ -17568,7 +17614,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
         return (
           <Modal xwide title={ponForm.id ? `Ponuda ${ponForm.broj}` : "Nova ponuda"} onClose={() => setModal(null)} footer={<><Btn onClick={() => setModal(null)}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={savePon}>Spremi</Btn></>}>
             {zaReviziju && (
-              <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#EEF3F7", fontSize: 12.5, display: "flex", alignItems: "center", gap: 10 }}>
+              <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--info-soft)", fontSize: 12.5, display: "flex", alignItems: "center", gap: 10 }}>
                 <span style={{ flex: 1 }}>Ova je ponuda već poslana. Za doradu napravite <strong>reviziju</strong>: poslana verzija ostaje sačuvana, a dorada se sprema kao <span className="f-mono">{brojRevizijePonude(db.ponude, spremljenaPon)}</span>. (Status ponude i dalje možete mijenjati ovdje.)</span>
                 <Btn size="sm" icon={HistoryIcon} onClick={() => napraviReviziju(ponForm)}>Napravi reviziju</Btn>
               </div>
@@ -18284,7 +18330,7 @@ function AvansPodlogaModal({ db, update, showToast, onClose }) {
         <div className="card" style={{ padding: 12, background: "var(--surface-alt)", marginTop: 12, fontSize: 12.5, lineHeight: 1.6 }}>
           Vrijednost {narudzbaId ? "narudžbe" : "narudžbi projekta"} (bez PDV-a): <strong className="f-mono">{fmtCurDec(osnovica)}</strong>
           {" · "}avans: <strong className="f-mono">{fmtCurDec(iznosAvansa)}</strong> ({(Math.round(postotakAvansa * 100) / 100).toLocaleString("hr-HR")} %)
-          {stanje?.iznos > 0 && <div style={{ color: "#8A6100" }}>Projekt već ima avans {fmtCurDec(stanje.iznos)} ({stanje.avansi.map((a) => a.broj).join(", ")}), preostalo za odbitak {fmtCurDec(stanje.preostalo)}.</div>}
+          {stanje?.iznos > 0 && <div style={{ color: "var(--warning)" }}>Projekt već ima avans {fmtCurDec(stanje.iznos)} ({stanje.avansi.map((a) => a.broj).join(", ")}), preostalo za odbitak {fmtCurDec(stanje.preostalo)}.</div>}
           {!(osnovica > 0) && <div style={{ color: "var(--rust)" }}>Narudžba nema cijene po stavkama — upiši ih u narudžbu kupca.</div>}
         </div>
       )}
@@ -18367,12 +18413,12 @@ function OtpremniceBezPodlogeKartica({ db, update, onNapraviPodlogu, mozeMijenja
   const kupac = (id) => db.kupci.find((k) => k.id === id)?.naziv || "—";
   const oznaciFakturirano = (o) => update("otpremnice", db.otpremnice.map((x) => (x.id === o.id ? { ...x, fakturiranoRucno: true, fakturiranoRucnoDatum: danas } : x)));
   if (popis.length === 0) {
-    return <div className="card" style={{ padding: "10px 14px", marginBottom: 14, background: "#EAF6EF", fontSize: 13 }}>✓ Za sve izdane otpremnice kupcima izrađena je podloga za fakturu.</div>;
+    return <div className="card" style={{ padding: "10px 14px", marginBottom: 14, background: "var(--success-soft)", fontSize: 13 }}>✓ Za sve izdane otpremnice kupcima izrađena je podloga za fakturu.</div>;
   }
   const projektiBroj = new Set(popis.map((o) => o.projektId)).size;
   return (
-    <div className="card" style={{ padding: 0, marginBottom: 14, borderColor: "#F0C2B5" }}>
-      <div style={{ padding: "10px 14px", background: "#FBEAE6", borderBottom: "1px solid #F0C2B5", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+    <div className="card" style={{ padding: 0, marginBottom: 14, borderColor: "var(--danger-line)" }}>
+      <div style={{ padding: "10px 14px", background: "var(--danger-soft)", borderBottom: "1px solid var(--danger-line)", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <AlertTriangle size={16} color="var(--rust)" />
         <strong style={{ fontSize: 13.5 }}>Otpremnice bez podloge za fakturu: {popis.length}</strong>
         <span style={{ fontSize: 12, color: "var(--ink-soft)" }}>({projektiBroj} {projektiBroj === 1 ? "projekt" : "projekata"}) — otpremljeno, a još nije fakturirano</span>
@@ -19171,7 +19217,7 @@ function CmrFormModal({ db, pocetni, onSpremi, onClose }) {
           })}
 
           {kooperantPrimatelj && !(f.primatelj || "").includes(kooperantPrimatelj.naziv) && (
-            <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#FFF6DE", borderColor: "#F5D98A", fontSize: 12.5, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <span>Odabrane su samo otpremnice kooperantu <strong>{kooperantPrimatelj.naziv}</strong>, a primatelj je još kupac projekta.</span>
               <Btn size="sm" onClick={primateljKooperant}>Primatelj i mjesto isporuke = {kooperantPrimatelj.naziv}</Btn>
             </div>
@@ -19526,7 +19572,7 @@ function UpitTransportaPonudeModal({ upit, db, update, showToast, mojId, onClose
   return (
     <Modal wide title={`Ponude prijevoznika — Upit ${upit.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn>{!zakljucano && <Btn variant="primary" icon={FolderInput} onClick={kreiraj}>Kreiraj narudžbu za odabranu ponudu</Btn>}</>}>
       <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>Unesi ponude prijevoznika (ukupna cijena prijevoza u €), označi odabranu i kreiraj narudžbu za transport. Zelenom je označena najjeftinija ponuda.</p>
-      {zakljucano && <div className="card" style={{ padding: 10, marginBottom: 10, background: "#EAF6EF", fontSize: 13 }}>✓ Narudžba je kreirana: <strong className="f-mono">{narudzba?.broj || "(obrisana)"}</strong>. Ponude se više ne mogu mijenjati.</div>}
+      {zakljucano && <div className="card" style={{ padding: 10, marginBottom: 10, background: "var(--success-soft)", fontSize: 13 }}>✓ Narudžba je kreirana: <strong className="f-mono">{narudzba?.broj || "(obrisana)"}</strong>. Ponude se više ne mogu mijenjati.</div>}
       {sviPrijevoznici.length === 0 && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 8 }}>Nijedan dobavljač nije označen kao "Prijevoznik" (Partneri → Dobavljači) — nudi se cijeli popis dobavljača.</div>}
       {ponude.length === 0 ? <EmptyState text="Još nema unesenih ponuda." /> : (
         <table className="erp-table" style={{ marginBottom: 10 }}>
@@ -19535,7 +19581,7 @@ function UpitTransportaPonudeModal({ upit, db, update, showToast, mojId, onClose
             {ponude.map((p) => {
               const najjeftinija = najnizi != null && Number(p.cijena) === najnizi;
               return (
-                <tr key={p.id} style={upit.odabranaPonudaId === p.id ? { background: "#EAF6EF" } : undefined}>
+                <tr key={p.id} style={upit.odabranaPonudaId === p.id ? { background: "var(--success-soft)" } : undefined}>
                   <td><input type="radio" name={`tp-${upit.id}`} aria-label="Odaberi ponudu" disabled={zakljucano} checked={upit.odabranaPonudaId === p.id} onChange={() => azuriraj({ odabranaPonudaId: p.id })} /></td>
                   <td><select className="select" disabled={zakljucano} value={p.dobavljacId} onChange={(e) => azurirajPonudu(p.id, { dobavljacId: e.target.value })}>{prijevoznici.map((d) => <option key={d.id} value={d.id}>{d.naziv}</option>)}</select></td>
                   <td><input className="input f-mono" inputMode="decimal" disabled={zakljucano} style={najjeftinija ? { color: "var(--green)", fontWeight: 700 } : undefined} value={p.cijena} onChange={(e) => azurirajPonudu(p.id, { cijena: e.target.value.replace(",", ".") })} /></td>
@@ -19639,6 +19685,7 @@ function SlanjeUpitaTransportaModal({ upit, db, update, showToast, posiljatelj, 
 function TransportiPage({ db, update, showToast, mojaPozicija, mojId, pocetniTab, ocistiTab }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "transporti");
   const [tab, setTab] = useState(() => (pocetniTab && dozvKartice.some((k) => k.key === pocetniTab) ? pocetniTab : (dozvKartice[0]?.key || "upiti")));
+  useKarticaIzIzbornika("transporti", tab, setTab, dozvKartice);
   useEffect(() => { if (!dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0]?.key || "upiti"); }, [dozvKartice, tab]);
   useEffect(() => { if (pocetniTab && ocistiTab) ocistiTab(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const mozeUpite = dozvolaZaKarticu(mojaPozicija, "transporti", "upiti").izmjene;
@@ -20058,7 +20105,7 @@ function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
         {kpi(`Fakturirano ${godine.length ? godine.join("./") + "." : ""}`, fmtCur(raspored.ukupno), `${izlazniRacuniTekst((podaci.racuni || []).length)} (bez PDV-a)`)}
         {kpi("Na projektima u ERP-u", fmtCur(raspored.naProjektima), raspored.ukupno ? `${Math.round((raspored.naProjektima / raspored.ukupno) * 100)} % fakturiranog` : "")}
         {kpi("Zarada prikazanih projekata", fmtCur(ukupnaZarada), [ukupnoFakturirano ? `marža ${fmtPostoZarade((ukupnaZarada / ukupnoFakturirano) * 100)}` : "", brojNepotpunih ? `${brojNepotpunih} proj. bez materijala ili sati — previsoko` : ""].filter(Boolean).join(" · "), bojaZarade(ukupnaZarada))}
-        {kpi("Bez projekta u ERP-u", fmtCur(netoBez), `${raspored.bezProjekta.length} računa · bez RN-a ${bezRn.length}`, bezRn.length ? "#8A6100" : undefined)}
+        {kpi("Bez projekta u ERP-u", fmtCur(netoBez), `${raspored.bezProjekta.length} računa · bez RN-a ${bezRn.length}`, bezRn.length ? "var(--warning)" : undefined)}
       </div>
 
       <div className="card" style={{ padding: 14, marginBottom: 16 }}>
@@ -20097,10 +20144,10 @@ function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
                     <td style={tdD} className="f-mono">{r.vrijednost > 0 ? fmtCur(r.vrijednost) : "—"}</td>
                     <td style={tdD} className="f-mono">{fmtCur(r.fakturirano)}<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{r.racuni.length} rač.{r.postoFakturirano != null ? ` · ${Math.round(r.postoFakturirano)} %` : ""}</div></td>
                     <td style={tdD} className="f-mono">{fmtCur(r.materijal)}{r.fakturirano > 0 && !r.materijal
-                      ? <div style={{ fontSize: 11, color: "#8A6100" }}>nema primki ni izdatnica</div>
+                      ? <div style={{ fontSize: 11, color: "var(--warning)" }}>nema primki ni izdatnica</div>
                       : r.materijalPrimke > 0 && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>primke {fmtCur(r.materijalPrimke)}{r.materijalIzdatnice ? ` · izd. ${fmtCur(r.materijalIzdatnice)}` : ""}</div>}</td>
                     <td style={tdD} className="f-mono">{fmtCur(r.vanjski)}</td>
-                    <td style={tdD} className="f-mono">{fmtCur(r.rad)}<div style={{ fontSize: 11, color: r.fakturirano > 0 && !r.sati ? "#8A6100" : "var(--ink-faint)" }}>{r.fakturirano > 0 && !r.sati ? "nema sati" : `${fmtSati(r.satiVlastiti)} h`}</div></td>
+                    <td style={tdD} className="f-mono">{fmtCur(r.rad)}<div style={{ fontSize: 11, color: r.fakturirano > 0 && !r.sati ? "var(--warning)" : "var(--ink-faint)" }}>{r.fakturirano > 0 && !r.sati ? "nema sati" : `${fmtSati(r.satiVlastiti)} h`}</div></td>
                     <td style={tdD} className="f-mono">{fmtCur(r.kooperanti)}{r.satiKooperanata > 0 && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{fmtSati(r.satiKooperanata)} h</div>}</td>
                     <td style={{ ...tdD, fontWeight: 600, color: bojaZarade(r.zarada) }} className="f-mono" title={nepotpun(r) ? "Troškovi u ERP-u nisu potpuni (nema materijala ili sati) — zarada je previsoka" : undefined}>{nepotpun(r) ? "~ " : ""}{fmtCur(r.zarada)}</td>
                     <td style={{ ...tdD, color: bojaZarade(r.zarada) }} className="f-mono">{fmtPostoZarade(r.marza)}</td>
@@ -20133,7 +20180,7 @@ function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
 
       <div className="card" style={{ padding: 14 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
-          <AlertTriangle size={15} color={bezRn.length ? "#8A6100" : "var(--steel)"} />
+          <AlertTriangle size={15} color={bezRn.length ? "var(--warning)" : "var(--steel)"} />
           <h3 className="f-display" style={{ fontSize: 14.5, fontWeight: 600 }}>Računi bez projekta u ERP-u ({raspored.bezProjekta.length})</h3>
           {raspored.iskljuceni.length > 0 && <label style={{ marginLeft: "auto", fontSize: 12, display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={prikaziIskljucene} onChange={(e) => setPrikaziIskljucene(e.target.checked)} /> prikaži označene „nije projekt” ({raspored.iskljuceni.length})</label>}
         </div>
@@ -20297,7 +20344,7 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
   return (
     <div style={{ marginBottom: 16 }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginBottom: 12 }}>
-        <div className="kpi-card"><div className="kpi-num">{fmtCurDec(sazetak.naruceno)}</div><div className="kpi-label">Naručeno (ugovor + Nachträge)</div><div style={{ fontSize: 11.5, color: sazetak.narucenoRucno ? "#8A6100" : "var(--ink-soft)" }}>{sazetak.narucenoRucno ? `iznos ugovora upisan ručno · po stavkama ${fmtCurDec(sazetak.narucenoPoStavkama)}` : sazetak.ugovor.popust > 0 ? `prije popusta ${fmtCurDec(sazetak.narucenoBruto)}` : "neto"}</div></div>
+        <div className="kpi-card"><div className="kpi-num">{fmtCurDec(sazetak.naruceno)}</div><div className="kpi-label">Naručeno (ugovor + Nachträge)</div><div style={{ fontSize: 11.5, color: sazetak.narucenoRucno ? "var(--warning)" : "var(--ink-soft)" }}>{sazetak.narucenoRucno ? `iznos ugovora upisan ručno · po stavkama ${fmtCurDec(sazetak.narucenoPoStavkama)}` : sazetak.ugovor.popust > 0 ? `prije popusta ${fmtCurDec(sazetak.narucenoBruto)}` : "neto"}</div></div>
         <div className="kpi-card"><div className="kpi-num">{fmtCurDec(sazetak.obracunato)}</div><div className="kpi-label">Obračunato{zadnji ? ` (list ${rimski(zadnji.rb)})` : ""}</div><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>kumulativno, po cijenama iz ugovora</div></div>
         <div className="kpi-card"><div className="kpi-num">{fmtCurDec(sazetak.fakturirano)}</div><div className="kpi-label">Fakturirano</div><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{sazetak.zadnjiFakt ? `do lista ${rimski(sazetak.zadnjiFakt.rb)} (račun ${sazetak.zadnjiFakt.racunBroj})` : "još ništa"}</div></div>
         <div className="kpi-card"><div className="kpi-num">{fmtCurDec(sazetak.obracunato - sazetak.fakturirano)}</div><div className="kpi-label">Obračunato, a nije fakturirano</div></div>
@@ -20309,8 +20356,8 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
         </p>
       )}
       {svaUpozorenja.length > 0 && (
-        <div className="card" style={{ padding: "8px 12px", marginBottom: 12, borderColor: "#E8C66A", background: "#FFF9E8" }}>
-          {svaUpozorenja.map((tekst, i) => <div key={i} style={{ fontSize: 12.5, color: "#7A5500" }}><AlertTriangle size={13} style={{ verticalAlign: "-2px" }} /> {tekst}</div>)}
+        <div className="card" style={{ padding: "8px 12px", marginBottom: 12, borderColor: "#E8C66A", background: "var(--warning-soft)" }}>
+          {svaUpozorenja.map((tekst, i) => <div key={i} style={{ fontSize: 12.5, color: "var(--warning)" }}><AlertTriangle size={13} style={{ verticalAlign: "-2px" }} /> {tekst}</div>)}
         </div>
       )}
 
@@ -20329,7 +20376,7 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
               <tbody>
                 {avansi.map((v) => (
                   <tr key={v.id}>
-                    <td className="f-mono">{v.racunBroj || <span style={{ color: "#8A6100", fontFamily: "inherit" }}>nacrt — čeka broj iz Konplasta</span>}</td>
+                    <td className="f-mono">{v.racunBroj || <span style={{ color: "var(--warning)", fontFamily: "inherit" }}>nacrt — čeka broj iz Konplasta</span>}</td>
                     <td className="f-mono">{fmtDate(v.datum)}</td>
                     <td>{v.opis}{v.rucno && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>iznos upisan ručno</div>}</td>
                     <td className="f-mono" style={{ textAlign: "right" }}>{(v.rucno ? postotakAvansa(v) : Number(v.postotak) || 0).toLocaleString("hr-HR")} %</td>
@@ -20347,7 +20394,7 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
             <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 6 }}>
               Izdani avansi: <strong>{fmtCurDec(avansUkupno)}</strong>{avansUkupno > 0 && <> · odbijeno na fakturiranim listovima: <strong>{fmtCurDec(odbijenoAvansa)}</strong> · preostalo za odbiti: <strong>{fmtCurDec(avansUkupno - odbijenoAvansa)}</strong></>}
             </div>
-            {kupacNepotpun && <div style={{ fontSize: 12, color: "#8A6100", marginTop: 4 }}>Kupac nema upisanu adresu ili PDV broj (USt-IdNr.) — na A-Konto računu bit će samo naziv. Upišite ih u Kupci i dobavljači.</div>}
+            {kupacNepotpun && <div style={{ fontSize: 12, color: "var(--warning)", marginTop: 4 }}>Kupac nema upisanu adresu ili PDV broj (USt-IdNr.) — na A-Konto računu bit će samo naziv. Upišite ih u Kupci i dobavljači.</div>}
           </>
         )}
       </div>
@@ -20381,7 +20428,7 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
                           return (
                             <div key={i} style={{ fontSize: 11, color: "var(--rust)" }}>
                               Odbijen račun <span className="f-mono">{o.broj}</span>{o.odbijeno ? ` (${fmtDate(o.odbijeno)})` : ""}{o.razlog ? ` — ${o.razlog}` : ""}
-                              {so && <span style={{ color: so.storniran ? "var(--green)" : "#8A6100" }}> · {so.storniran ? "storniran u Konplastu" : so.djelomicno ? "storniran samo dio" : so.uErpu ? "nije storniran" : "nije u ERP-u"}</span>}
+                              {so && <span style={{ color: so.storniran ? "var(--green)" : "var(--warning)" }}> · {so.storniran ? "storniran u Konplastu" : so.djelomicno ? "storniran samo dio" : so.uErpu ? "nije storniran" : "nije u ERP-u"}</span>}
                             </div>
                           );
                         })}
@@ -20394,7 +20441,7 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
                       </td>
                       <td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(iz.ukupno)}</td>
                       <td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(iz.prethodno)}</td>
-                      <td className="f-mono" style={{ textAlign: "right", fontWeight: 600 }}>{fmtCurDec(iz.iznos)}{l.status === "fakturirano" && Math.abs((Number(l.racunIznos) || 0) - iz.iznos) > 0.005 && <div style={{ fontSize: 11, color: "#8A6100", fontWeight: 400 }}>račun: {fmtCurDec(l.racunIznos)}</div>}</td>
+                      <td className="f-mono" style={{ textAlign: "right", fontWeight: 600 }}>{fmtCurDec(iz.iznos)}{l.status === "fakturirano" && Math.abs((Number(l.racunIznos) || 0) - iz.iznos) > 0.005 && <div style={{ fontSize: 11, color: "var(--warning)", fontWeight: 400 }}>račun: {fmtCurDec(l.racunIznos)}</div>}</td>
                       {avansUkupno > 0 && (() => { const od = odbitakAvansa(podaci, l); return <><td className="f-mono" style={{ textAlign: "right", color: "var(--steel)" }}>{od ? `− ${fmtCurDec(od.odbitak)}` : "—"}</td><td className="f-mono" style={{ textAlign: "right", fontWeight: 600 }}>{od ? fmtCurDec(od.zaPlatiti) : "—"}</td></>; })()}
                       <td>{l.racunBroj ? <span className="f-mono">{l.racunBroj}</span> : "—"}{l.racunDatum && <div style={{ fontSize: 11, color: "var(--ink-faint)", whiteSpace: "nowrap" }}>{fmtDate(l.racunDatum)}</div>}</td>
                       <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
@@ -20725,7 +20772,7 @@ function StatusListaObracunaModal({ obracun, list, prilozi = [], onClose, onSpre
           <p style={{ fontSize: 12.5, marginTop: 0 }}>Kupac je vratio račun <strong className="f-mono">{list.racunBroj}</strong> ({fmtCurDec(list.racunIznos)}). Račun ide u povijest odbijenih, a list se otključava za ispravak.</p>
           <Field label="Datum odbijanja"><input {...inp} type="date" value={datumOdbijanja} onChange={(e) => setDatumOdbijanja(e.target.value)} /></Field>
           <Field label="Razlog (što je kupac naveo) *"><textarea className="textarea" rows={3} maxLength={600} value={razlog} onChange={(e) => setRazlog(e.target.value)} /></Field>
-          <div style={{ fontSize: 12, color: "#7A5500", background: "#FFF9E8", border: "1px solid #E8C66A", borderRadius: 6, padding: "8px 10px" }}>
+          <div style={{ fontSize: 12, color: "var(--warning)", background: "var(--warning-soft)", border: "1px solid #E8C66A", borderRadius: 6, padding: "8px 10px" }}>
             Dalje: 1) u Konplastu stornirajte račun {list.racunBroj}; 2) ispravite količine na listu; 3) ponovno potvrdite obračun s Bauleitungom; 4) izdajte novi račun s novim brojem.
           </div>
         </>
@@ -20817,7 +20864,7 @@ function ZaradaProjektaTab({ projekt, db }) {
         <div className="kpi-card"><div className="kpi-num" style={{ color: bojaZarade(red.zarada) }}>{fmtCur(red.zarada)}</div><div className="kpi-label">Zarada</div><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>marža {fmtPostoZarade(red.marza)}</div></div>
       </div>
       {red.fakturirano > 0 && (!red.materijal || !red.sati) && (
-        <p style={{ fontSize: 12, color: "#8A6100", marginTop: 0 }}>
+        <p style={{ fontSize: 12, color: "var(--warning)", marginTop: 0 }}>
           <AlertTriangle size={13} style={{ verticalAlign: "-2px" }} /> U ERP-u {!red.materijal && !red.sati ? "nema materijala (primki ni izdatnica) ni sati" : !red.materijal ? "nema materijala (primki ni izdatnica)" : "nema sati"} za ovaj projekt — troškovi nisu potpuni, pa je zarada previsoka.
         </p>
       )}
@@ -21048,7 +21095,7 @@ function RazduzenjeMaterijalaTab({ db, showToast }) {
           <div style={{ display: "flex", gap: 8 }}><Btn variant="primary" disabled={radi} onClick={potvrda === "zakljuci" ? zakljuci : otkljucaj}>{potvrda === "zakljuci" ? "Zaključaj" : "Otključaj"}</Btn><Btn onClick={() => setPotvrda("")}>Odustani</Btn></div>
         </div>
       )}
-      <p style={{ fontSize: 12, color: prerano ? "#8A6100" : "var(--ink-soft)", marginTop: 0 }}>
+      <p style={{ fontSize: 12, color: prerano ? "var(--warning)" : "var(--ink-soft)", marginTop: 0 }}>
         {zakljucan ? "Zaključani mjesec prikazuje iznose kakvi su zaključani." : `Računi za ${nazivMjeseca(mjesec)} stižu do ${fmtDate(rok)} (predaja PDV-a)${prerano ? " — mjesec zaključajte nakon toga." : "."} Račun koji stigne nakon zaključavanja ide u idući mjesec.`}
       </p>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginBottom: 14 }}>
@@ -21072,7 +21119,7 @@ function RazduzenjeMaterijalaTab({ db, showToast }) {
                   const ru = rucno[r.kljuc] || {};
                   return (
                     <tr key={r.kljuc}>
-                      <td style={td}><span className="f-mono" style={{ fontWeight: 600 }}>{r.kod || "—"}</span> <span style={{ fontSize: 12 }}>{r.naziv || (r.kod ? "" : "Razlika po projektima")}</span>{r.kod && !r.projektId && <div style={{ fontSize: 11, color: "#8A6100" }}>nije u ERP-u</div>}</td>
+                      <td style={td}><span className="f-mono" style={{ fontWeight: 600 }}>{r.kod || "—"}</span> <span style={{ fontSize: 12 }}>{r.naziv || (r.kod ? "" : "Razlika po projektima")}</span>{r.kod && !r.projektId && <div style={{ fontSize: 11, color: "var(--warning)" }}>nije u ERP-u</div>}</td>
                       <td style={tdD} className="f-mono">{fmtCurDec(r.otvoreno)}</td>
                       <td style={tdD} className="f-mono">{fmtCurDec(r.izIzdatnica)}</td>
                       <td style={tdD} className="f-mono">{zakljucan ? fmtCurDec(r.dodatak) : <input className="input f-mono" style={{ width: 90, textAlign: "right" }} inputMode="decimal" value={ru.dodatak ?? ""} placeholder="0" onChange={(e) => postavi(r.kljuc, "dodatak", e.target.value)} aria-label={`Dodatak materijala za ${r.kod || "razliku"}`} />}</td>
@@ -21228,12 +21275,12 @@ function NedovrsenaProizvodnjaView({ db, update, showToast, mozeMijenjati, mojId
       </div>
 
       {zakljucan && (
-        <div className="card" style={{ padding: "8px 12px", marginBottom: 12, background: "#EAF6EF", borderColor: "#B9E3C9", fontSize: 12.5 }}>
+        <div className="card" style={{ padding: "8px 12px", marginBottom: 12, background: "var(--success-soft)", borderColor: "var(--success-line)", fontSize: 12.5 }}>
           Zaključano {fmtDate(zakljucan.datum)}{zakljucao ? ` (${zakljucao.ime} ${zakljucao.prezime})` : ""} — prikazane su spremljene brojke; naknadne izmjene podataka ih ne mijenjaju.
         </div>
       )}
       {!trosakSata && !zakljucan && (
-        <div className="card" style={{ padding: "8px 12px", marginBottom: 12, background: "#FFF6DE", borderColor: "#F5D98A", fontSize: 12.5 }}>
+        <div className="card" style={{ padding: "8px 12px", marginBottom: 12, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>
           Trošak sata rada nije upisan — rad se zasad računa kao 0 €. Upiši ga gore (isti za sve sate).
         </div>
       )}
@@ -21809,7 +21856,7 @@ function ProduktivnostMjesecModal({ red, onClose }) {
         {red.bezMase.length > 0 ? ` Projekti bez mase (${red.bezMase.map((s) => s.sifra).join(", ")}) nisu zbrojeni — upiši im masu u prikazu Po projektima.` : ""}
       </p>
       {red.bezPostotka.length > 0 && (
-        <div className="card" style={{ padding: "8px 12px", marginTop: 10, background: "#FFF6DE", borderColor: "#F5D98A", fontSize: 12.5 }}>
+        <div className="card" style={{ padding: "8px 12px", marginTop: 10, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>
           <strong>Otpremnice kupcu bez izračunatog postotka isporuke</strong> — ne zbrajaju se u ovaj mjesec, nego u mjesec u kojem se projekt označi završenim. Postotak se računa kad narudžba kupca ima cijene (kupaonice: mase stavki).
           <ul style={{ margin: "6px 0 0 18px" }}>{red.bezPostotka.map((s) => <li key={s.projektId}><span className="f-mono">{s.sifra}</span> {s.naziv} — {s.razlog}</li>)}</ul>
         </div>
@@ -22258,7 +22305,7 @@ function ProjekcijaView({ db, update, showToast, mozeMijenjati, mojId }) {
       </div>
 
       {brojUpozorenja > 0 && (
-        <div className="card" style={{ padding: "10px 14px", marginBottom: 14, background: "#FFF6DE", borderColor: "#F5D98A", fontSize: 12.5 }}>
+        <div className="card" style={{ padding: "10px 14px", marginBottom: 14, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>
           <strong>Provjeri prije izrade PDF-a</strong>
           <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
             {!kb && <li>Izvještaj knjigovodstva nije učitan — podizvođači, trošak razdoblja, rad DE i OTP su 0 dok ih ne učitaš ili upišeš.</li>}
@@ -23158,7 +23205,7 @@ function UpisTezineOtpremniceModal({ otpremnica, db, update, showToast, onClose 
     <Modal wide title={`Težina stavki — otpremnica ${otpremnica.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={spremi}>Spremi težine</Btn></>}>
       <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>Upiši ukupnu masu (kg) cijele stavke, ne po komadu. Upisuje se na samu otpremnicu (isto polje kao „Masa (kg)“ pri izdavanju) i ulazi u statistiku.</p>
       {cmrBruto > 0 && (
-        <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#EEF3F7", fontSize: 12.5 }}>
+        <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--info-soft)", fontSize: 12.5 }}>
           Podsjetnik: na CMR-u <strong>{cmrOtpremnice.broj}</strong> upisana je <strong>bruto</strong> težina <strong className="f-mono">{cmrBruto.toLocaleString("hr-HR", { maximumFractionDigits: 1 })} kg</strong> (s ambalažom i paletama, pa je stvarna masa robe obično nešto manja).
           {cmrDrugeOtpremnice.length > 0 ? <> Taj CMR obuhvaća i otpremnice {cmrDrugeOtpremnice.join(", ")}, pa je to zbroj svih njih.</> : null}
           {" "}Ovo je samo podsjetnik — u polja ispod upišite masu koju želite u statistici.
@@ -23320,7 +23367,7 @@ function StatistikaIsporukaTab({ db, update, showToast, mojId, mozeMijenjati = f
             <div className="card" style={plocica}><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Ukupno {g.godina}.</div><div className="f-mono" style={{ fontWeight: 700, fontSize: 20 }}>{kg(g.ukupno.kg)}</div></div>
           </div>
           {g.nepotpuno > 0 && <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 8 }}>Za {g.nepotpuno} {g.nepotpuno === 1 ? "mjesec" : "mjeseci"} poznat je samo ukupni iznos (bez podjele), pa zbroj inozemstva i tuzemstva ne obuhvaća te mjesece; „Ukupno“ ih obuhvaća.</div>}
-          {g.bezTezine > 0 && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#FFF6DE", borderColor: "#F5D98A", fontSize: 12.5 }}>U izračunatim mjesecima ima {g.bezTezine} stavki otpremnica bez težine — nisu u zbroju. Težinu možete upisati u prikazu „Po mjesecu“.</div>}
+          {g.bezTezine > 0 && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>U izračunatim mjesecima ima {g.bezTezine} stavki otpremnica bez težine — nisu u zbroju. Težinu možete upisati u prikazu „Po mjesecu“.</div>}
           <div style={{ overflowX: "auto" }}>
             <table className="erp-table">
               <thead><tr><th>Mjesec</th><th>Izvor</th><th style={{ textAlign: "right" }}>Inozemstvo</th><th style={{ textAlign: "right" }}>Tuzemstvo</th><th style={{ textAlign: "right" }}>Ukupno</th><th style={{ textAlign: "right" }}>Bez težine</th><th style={{ width: 150 }}></th></tr></thead>
@@ -23352,7 +23399,7 @@ function StatistikaIsporukaTab({ db, update, showToast, mojId, mozeMijenjati = f
       {prikaz === "mjesec" && (
         <>
           {zapisMjeseca && (
-            <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#EEF3F7", fontSize: 12.5 }}>
+            <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--info-soft)", fontSize: 12.5 }}>
               {zapisMjeseca.izvor === "zakljucano" ? (
                 <>
                   <strong>Mjesec je zaključan</strong> ({fmtDate(zapisMjeseca.datum)}{zapisMjeseca.korisnik ? `, ${zapisMjeseca.korisnik}` : ""}): poslano inozemstvo <strong>{kg(zapisMjeseca.ino?.kg)}</strong>, tuzemstvo <strong>{kg(zapisMjeseca.tuz?.kg)}</strong>.
@@ -23371,7 +23418,7 @@ function StatistikaIsporukaTab({ db, update, showToast, mojId, mozeMijenjati = f
             <div style={{ marginBottom: 10 }}><Btn size="sm" variant="ghost" onClick={() => setPotvrdaZakljucaj(true)}>Zaključaj mjesec (poslano DZS-u)</Btn></div>
           )}
           {potvrdaZakljucaj && (
-            <div className="card" style={{ padding: "10px 12px", marginBottom: 10, background: "#FFF6DE", borderColor: "#F5D98A", fontSize: 12.5 }}>
+            <div className="card" style={{ padding: "10px 12px", marginBottom: 10, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>
               Zaključati {nazivMjeseca(mjesec)} s brojkama: inozemstvo <strong>{kg(r.inozemstvo.kg)}</strong>, tuzemstvo <strong>{kg(r.tuzemstvo.kg)}</strong>? Kasnije ispravljanje težina neće mijenjati te brojke (razlika će se pokazivati), a zaključanje se može ukloniti.
               <span style={{ marginLeft: 10 }}>
                 <Btn size="sm" variant="primary" onClick={() => { spremiMjesec(mjesec, { izvor: "zakljucano", ino: { kg: r.inozemstvo.kg, broj: r.inozemstvo.broj }, tuz: { kg: r.tuzemstvo.kg, broj: r.tuzemstvo.broj }, napomena: "" }); setPotvrdaZakljucaj(false); showToast("Mjesec zaključan."); }}>Zaključaj</Btn>{" "}
@@ -23396,7 +23443,7 @@ function StatistikaIsporukaTab({ db, update, showToast, mojId, mozeMijenjati = f
               <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{r.ukupno.broj} otpremnica</div>
             </div>
           </div>
-          {bezTezine > 0 && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#FFF6DE", borderColor: "#F5D98A", fontSize: 12.5 }}>Za dio stavki otpremnica težina nije upisana (ni na otpremnici, ni u narudžbi, ni u projektu), pa nije u zbroju — broj takvih stavki: {bezTezine}.{mozeMijenjati ? " Kliknite „Upiši težinu“ uz otpremnicu u popisu." : " Upišite je u otpremnici."}</div>}
+          {bezTezine > 0 && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>Za dio stavki otpremnica težina nije upisana (ni na otpremnici, ni u narudžbi, ni u projektu), pa nije u zbroju — broj takvih stavki: {bezTezine}.{mozeMijenjati ? " Kliknite „Upiši težinu“ uz otpremnicu u popisu." : " Upišite je u otpremnici."}</div>}
           {r.inozemstvo.broj > 0 && <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 6 }}>Za usporedbu: bruto težina upisana na CMR-ovima u ovom mjesecu iznosi {kg(r.cmrBruto)} (zbroj otpremnica je neto prema stavkama).</div>}
           <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 10 }}>
             Popis sadrži sve otpremnice mjeseca (po datumu otpremnice); u zbroj ulaze samo one s kvačicom <strong>Ulazi u statistiku</strong>. Zadano su označene otpremnice kupcima i otpremnice koje šaljemo sami sebi na gradilište (kooperant = Econ), a dorade kooperantima (cinčanje, plastifikacija…) nisu — kvačicu možete promijeniti na svakoj otpremnici.
@@ -23458,6 +23505,7 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
   const vidiRazduzenje = modul === "fakturiranje" && NADZOR_POZICIJE.includes(mojaPozicija?.id);
   const tabovi = vidiRazduzenje ? [...dozvKartice, { key: "razduzenje", naziv: "Razduženje materijala" }] : dozvKartice;
   const [tab, setTab] = useState(tabovi[0]?.key || "");
+  useKarticaIzIzbornika(modul, tab, setTab, tabovi);
   useEffect(() => { if (!tabovi.some((k) => k.key === tab)) setTab(tabovi[0]?.key || ""); }, [tabovi, tab]);
   const mozeFakture = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "fakture").izmjene;
   const mozeOtpremnice = dozvolaZaKarticu(mojaPozicija, "otpremnice", "otpremnice").izmjene;
@@ -23609,6 +23657,7 @@ const ZADANE_VRSTE_DOBAVLJACA = ["Metali", "Transport", "Ostalo"];
 function PartneriPage({ db, update, showToast, mojaPozicija }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "partneri");
   const [tab, setTab] = useState(dozvKartice[0]?.key || "kupci");
+  useKarticaIzIzbornika("partneri", tab, setTab, dozvKartice);
   useEffect(() => { if (!dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0]?.key || "kupci"); }, [dozvKartice, tab]);
   const mozeMijenjatiTab = dozvolaZaKarticu(mojaPozicija, "partneri", tab).izmjene;
   const [modal, setModal] = useState(null);
@@ -24218,14 +24267,14 @@ function PostavkePlacaModal({ db, update, showToast, onClose }) {
       </div>
       <p style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 4 }}>Dodaju se samo praznici kojih još nema na popisu (Uskrs, Uskrsni ponedjeljak i Tijelovo računaju se za odabranu godinu). Promjene se upisuju tek klikom na Spremi.</p>
       {godineBezPraznika.length > 0 && (
-        <div className="card" style={{ padding: "8px 12px", marginTop: 8, background: "#FDF6E3", borderColor: "#F0C36B", fontSize: 12, color: "#6b5511" }}>
-          <AlertTriangle size={13} color="#8A6100" style={{ verticalAlign: "-2px", marginRight: 6 }} />
+        <div className="card" style={{ padding: "8px 12px", marginTop: 8, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12, color: "var(--warning)" }}>
+          <AlertTriangle size={13} color="var(--warning)" style={{ verticalAlign: "-2px", marginRight: 6 }} />
           Za {godineBezPraznika.join(". i ")}. nema upisanih praznika — evidencija, obračun i plan proizvodnje neće znati koji su dani neradni. Odaberite godinu i kliknite „Dodaj zakonske praznike”.
         </div>
       )}
       {izvanZakona.length > 0 && (
-        <div className="card" style={{ padding: "8px 12px", marginTop: 8, background: "#FBEAE6", borderColor: "#E5A99B", fontSize: 12, color: "#7a2e1e" }}>
-          <AlertTriangle size={13} color="#B3402A" style={{ verticalAlign: "-2px", marginRight: 6 }} />
+        <div className="card" style={{ padding: "8px 12px", marginTop: 8, background: "var(--danger-soft)", borderColor: "var(--danger-line)", fontSize: 12, color: "var(--danger)" }}>
+          <AlertTriangle size={13} color="var(--danger)" style={{ verticalAlign: "-2px", marginRight: 6 }} />
           Na popisu su datumi koji nisu zakonski neradni dani: {izvanZakona.map((p) => `${fmtDate(p.datum)} (${p.naziv})`).join(", ")}. Dan državnosti je 30. svibnja; 25. lipnja je spomendan. Prije brisanja provjerite: izmjena popisa mijenja obračun tog dana.
         </div>
       )}
@@ -24432,14 +24481,14 @@ function KioskStatusPanel({ db, showToast, mozeUredi }) {
     try { await potrosniApi("DELETE", `/api/kiosk/uredaji/${encodeURIComponent(u.id)}`); await ucitaj(); showToast("Uređaj uklonjen s popisa."); }
     catch (e) { showToast(e.message); }
   };
-  const boja = { radi: "#1F6B41", nema: "#9A2E1B", izvan: "var(--ink-faint)" };
+  const boja = { radi: "var(--success)", nema: "var(--danger)", izvan: "var(--ink-faint)" };
   const oznaka = { radi: "radi", nema: "NEMA SIGNALA", izvan: "izvan radnog vremena" };
   return (
-    <div className="card" style={{ padding: "10px 14px", marginBottom: 12, ...(tisi.length ? { background: "#FBEAE6", borderColor: "#F0C2B5" } : { background: "var(--surface-alt)" }) }}>
+    <div className="card" style={{ padding: "10px 14px", marginBottom: 12, ...(tisi.length ? { background: "var(--danger-soft)", borderColor: "var(--danger-line)" } : { background: "var(--surface-alt)" }) }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: stanje.uredaji.length ? 8 : 0 }}>
-        {tisi.length ? <AlertTriangle size={16} color="#9A2E1B" /> : <CheckCircle2 size={16} color="#1F6B41" />}
+        {tisi.length ? <AlertTriangle size={16} color="var(--danger)" /> : <CheckCircle2 size={16} color="var(--success)" />}
         <strong style={{ fontSize: 13.5 }}>Kiosk zasloni</strong>
-        <span style={{ fontSize: 12.5, color: tisi.length ? "#9A2E1B" : "var(--ink-soft)", fontWeight: tisi.length ? 600 : 400 }}>
+        <span style={{ fontSize: 12.5, color: tisi.length ? "var(--danger)" : "var(--ink-soft)", fontWeight: tisi.length ? 600 : 400 }}>
           {stanje.uredaji.length === 0 ? "još nema uređaja — pojavi se sam kad je kiosk otvoren desetak minuta"
             : tisi.length ? `ne šalje signal: ${tisi.map((u) => `${imeKioska(u)} (${stanjeKioska(u, stanje.sada, praznik).opis})`).join("; ")} — provjeri struju, Wi-Fi i otvorenu stranicu`
             : nedostupno ? "podaci nisu osvježeni — provjeri vezu" : "svi šalju signal"}
@@ -24616,7 +24665,7 @@ function EvidencijaTab({ db, patchEvidencija, showToast, mozeMijenjati = true, d
   // odjava uz oznaku "+N" kad ih ima više od jednog.
   const Celija = ({ zaposlenik, dan }) => {
     const zapisi = zapisiMapa.get(`${zaposlenik.id}|${dan.datum}`) || [];
-    const bgBase = dan.praznik ? "#FBEAE6" : dan.vikend ? "var(--surface-alt)" : "var(--surface)";
+    const bgBase = dan.praznik ? "var(--danger-soft)" : dan.vikend ? "var(--surface-alt)" : "var(--surface)";
     const stil = { padding: "2px 3px", textAlign: "center", cursor: "pointer", background: bgBase, borderRight: "1px solid var(--line)", minWidth: 54, height: 46, verticalAlign: "middle" };
 
     if (zapisi.length === 0 && otisaoPrije(zaposlenik, dan.datum)) {
@@ -24651,12 +24700,12 @@ function EvidencijaTab({ db, patchEvidencija, showToast, mozeMijenjati = true, d
     }
 
     // Popodnevna smjena je zeleno označena; automatska odjava (crveno) ima prednost jer traži provjeru.
-    const pozadina = sd.autoOdjava ? "#FBEAE6" : sd.popodne ? "#D6F0DD" : bgBase;
+    const pozadina = sd.autoOdjava ? "var(--danger-soft)" : sd.popodne ? "var(--success-soft)" : bgBase;
     return (
       <td style={{ ...stil, background: pozadina }} onClick={() => otvoriCeliju(zaposlenik.id, dan.datum)} title={(sd.autoOdjava ? "Automatska odjava — provjeri" : sd.popodne ? "Popodnevna smjena" : sd.brojSegmenata > 1 ? `${sd.brojSegmenata} segmenta — klikni za izmjenu` : "Klikni za izmjenu") + opisSkidanja}>
         <div className="f-mono" style={{ fontSize: 9, color: "var(--ink-faint)", lineHeight: 1.25 }}>{hhmmISO(sd.prvi)}</div>
         <div className="f-mono" style={{ fontSize: 9, color: sd.autoOdjava ? "var(--rust)" : "var(--ink-faint)", lineHeight: 1.25 }}>{hhmmISO(sd.zadnji)}</div>
-        <div className="f-mono" style={{ fontSize: 11, fontWeight: 700, lineHeight: 1.3, color: sd.popodne && !sd.autoOdjava ? "#1B6E36" : "var(--ink)" }}>{sd.sati.toFixed(1)}{sd.brojSegmenata > 1 && <sup style={{ fontSize: 8 }}>+{sd.brojSegmenata - 1}</sup>}{oznakaSkidanja}</div>
+        <div className="f-mono" style={{ fontSize: 11, fontWeight: 700, lineHeight: 1.3, color: sd.popodne && !sd.autoOdjava ? "var(--success)" : "var(--ink)" }}>{sd.sati.toFixed(1)}{sd.brojSegmenata > 1 && <sup style={{ fontSize: 8 }}>+{sd.brojSegmenata - 1}</sup>}{oznakaSkidanja}</div>
       </td>
     );
   };
@@ -24671,13 +24720,12 @@ function EvidencijaTab({ db, patchEvidencija, showToast, mozeMijenjati = true, d
         </div>
         <Btn variant="primary" icon={UserCog} onClick={() => window.open(kioskUrl, "_blank")}>Otvori kiosk zaslon</Btn>
       </div>
-      <KioskStatusPanel db={db} showToast={showToast} mozeUredi={mozeMijenjati} />
 
       {neprijavljeni.length > 0 && (
-        <div className="card" style={{ padding: "10px 14px", marginBottom: 12, background: "#FDF6E3", borderColor: "#F0C36B" }}>
+        <div className="card" style={{ padding: "10px 14px", marginBottom: 12, background: "var(--warning-soft)", borderColor: "var(--warning-line)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <AlertTriangle size={15} color="#8A6100" />
-            <span style={{ fontSize: 12.5, color: "#6b5511" }}>
+            <AlertTriangle size={15} color="var(--warning)" />
+            <span style={{ fontSize: 12.5, color: "var(--warning)" }}>
               <strong>Nisu se prijavili danas do {db.postavkePlaca?.granicaPrijaveSat}:</strong> {neprijavljeni.map((z) => `${z.prezime} ${z.ime}`).join(", ")} — klikni njihovu ćeliju za današnji dan da uneseš prijavu ili odsutnost.
             </span>
           </div>
@@ -24685,9 +24733,9 @@ function EvidencijaTab({ db, patchEvidencija, showToast, mozeMijenjati = true, d
       )}
 
       {neodjavljeni.length > 0 && (
-        <div className="card" style={{ padding: "10px 14px", marginBottom: 12, background: "#FBEAE6", borderColor: "#F0C2B5" }}>
+        <div className="card" style={{ padding: "10px 14px", marginBottom: 12, background: "var(--danger-soft)", borderColor: "var(--danger-line)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-            <AlertCircle size={15} color="#9A2E1B" />
+            <AlertCircle size={15} color="var(--danger)" />
             <strong style={{ fontSize: 12.5, color: "#7d2a19" }}>Automatski odjavljeni (nisu se odjavili) — {neodjavljeni.length}</strong>
           </div>
           {neodjavljeni.map((e) => (
@@ -24710,8 +24758,8 @@ function EvidencijaTab({ db, patchEvidencija, showToast, mozeMijenjati = true, d
           {Object.values(OZNAKA_VRSTE_DANA).map((o) => (
             <span key={o.kratica}><span className="f-mono" style={{ fontWeight: 700, color: o.boja }}>{o.kratica}</span> {o.naziv.toLowerCase()}</span>
           ))}
-          <span><span style={{ display: "inline-block", width: 9, height: 9, background: "#FBEAE6", border: "1px solid #F0C2B5", borderRadius: 2 }} /> praznik / auto odjava</span>
-          <span><span style={{ display: "inline-block", width: 9, height: 9, background: "#D6F0DD", border: "1px solid #9CCFAB", borderRadius: 2 }} /> <span className="f-mono" style={{ color: "#1B6E36", fontWeight: 700 }}>8.0</span> popodnevna smjena</span>
+          <span><span style={{ display: "inline-block", width: 9, height: 9, background: "var(--danger-soft)", border: "1px solid var(--danger-line)", borderRadius: 2 }} /> praznik / auto odjava</span>
+          <span><span style={{ display: "inline-block", width: 9, height: 9, background: "var(--success-soft)", border: "1px solid #9CCFAB", borderRadius: 2 }} /> <span className="f-mono" style={{ color: "var(--success)", fontWeight: 700 }}>8.0</span> popodnevna smjena</span>
         </div>
       </div>
 
@@ -24723,7 +24771,7 @@ function EvidencijaTab({ db, patchEvidencija, showToast, mozeMijenjati = true, d
                 <tr style={{ background: "var(--surface-alt)" }}>
                   <th style={{ ...stilPrviStupac, background: "var(--surface-alt)", textAlign: "left", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.04em", color: "var(--ink-soft)" }}>Zaposlenik</th>
                   {dani.map((d) => (
-                    <th key={d.datum} style={{ padding: "4px 2px", textAlign: "center", minWidth: 54, borderRight: "1px solid var(--line)", background: d.praznik ? "#FBEAE6" : d.vikend ? "var(--line)" : "var(--surface-alt)" }}>
+                    <th key={d.datum} style={{ padding: "4px 2px", textAlign: "center", minWidth: 54, borderRight: "1px solid var(--line)", background: d.praznik ? "var(--danger-soft)" : d.vikend ? "var(--line)" : "var(--surface-alt)" }}>
                       <div className="f-mono" style={{ fontSize: 12, fontWeight: 700 }}>{d.dan}</div>
                       <div style={{ fontSize: 9, color: "var(--ink-faint)", textTransform: "uppercase" }}>{["ned", "pon", "uto", "sri", "čet", "pet", "sub"][d.dow]}</div>
                     </th>
@@ -25210,17 +25258,17 @@ function ObracunPlacaTab({ db, update, showToast, mozeMijenjati = true, mojId })
         const godinaObracuna = Number(mjesec.slice(0, 4)), tekuca = new Date().getFullYear();
         if (godinaObracuna < tekuca || godinaObracuna > tekuca + 1 || imaPraznikeGodine(db.praznici, godinaObracuna)) return null;
         return (
-          <div className="card" style={{ padding: "10px 14px", marginBottom: 14, background: "#FBEAE6", borderColor: "#E5A99B", display: "flex", alignItems: "center", gap: 8 }}>
-            <AlertTriangle size={15} color="#B3402A" />
-            <span style={{ fontSize: 12.5, color: "#7a2e1e" }}>Za {godinaObracuna}. nisu upisani praznici, pa obračun neradne dane (1.1., 6.1., Uskrs…) računa kao obične. {mozeMijenjati ? <>Otvorite <strong>Postavke plaća → Neradni dani → Dodaj zakonske praznike</strong> i spremite.</> : "Javite osobi koja vodi obračun."}</span>
+          <div className="card" style={{ padding: "10px 14px", marginBottom: 14, background: "var(--danger-soft)", borderColor: "var(--danger-line)", display: "flex", alignItems: "center", gap: 8 }}>
+            <AlertTriangle size={15} color="var(--danger)" />
+            <span style={{ fontSize: 12.5, color: "var(--danger)" }}>Za {godinaObracuna}. nisu upisani praznici, pa obračun neradne dane (1.1., 6.1., Uskrs…) računa kao obične. {mozeMijenjati ? <>Otvorite <strong>Postavke plaća → Neradni dani → Dodaj zakonske praznike</strong> i spremite.</> : "Javite osobi koja vodi obračun."}</span>
           </div>
         );
       })()}
 
       {imaBolovanje && (
-        <div className="card" style={{ padding: "10px 14px", marginBottom: 14, background: "#FDF6E3", borderColor: "#F0C36B", display: "flex", alignItems: "center", gap: 8 }}>
-          <AlertTriangle size={15} color="#8A6100" />
-          <span style={{ fontSize: 12.5, color: "#6b5511" }}>U ovom mjesecu ima evidentiranih dana bolovanja. <strong>Pravilo obračuna bolovanja još nije definirano</strong> — ti dani se evidentiraju, ali se trenutno ne obračunavaju (0 €).</span>
+        <div className="card" style={{ padding: "10px 14px", marginBottom: 14, background: "var(--warning-soft)", borderColor: "var(--warning-line)", display: "flex", alignItems: "center", gap: 8 }}>
+          <AlertTriangle size={15} color="var(--warning)" />
+          <span style={{ fontSize: 12.5, color: "var(--warning)" }}>U ovom mjesecu ima evidentiranih dana bolovanja. <strong>Pravilo obračuna bolovanja još nije definirano</strong> — ti dani se evidentiraju, ali se trenutno ne obračunavaju (0 €).</span>
         </div>
       )}
 
@@ -26670,7 +26718,7 @@ function SatiPoNalozimaTab({ db, update, showToast, spremiCiljano, mozeMijenjati
             </div>
           )}
 
-          <div className="card" style={{ padding: 12, marginTop: 14, background: poklapaSe ? "#EAF6EF" : "#FBEAE6", border: `1px solid ${poklapaSe ? "#B9E3C9" : "#F0C2B5"}` }}>
+          <div className="card" style={{ padding: 12, marginTop: 14, background: poklapaSe ? "var(--success-soft)" : "var(--danger-soft)", border: `1px solid ${poklapaSe ? "var(--success-line)" : "var(--danger-line)"}` }}>
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, flexWrap: "wrap", gap: 8 }}>
               <span>Uneseno: <strong className="f-mono">{zbrojUnosa.toFixed(1)} h</strong></span>
               {mozeSkidati && skidanjeBroj > 0
@@ -26791,7 +26839,7 @@ function GodisnjiOdmorTab({ db, update, showToast, mozeMijenjati }) {
   const godine = [...new Set([tekucaGodina - 1, tekucaGodina, tekucaGodina + 1, ...Object.keys(go.godine || {}).map(Number)])].sort();
   const spremiGodinu = (patch) => update("godisnjiOdmor", { ...go, godine: { ...(go.godine || {}), [godina]: { ...pg, ...patch } } });
   const spremiZapis = (zapId, patch) => spremiGodinu({ zaposlenici: { ...(pg.zaposlenici || {}), [zapId]: { ...(pg.zaposlenici?.[zapId] || {}), ...patch } } });
-  const boja = (v) => (v > 0.001 ? { background: "#EAF6EF", color: "var(--green)" } : v < -0.001 ? { background: "#FBEAE6", color: "var(--rust)" } : { background: "#FDF6E3", color: "#8A6100" });
+  const boja = (v) => (v > 0.001 ? { background: "var(--success-soft)", color: "var(--green)" } : v < -0.001 ? { background: "var(--danger-soft)", color: "var(--rust)" } : { background: "var(--warning-soft)", color: "var(--warning)" });
   const fmt = (v) => (Math.round(v * 10) / 10).toLocaleString("hr-HR");
   const skupine = [["radiona", "Radiona"], ["rezija", "Režija"]].map(([k, naziv]) => ({ k, naziv, redovi: rez.redovi.filter((r) => r.grupa === k) })).filter((s) => s.redovi.length);
   const zbroj = (rr, f) => rr.reduce((a, r) => a + f(r), 0);
@@ -26824,7 +26872,7 @@ function GodisnjiOdmorTab({ db, update, showToast, mozeMijenjati }) {
         <Btn icon={Download} onClick={izvozCsv} disabled={!rez.redovi.length}>Izvoz (Excel)</Btn>
       </div>
       {uMinusu.length > 0 && (
-        <div className="card" style={{ padding: "8px 12px", marginBottom: 12, background: "#FBEAE6", borderColor: "#E8B4A8", fontSize: 12.5, color: "var(--rust)" }}>
+        <div className="card" style={{ padding: "8px 12px", marginBottom: 12, background: "var(--danger-soft)", borderColor: "#E8B4A8", fontSize: 12.5, color: "var(--rust)" }}>
           <strong>U minusu s godišnjim ({uMinusu.length}):</strong> {uMinusu.map((r) => `${r.ime} (${fmt(r.preostalo)})`).join(", ")}.
           <span style={{ color: "var(--ink-soft)" }}> Ako imaju prekovremenih, u Obračunu plaća (detalji osobe) nudi se zamjena 8 h za 1 dan godišnjeg.</span>
         </div>
@@ -27070,6 +27118,7 @@ function EvidencijaSatiPage({ db, update, showToast, patchEvidencija, spremiCilj
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "evidencijasati");
   // pocetak = { tab, prikaz, grupa }: otvaranje izravno na karticu (npr. upozorenje o usklađenosti sati s nadzorne ploče)
   const [tab, setTab] = useState(() => (pocetak?.tab && dozvKartice.some((k) => k.key === pocetak.tab) ? pocetak.tab : (dozvKartice[0]?.key || "evidencija")));
+  useKarticaIzIzbornika("evidencijasati", tab, setTab, dozvKartice);
   useEffect(() => { if (pocetak && ocistiPocetak) ocistiPocetak(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0]?.key || "evidencija"); }, [dozvKartice, tab]);
   return (
@@ -27088,6 +27137,7 @@ function EvidencijaSatiPage({ db, update, showToast, patchEvidencija, spremiCilj
 function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mojId }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "zaposlenici");
   const [tab, setTab] = useState(dozvKartice[0]?.key || "zaposlenici");
+  useKarticaIzIzbornika("zaposlenici", tab, setTab, dozvKartice);
   useEffect(() => { if (tab !== "aktivnost" && !dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0]?.key || "zaposlenici"); }, [dozvKartice, tab]);
   const mozeZaposlenici = dozvolaZaKarticu(mojaPozicija, "zaposlenici", "zaposlenici").izmjene;
   const mozePozicije = dozvolaZaKarticu(mojaPozicija, "zaposlenici", "pozicije").izmjene;
@@ -27164,9 +27214,9 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
       {tab === "zaposlenici" && (
         <>
           {db.zaposlenici.some((z) => z.prijavaUAplikaciju !== false && !imaJakuLozinku(z)) && (
-            <div className="card" style={{ padding: "10px 14px", marginBottom: 14, background: "#FDF6E3", borderColor: "#F0C36B", display: "flex", alignItems: "center", gap: 8 }}>
-              <AlertTriangle size={15} color="#8A6100" />
-              <span style={{ fontSize: 12.5, color: "#6b5511" }}><strong>{db.zaposlenici.filter((z) => z.prijavaUAplikaciju !== false && !imaJakuLozinku(z)).length}</strong> zaposlenika još nema postavljenu jaku lozinku (koriste stari PIN ili nemaju nikakvu) — postavi im lozinku gumbom "Lozinka" u tablici.</span>
+            <div className="card" style={{ padding: "10px 14px", marginBottom: 14, background: "var(--warning-soft)", borderColor: "var(--warning-line)", display: "flex", alignItems: "center", gap: 8 }}>
+              <AlertTriangle size={15} color="var(--warning)" />
+              <span style={{ fontSize: 12.5, color: "var(--warning)" }}><strong>{db.zaposlenici.filter((z) => z.prijavaUAplikaciju !== false && !imaJakuLozinku(z)).length}</strong> zaposlenika još nema postavljenu jaku lozinku (koriste stari PIN ili nemaju nikakvu) — postavi im lozinku gumbom "Lozinka" u tablici.</span>
             </div>
           )}
           {(vidiIzbornikPrijave || vidiPopisBodova || vidiPovijestKorekcija) && (
@@ -27487,6 +27537,7 @@ const ZNR_REDOSLIJED_ROKA = { isteklo: 0, uskoro: 1, uredu: 2, nema: 3 };
 function ZastitaNaRaduPage({ db, update, spremi, showToast, mojaPozicija, mojId }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "zastita");
   const [tab, setTab] = useState(dozvKartice[0]?.key || "lijecnicki");
+  useKarticaIzIzbornika("zastita", tab, setTab, dozvKartice);
   useEffect(() => { if (!dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0]?.key || "lijecnicki"); }, [dozvKartice, tab]);
   return (
     <div>
@@ -27546,7 +27597,7 @@ function LijecnickiPreglediTab({ db, update, spremi, showToast, mozeMijenjati })
 
   const korak = (ok, tekst, akcija) => (
     <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", fontSize: 13 }}>
-      {ok ? <CheckCircle2 size={15} color="var(--green)" /> : <AlertTriangle size={15} color="#8A6100" />}
+      {ok ? <CheckCircle2 size={15} color="var(--green)" /> : <AlertTriangle size={15} color="var(--warning)" />}
       <span style={{ flex: 1, color: ok ? "var(--ink-soft)" : "var(--ink)" }}>{tekst}</span>
       {!ok && akcija}
     </div>
@@ -27561,7 +27612,7 @@ function LijecnickiPreglediTab({ db, update, spremi, showToast, mozeMijenjati })
   const prikazPregled = (
     <>
       {potrebnaPriprema && (
-        <div className="card" style={{ padding: "10px 14px", marginBottom: 14, background: "#FDF6E3", borderColor: "#F0C36B" }}>
+        <div className="card" style={{ padding: "10px 14px", marginBottom: 14, background: "var(--warning-soft)", borderColor: "var(--warning-line)" }}>
           <div className="label" style={{ marginBottom: 4 }}>Prije prve uputnice</div>
           {korak(mjesta.length > 0, mjesta.length ? `Radna mjesta učitana (${mjesta.length})` : "Radna mjesta iz Procjene rizika još nisu učitana", <Btn size="sm" variant="primary" disabled={!mozeMijenjati} onClick={ucitajRadnaMjesta}>Učitaj radna mjesta</Btn>)}
           {korak(odobrenih > 0, odobrenih ? `Odobreno predložaka: ${odobrenih}` : "Nijedan predložak radnog mjesta nije odobren — uputnica se može izdati samo s odobrenim", <Btn size="sm" onClick={() => setPrikaz("mjesta")}>Radna mjesta</Btn>)}
@@ -27771,7 +27822,7 @@ function ZnrPostavke({ db, postavke, uputnice, godina, update, showToast, mozeMi
 const ZnrUnos = ({ label, value, onChange, type = "text", mono, disabled, placeholder, maxLength }) => (
   <Field label={label}><input className={`input ${mono ? "f-mono" : ""}`} type={type} value={value ?? ""} disabled={disabled} placeholder={placeholder} maxLength={maxLength} onChange={(e) => onChange(e.target.value)} /></Field>
 );
-const ZnrGreska = ({ tekst }) => (tekst ? <div role="alert" className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#FBEAE6", borderColor: "#E4A89B", color: "#8C2F1B", fontSize: 12.5 }}>{tekst}</div> : null);
+const ZnrGreska = ({ tekst }) => (tekst ? <div role="alert" className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--danger-soft)", borderColor: "var(--danger-line)", color: "var(--danger)", fontSize: 12.5 }}>{tekst}</div> : null);
 
 // Kućice obrasca (mjesto rada, organizacija, položaj, važno, uvjeti) i tereti uz položaj tijela. vrijednost = objekt s popisima ključeva
 // označenih kućica i objektom tereti; onChange dobiva cijeli novi objekt.
@@ -27911,7 +27962,7 @@ function NovaUputnicaModal({ db, radnici, hrPo, mjestoPo, postavke, preselect, s
         </div>
       )}
       {nijeF6 && <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, marginBottom: 12 }}><input type="checkbox" checked={izricito} onChange={(e) => setIzricito(e.target.checked)} /> Uputnica je izričito zatražena (posao nije među poslovima s posebnim uvjetima rada)</label>}
-      {jeNovi && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#EEF3F7", fontSize: 12.5 }}>Radnik još nije u sustavu: upišite njegove podatke ručno (ime, OIB, datum rođenja…). Kad ga zaposlite i unesete u Zaposlenike, povežite uputnicu s njim u popisu Uputnice (gumb „Poveži s radnikom“).</div>}
+      {jeNovi && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--info-soft)", fontSize: 12.5 }}>Radnik još nije u sustavu: upišite njegove podatke ručno (ime, OIB, datum rođenja…). Kad ga zaposlite i unesete u Zaposlenike, povežite uputnicu s njim u popisu Uputnice (gumb „Poveži s radnikom“).</div>}
       <ZnrGreska tekst={greska || (polja && problemi.length ? problemi[0] : "")} />
       {polja && (
         <>
@@ -27938,7 +27989,7 @@ function NovaUputnicaModal({ db, radnici, hrPo, mjestoPo, postavke, preselect, s
           {!prethodni && (
             <>
               <div className="label" style={{ margin: "6px 0 8px" }}>Posljednji zdravstveni pregled</div>
-              {nemaProsli && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#FDF6E3", borderColor: "#F0C36B", fontSize: 12.5 }}>Nema podataka o posljednjem pregledu ovog radnika. Upišite ih ručno — mogu se spremiti kao raniji pregled, pa idući put ne treba ponovno upisivati.</div>}
+              {nemaProsli && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>Nema podataka o posljednjem pregledu ovog radnika. Upišite ih ručno — mogu se spremiti kao raniji pregled, pa idući put ne treba ponovno upisivati.</div>}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 2fr", gap: "0 12px" }}>
                 <ZnrUnos label="Datum pregleda" type="date" value={polja.posljednjiPregled?.datum} onChange={(v) => prosli("datum", v)} />
                 <ZnrUnos label="Članak" value={polja.posljednjiPregled?.clanak} onChange={(v) => prosli("clanak", v)} />
@@ -28227,7 +28278,7 @@ function RadnoMjestoModal({ mjesto, mozeMijenjati, spremi, showToast, onClose })
     </>}>
       <ZnrGreska tekst={greska} />
       {mjesto?.odobreno && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#E8F3EC", borderColor: "#B7D9C2", fontSize: 12.5 }}>Odobreno {fmtDate(mjesto.odobreno.datum)}. Izmjena sadržaja poništava odobrenje — nakon izmjene predložak treba ponovno odobriti.</div>}
-      {mjesto && !mjesto.odobreno && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "#FDF6E3", borderColor: "#F0C36B", fontSize: 12.5 }}>Nacrt: uputnica se s ovim predloškom ne može izdati dok ga odgovorna osoba ne odobri.</div>}
+      {mjesto && !mjesto.odobreno && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>Nacrt: uputnica se s ovim predloškom ne može izdati dok ga odgovorna osoba ne odobri.</div>}
       {f.napomenaProvjere && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, fontSize: 12.5, whiteSpace: "pre-wrap" }}><strong>Za provjeru prema Procjeni rizika:</strong> {f.napomenaProvjere}</div>}
       <div style={{ display: "grid", gridTemplateColumns: "90px 2fr 1fr", gap: "0 12px" }}>
         <ZnrUnos label="Šifra" mono {...t("sifra")} />

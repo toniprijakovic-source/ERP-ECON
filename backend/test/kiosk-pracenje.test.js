@@ -11,11 +11,14 @@ const bcrypt = require("bcryptjs");
 const hash = bcrypt.hashSync("Test-lozinka-1!", 4);
 const zap = (id, prezime, pozicijaId) => ({ id, ime: "Test", prezime, status: "Aktivan", pozicijaId, lozinkaHash: hash, prijavaUAplikaciju: true, datumZaposlenja: "2020-03-15" });
 const seed = {
-  zaposlenici: [zap("e1", "Evidencija", "poz-evidencija"), zap("e2", "EvidencijaCitanje", "poz-evidencija-citanje"), zap("u1", "Ured", "poz-ured")],
+  zaposlenici: [zap("e1", "Evidencija", "poz-evidencija"), zap("e2", "EvidencijaCitanje", "poz-evidencija-citanje"), zap("u1", "Ured", "poz-ured"),
+    zap("s1", "Server", "poz-server"), zap("s2", "ServerCitanje", "poz-server-citanje")],
   pozicijeZaposlenika: [
     { id: "poz-evidencija", naziv: "Evidencija", moduli: ["dashboard", "evidencijasati"] },
     { id: "poz-evidencija-citanje", naziv: "Evidencija (samo pregled)", moduli: ["dashboard", "evidencijasati"], karticeDozvole: { evidencijasati: { evidencija: { pristup: true, izmjene: false } } } },
     { id: "poz-ured", naziv: "Ured", moduli: ["dashboard", "projekti"] },
+    { id: "poz-server", naziv: "Uprava", moduli: ["dashboard", "direktor"] },
+    { id: "poz-server-citanje", naziv: "Uprava (samo pregled)", moduli: ["dashboard", "direktor"], karticeDozvole: { direktor: { server: { pristup: true, izmjene: false } } } },
   ],
   projekti: [], evidencijaRada: [], praznici: [],
 };
@@ -50,6 +53,7 @@ const pauza = (ms) => new Promise((r) => setTimeout(r, ms));
   await pauza(1800);
   const prijava = async (id, ip) => { const r = await h("POST", "/api/auth/login", { zaposlenikId: id, lozinka: "Test-lozinka-1!" }, { "CF-Connecting-IP": ip }); return { Authorization: `Bearer ${r.j?.token}` }; };
   const E1 = await prijava("e1", "198.51.100.141"), E2 = await prijava("e2", "198.51.100.142"), U1 = await prijava("u1", "198.51.100.143");
+  const S1 = await prijava("s1", "198.51.100.144"), S2 = await prijava("s2", "198.51.100.145");
   // ping je asinkron nakon odgovora — kratka pauza prije čitanja popisa
   const ping = async (id, vrsta, zaglavlja = UA_TABLET) => { const r = await h("GET", `/api/kiosk/ping?id=${id}${vrsta ? `&vrsta=${vrsta}` : ""}`, undefined, zaglavlja); await pauza(40); return r; };
   const popis = async () => (await h("GET", "/api/kiosk/uredaji", undefined, E1)).j?.uredaji || [];
@@ -79,6 +83,12 @@ const pauza = (ms) => new Promise((r) => setTimeout(r, ms));
   provjeri("  ured (bez modula Evidencija sati) → 403", r.s === 403, r.s);
   r = await h("GET", "/api/kiosk/uredaji");
   provjeri("  bez prijave → 401", r.s === 401, r.s);
+  r = await h("GET", "/api/kiosk/uredaji", undefined, S1);
+  provjeri("  Pregled poslovanja → Stanje servera smije čitati popis", r.s === 200 && Array.isArray(r.j?.uredaji), r.s);
+  r = await h("PUT", "/api/kiosk/uredaji/kiosk-ulaz-1/naziv", { naziv: "Ulaz" }, S2);
+  provjeri("  Stanje servera bez izmjena → 403 na preimenovanje", r.s === 403, r.s);
+  r = await h("PUT", "/api/kiosk/uredaji/kiosk-ulaz-1/naziv", { naziv: "Ulaz" }, S1);
+  provjeri("  Stanje servera s izmjenama smije preimenovati", r.s === 200, r.s);
 
   console.log("\n— Preimenovanje i uklanjanje");
   r = await h("PUT", "/api/kiosk/uredaji/kiosk-ulaz-1/naziv", { naziv: "Ulaz — portirnica" }, E2);

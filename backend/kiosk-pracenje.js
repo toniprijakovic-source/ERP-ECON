@@ -63,12 +63,18 @@ function registrirajPracenjeKioska(app, d) {
     zabiljezi(req).catch(() => {});
   });
 
-  // ---------------- Pregled za prijavljene (kartica Evidencija rada) ----------------
+  // ---------------- Pregled za prijavljene (Pregled poslovanja → Stanje servera; ranije kartica Evidencija rada) ----------------
+  // Ovlast ima pozicija s pristupom kartici Stanje servera (modul direktor) ili kartici Evidencija rada; izmjene (naziv,
+  // uklanjanje) traže izmjene na toj kartici.
   const ovlast = async (req, res, izmjene) => {
     const pozicija = await ucitajPozicijuZaposlenika(req.zaposlenikId);
     const moduli = pozicija?.moduli?.length ? pozicija.moduli : ["dashboard"];
-    const dz = dozvolaZaKarticu(pozicija, "evidencijasati", "evidencija");
-    if (!moduli.includes("evidencijasati") || !dz.pristup || (izmjene && !dz.izmjene)) { res.status(403).json({ error: "Vaša pozicija nema ovlaštenje za kioske." }); return false; }
+    const smije = (modul, kartica) => {
+      if (!moduli.includes(modul)) return false;
+      const dz = dozvolaZaKarticu(pozicija, modul, kartica);
+      return dz.pristup && (!izmjene || dz.izmjene);
+    };
+    if (!smije("direktor", "server") && !smije("evidencijasati", "evidencija")) { res.status(403).json({ error: "Vaša pozicija nema ovlaštenje za kioske." }); return false; }
     return true;
   };
   const obradi = (fn) => async (req, res) => {
