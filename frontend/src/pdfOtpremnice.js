@@ -3,7 +3,8 @@
 // Služi za spremanje u mapu Podloge\Otpremnice na Z: (dokumentiZ.js). Svi tekstovi i brojevi dolaze već pripremljeni iz aplikacije.
 import { ucitajPdfMake } from "./pdfNabave";
 
-const PLAVA = "#2E5E7A";
+// Zaglavlje tablice svijetlo sivo s crnim slovima, kao na ponudi i računu
+const ZAGLAVLJE_POZADINA = "#f0f0f0";
 const RAZMAK_REDOVA = 20; // ispis popunjava tablicu praznim redovima do 20
 
 // podaci = { broj, datumTekst, mjesto, logo (data URL ili ""), djelatnost, tvrtka, jeKooperant, evidencijska (spojni profili, ne fakturira se), primatelj, narudzbe, projekt, napomena,
@@ -13,7 +14,7 @@ export function definicijaPdfOtpremnice(podaci) {
   const siva = "#555";
   const stavke = podaci.stavke || [];
   const praznih = Math.max(0, RAZMAK_REDOVA - stavke.length);
-  const zaglavlje = ["Red.br. / RmNr", "Naziv / Name", "Jed. Mjere / Maße", "Količina / Menge"].map((x) => ({ text: x, bold: true, color: "#fff", fillColor: PLAVA, fontSize: 8.5 }));
+  const zaglavlje = ["Red.br. / RmNr", "Naziv / Name", "Jed. Mjere / Maße", "Količina / Menge"].map((x) => ({ text: x, bold: true, color: "#111", fillColor: ZAGLAVLJE_POZADINA, fontSize: 8.5 }));
   const redovi = [
     ...stavke.map((s, i) => [
       `${i + 1}.`,

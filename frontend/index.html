@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ERP · ECON D.O.O.</title>
     <meta name="theme-color" content="#14181C" />
+    <script>
+      // Tema sučelja prije prvog prikaza (izbor korisnika na ovom uređaju; zadano tamna)
+      try { if (localStorage.getItem("erp_tema") === "light") document.documentElement.setAttribute("data-theme", "light"); } catch (e) {}
+    </script>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />

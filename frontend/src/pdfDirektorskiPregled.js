@@ -60,14 +60,14 @@ export async function napraviPdfDirektorskogPregleda({ pregled, danas, tvrtka, i
     pageSize: "A4", pageOrientation: "landscape",
     pageMargins: [30, 28, 30, 36],
     defaultStyle: { font: "Roboto", fontSize: 8, color: "#111" },
-    info: { title: `Direktorski pregled ${datum(danas)}`, author: t.naziv || "" },
+    info: { title: `Pregled poslovanja ${datum(danas)}`, author: t.naziv || "" },
     footer: (stranica, ukupno) => ({
       margin: [30, 0, 30, 0], fontSize: 7.5, color: "#555",
-      columns: [{ width: "*", text: `Direktorski pregled · stanje ${datum(danas)} · izrađeno ${izradeno}${izradio ? `, ${izradio}` : ""}` }, { width: 60, text: `${stranica} / ${ukupno}`, alignment: "right" }],
+      columns: [{ width: "*", text: `Pregled poslovanja · stanje ${datum(danas)} · izrađeno ${izradeno}${izradio ? `, ${izradio}` : ""}` }, { width: 60, text: `${stranica} / ${ukupno}`, alignment: "right" }],
     }),
     content: [
       { columns: [{ width: "*", stack: [{ text: t.naziv || "ECON d.o.o.", bold: true, fontSize: 10 }] }, { width: "auto", text: `Stanje na dan ${datum(danas)}`, fontSize: 9, color: "#444" }] },
-      { text: "Direktorski pregled", bold: true, fontSize: 15, margin: [0, 4, 0, 0] },
+      { text: "Pregled poslovanja", bold: true, fontSize: 15, margin: [0, 4, 0, 0] },
       kpiRed,
       { text: `Aktivni projekti (${redovi.length}) — po vrijednosti`, bold: true, fontSize: 10, margin: [0, 2, 0, 4] },
       redovi.length
