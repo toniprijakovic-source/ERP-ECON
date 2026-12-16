@@ -2,11 +2,14 @@
 // adresa kupca u okviru, podaci tvrtke desno uz logotip, broj računa iz Konplasta (avansni račun IP), BV / Auftragsnummer / Gewerk iz zaglavlja
 // obračuna, jedna stavka "… - Vorauszahlung" (Menge = postotak, E-Preis = ugovorena vrijednost, Gesamt = avans), Summe 1, Bis jetzt fakturiert,
 // Summe 2, USt 0 (oslobođeno, isporuka u EU), Gesamt zu zahlen, napomena o oslobođenju i pravni podaci tvrtke u podnožju.
+// Korekcija 16.12.2026. (kao avansni račun u Konplastu): "Datum und Uhrzeit" (datum i vrijeme izdavanja), bez Lieferdatuma, Zahlungsziel = datum
+// izdavanja (kao DueDate u Konplastu → isti u XRechnungu), uputa za uplatu (IBAN/SWIFT) lijevo uz iznose, tekst oslobođenja PDV-a na dnu stranice.
 // Podatke priprema App.jsx (obracunSituacija.js → noviAvans, prijasnjiAvansi); ovdje je samo izgled.
 import { ucitajPdfMake } from "./pdfNabave.js";
 
 const de = (n) => (Number(n) || 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const datumDe = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || "") ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}.` : "");
+const vrijemeOk = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ""));
 const postotakDe = (p) => `${(Math.round((Number(p) || 0) * 100) / 100).toLocaleString("de-DE")}%`;
 
 export const TEKST_OSLOBODJENJA = [
@@ -18,7 +21,7 @@ export const TEKST_OSLOBODJENJA = [
 // Naziv datoteke: "RN 170-288 A-Konto Rechnung 6-1-3.pdf"
 export const nazivPdfAkonto = (avans, projekt) => `${projekt?.sifra ? `${projekt.sifra} ` : ""}A-Konto Rechnung ${String(avans?.racunBroj || "Entwurf").replace(/\//g, "-")}.pdf`;
 
-// podaci = { avans: { racunBroj, datum, zahlungsziel, opis, osnovica, postotak, iznos }, bisJetzt, kupac: { naziv, adresa, oib }, zaglavlje: [{ oznaka, tekst }],
+// podaci = { avans: { racunBroj, datum, vrijeme ("HH:MM"), zahlungsziel (prazno = datum izdavanja), opis, osnovica, postotak, iznos }, bisJetzt, kupac: { naziv, adresa, oib }, zaglavlje: [{ oznaka, tekst }],
 //            projekt: { sifra }, tvrtka (postavkeTvrtke), logo (data URL ili ""), izradio }
 export function definicijaPdfAkonto(podaci) {
   const t = podaci.tvrtka || {};
@@ -33,13 +36,14 @@ export function definicijaPdfAkonto(podaci) {
   const red = (oznaka, vrijednost, jako) => [{ text: oznaka, alignment: "right", italics: true, bold: jako }, { text: vrijednost, alignment: "right", italics: true, bold: jako }];
   return {
     pageSize: "A4",
-    pageMargins: [48, 40, 48, 92],
+    pageMargins: [48, 40, 48, 128],
     defaultStyle: { font: "Roboto", fontSize: 9.5, color: "#000" },
     info: { title: `A-Konto Rechnung ${a.racunBroj || "Entwurf"}${podaci.projekt?.sifra ? ` ${podaci.projekt.sifra}` : ""}`, author: t.naziv || "" },
     ...(nacrt ? { watermark: { text: "ENTWURF", color: "#C8C8C8", opacity: 0.35, bold: true } } : {}),
     footer: (stranica, ukupno) => ({
       margin: [48, 6, 48, 0], fontSize: 6.8, color: "#333",
       stack: [
+        { fontSize: 7.5, color: "#000", margin: [0, 0, 0, 14], stack: TEKST_OSLOBODJENJA.map((x) => ({ text: x })) },
         { columns: [{ text: podaci.izradio ? `Durch: ${podaci.izradio}` : "", fontSize: 9 }, { text: t.uprava ? `Direktor: ${t.uprava}` : "", fontSize: 9, alignment: "right" }] },
         { canvas: [{ type: "line", x1: 0, y1: 3, x2: 499, y2: 3, lineWidth: 0.6 }], margin: [0, 0, 0, 3] },
         { columns: [
@@ -87,7 +91,7 @@ export function definicijaPdfAkonto(podaci) {
           { width: "*", text: [{ text: "A-Konto Rechnung Nr.:  ", fontSize: 13 }, { text: a.racunBroj || "— (Entwurf)", fontSize: 13, bold: true }], margin: [0, 26, 0, 0] },
           {
             width: 190,
-            table: { widths: [70, "*"], body: [["Datum:", datumDe(a.datum)], ["Lieferdatum:", ""], ["Zahlungsziel:", datumDe(a.zahlungsziel)], ["Erstellt:", podaci.izradio || ""]] },
+            table: { widths: [92, "*"], body: [["Datum und Uhrzeit:", `${datumDe(a.datum)}${vrijemeOk(a.vrijeme) ? ` ${a.vrijeme}` : ""}`], ["Zahlungsziel:", datumDe(a.zahlungsziel || a.datum)], ["Erstellt:", podaci.izradio || ""]] },
             layout: "noBorders",
           },
         ],
@@ -109,7 +113,15 @@ export function definicijaPdfAkonto(podaci) {
       {
         margin: [0, 10, 0, 0],
         columns: [
-          { width: "*", text: "" },
+          {
+            width: "*",
+            margin: [0, 52, 10, 0],
+            stack: [
+              { text: "Bitte überweisen Sie den Betrag auf unser Konto:" },
+              ...(t.iban ? [{ text: `IBAN: ${t.iban}` }] : []),
+              ...(t.swift ? [{ text: `SWIFT: ${t.swift}` }] : []),
+            ],
+          },
           {
             width: 230,
             table: { widths: ["*", 80], body: [red("Summe 1(€)=", de(summe1)), red("Bis jetzt fakturiert (€)=", de(bisJetzt)), red("Summe 2(€)=", de(summe2)), red("25 % USt =", de(0)), red("Gesamt zu zahlen (€)=", de(summe2), true)] },
@@ -118,7 +130,6 @@ export function definicijaPdfAkonto(podaci) {
         ],
       },
       ...(a.napomena ? [{ text: a.napomena, margin: [0, 16, 0, 0] }] : []),
-      { margin: [0, 60, 0, 0], fontSize: 7.5, stack: TEKST_OSLOBODJENJA.map((x) => ({ text: x })) },
     ],
   };
 }

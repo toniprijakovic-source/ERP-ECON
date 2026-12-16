@@ -36,6 +36,7 @@ function ocistiRed(r) { return { kolicina: broj(r?.kolicina), posto: broj(r?.pos
 const ocistiAvanse = (niz) => (Array.isArray(niz) ? niz : []).slice(0, 20).map((v, i) => ({
   id: id(v?.id), rb: Math.floor(broj(v?.rb, 1, 99)) || i + 1, datum: datum(v?.datum), opis: tekst(v?.opis, 200), osnovica: broj(v?.osnovica, 0), postotak: broj(v?.postotak, 0, 100),
   iznos: broj(v?.iznos, 0), rucno: !!v?.rucno, zahlungsziel: datum(v?.zahlungsziel), racunBroj: tekst(v?.racunBroj, 40), napomena: tekst(v?.napomena, 600),
+  vrijeme: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v?.vrijeme || "")) ? String(v.vrijeme) : "", // vrijeme izdavanja (A-Konto: "Datum und Uhrzeit")
 }));
 // Ugovorena vrijednost za kumulativ XRechnunga: ručno upisan iznos ugovora, inače ugovor + Nachträge po stavkama (neto nakon popusta) —
 // isti izračun kao ugovorenaVrijednost u pregledniku.

@@ -20737,7 +20737,8 @@ function StatusListaObracunaModal({ obracun, list, prilozi = [], onClose, onSpre
 // Avans (A-Konto Rechnung) u obračunu: aplikacija predlaže iznos (postotak ugovorene vrijednosti, zadano 30 %), a može se upisati i ručno.
 // Broj avansnog računa upisuje se kad ga kolegica izda u Konplastu (npr. 9/1/3) — tek tada se avans odbija na obračunskim listovima i ide u XRechnung.
 function AvansObracunaModal({ pocetno, obracun, onClose, onSpremi, sprema, showToast }) {
-  const [v, setV] = useState({ ...pocetno, osnovica: pocetno.osnovica ?? ugovorenaVrijednost(obracun) });
+  // Vrijeme izdavanja (kao na avansnom računu u Konplastu); novi avans dobiva trenutno vrijeme, postojeći bez vremena ostaje prazan dok se ne upiše.
+  const [v, setV] = useState({ ...pocetno, osnovica: pocetno.osnovica ?? ugovorenaVrijednost(obracun), vrijeme: pocetno.vrijeme ?? (pocetno.racunBroj ? "" : new Date().toTimeString().slice(0, 5)) });
   const postavi = (polja) => setV((x) => {
     const n = { ...x, ...polja };
     if (!n.rucno) n.iznos = iznosAvansa(n.osnovica, n.postotak);
@@ -20749,7 +20750,7 @@ function AvansObracunaModal({ pocetno, obracun, onClose, onSpremi, sprema, showT
     : !v.datum ? "Upišite datum." : "";
   const spremiAvans = (pdf) => {
     if (greska) { showToast(greska); return; }
-    onSpremi({ ...v, racunBroj: String(v.racunBroj || "").trim(), opis: String(v.opis || "").trim() || "Vorauszahlung", osnovica: r2Ob(v.osnovica), iznos: r2Ob(v.iznos), postotak: v.rucno ? postotakAvansa(v) : Number(v.postotak) || 0 }, { pdf });
+    onSpremi({ ...v, zahlungsziel: "", vrijeme: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v.vrijeme || "")) ? v.vrijeme : "", racunBroj: String(v.racunBroj || "").trim(), opis: String(v.opis || "").trim() || "Vorauszahlung", osnovica: r2Ob(v.osnovica), iznos: r2Ob(v.iznos), postotak: v.rucno ? postotakAvansa(v) : Number(v.postotak) || 0 }, { pdf });
   };
   const inp = { className: "input" };
   return (
@@ -20763,9 +20764,10 @@ function AvansObracunaModal({ pocetno, obracun, onClose, onSpremi, sprema, showT
     }>
       <Field label="Bezeichnung (stavka na računu)"><input {...inp} value={v.opis} maxLength={200} onChange={(e) => postavi({ opis: e.target.value })} /></Field>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-        <Field label="Datum"><input {...inp} type="date" value={v.datum || ""} onChange={(e) => postavi({ datum: e.target.value })} /></Field>
-        <Field label="Zahlungsziel (neobavezno)"><input {...inp} type="date" value={v.zahlungsziel || ""} onChange={(e) => postavi({ zahlungsziel: e.target.value })} /></Field>
+        <Field label="Datum izdavanja"><input {...inp} type="date" value={v.datum || ""} onChange={(e) => postavi({ datum: e.target.value })} /></Field>
+        <Field label="Vrijeme izdavanja (kao u Konplastu)"><input {...inp} type="time" value={v.vrijeme || ""} onChange={(e) => postavi({ vrijeme: e.target.value })} /></Field>
       </div>
+      <div style={{ fontSize: 11.5, color: "var(--ink-faint)", margin: "-4px 0 10px" }}>Na računu piše „Datum und Uhrzeit”, a Zahlungsziel je isti kao datum izdavanja (kao dospijeće avansnog računa u Konplastu, pa i u XRechnungu).</div>
       <Field label={`Ugovorena vrijednost (E-Preis)${naruceno > 0 ? ` — po obračunu ${fmtCurDec(naruceno)}` : ""}`}>
         <input {...inp} type="number" step="0.01" min="0" value={v.osnovica} onChange={(e) => postavi({ osnovica: e.target.value })} />
       </Field>
