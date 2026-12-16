@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { izracunSpojnih, isporucenoSpojnih, trebaObavijestSpojnih, patchObavijestiSpojnih, prijedlogNarudzbeViska, narudzbeViska, provjeriOtpremuSpojnih, stavkeOtpremniceSpojnih, jeEvidencijska, masaStranica, OZNAKA_ZADATKA_SPOJNIH, napraviExcelSpojnih, nazivDatotekeSpojnih } from "./spojniProfili.js";
+import { izracunSpojnih, isporucenoSpojnih, trebaObavijestSpojnih, patchObavijestiSpojnih, prijedlogNarudzbeViska, narudzbeViska, provjeriOtpremuSpojnih, stavkeOtpremniceSpojnih, stavkaOtpremniceViska, cijenaKgStranica, jeEvidencijska, masaStranica, OZNAKA_ZADATKA_SPOJNIH, napraviExcelSpojnih, nazivDatotekeSpojnih } from "./spojniProfili.js";
 import * as XLSX from "xlsx";
 import { otpremniceZaObracun } from "./podlogeZaFakturu.js";
 
@@ -70,20 +70,41 @@ test("obavijest: jednom, nova tek kad višak naraste, ne dok je zadatak otvoren"
   assert.equal(trebaObavijestSpojnih({ ...p, voditeljId: null }, r), false); // nema voditelja
 });
 
-test("narudžba viška: prijedlog i preostalo", () => {
-  const p = projekt([{ id: "a", naziv: "X", masaJed: 1, kolicina: 60 }]);
+test("narudžba viška: paušal 1 kom = višak u kg, prijedlog cijene iz €/kg stranica, preostalo", () => {
+  const p = projekt([{ id: "a", naziv: "X", masaJed: 1, kolicina: 60 }]); // 60 kg, 5 % od 1.101 = 55,05 → višak 4,95 kg
   const r = izracunSpojnih(p, []);
-  const n = prijedlogNarudzbeViska(p, r, { stavkaId: "v1", danas: "2026-12-07" });
+  const glavna = { id: "g", projektId: "p1", stavke: [
+    { naziv: "Stranica Typ B3-IT (500-72)", kolicina: 4, masaJed: 182.9, cijena: 835.85 },
+    { naziv: "Stranica Typ B3-MF-IT (500-72)", kolicina: 12, masaJed: 187, cijena: 854.59 },
+    { naziv: "Pod Typ B3 (500-72)", kolicina: 22, masaJed: 213.72, cijena: 720.24 }, // pod se ne broji
+  ] };
+  const ckg = cijenaKgStranica(p, [glavna, { id: "x", projektId: "drugi", stavke: [{ naziv: "Stranica A", kolicina: 1, masaJed: 1, cijena: 99 }] }]);
+  assert.equal(Math.round(ckg * 1000) / 1000, 4.57);
+  assert.equal(cijenaKgStranica(p, []), 0);
+  const n = prijedlogNarudzbeViska(p, r, { stavkaId: "v1", danas: "2026-12-07", cijenaKg: ckg });
   assert.equal(n.spojniVisak, true);
   assert.equal(n.id, null);
-  assert.equal(n.stavke[0].jm, "kg");
-  assert.equal(n.stavke[0].kolicina, 5);
-  const nar = [{ ...n, id: "n1", broj: "B-1" }, { id: "n2", projektId: "p1", stavke: [] }];
-  const otp = [{ id: "o2", projektId: "p1", stavke: [{ narudzbaStavkaId: "v1", kolicina: 3 }] }];
-  const v = narudzbeViska(p, nar, otp);
+  assert.deepEqual([n.stavke[0].jm, n.stavke[0].kolicina, n.stavke[0].masaJed, n.stavke[0].cijena], ["kom", 1, 4.95, 22.62]);
+  assert.equal(prijedlogNarudzbeViska(p, r, { stavkaId: "v1", danas: "2026-12-07" }).stavke[0].cijena, 0);
+  const dop = prijedlogNarudzbeViska(p, r, { stavkaId: "v2", danas: "2026-12-07", cijenaKg: 4.57, vecNaruceno: 3 });
+  assert.deepEqual([dop.stavke[0].masaJed, dop.stavke[0].cijena], [1.95, 8.91]); // samo dopuna 4,95 − 3 kg
+  assert.ok(dop.napomena.includes("Dopuna"));
+  const nar = [{ ...n, id: "n1", broj: "B-1", stavke: [{ ...n.stavke[0], masaJed: 182.25, cijena: 832.89 }] }, { id: "n2", projektId: "p1", stavke: [] }, glavna];
+  let v = narudzbeViska(p, nar, []);
   assert.equal(v.length, 1);
-  assert.equal(v[0].otpremljeno, 3);
-  assert.equal(v[0].preostalo, 2);
+  assert.deepEqual([v[0].naruceno, v[0].otpremljeno, v[0].preostalo, v[0].masaKg, v[0].iznos, v[0].jm], [1, 0, 1, 182.25, 832.89, "kom"]);
+  v = narudzbeViska(p, nar, [{ id: "o2", broj: "OTP-1", projektId: "p1", stavke: [{ narudzbaStavkaId: "v1", kolicina: 1 }] }, { id: "o3", broj: "OTP-K", projektId: "p1", vrsta: "kooperant", stavke: [{ narudzbaStavkaId: "v1", kolicina: 1 }] }]);
+  assert.deepEqual([v[0].otpremljeno, v[0].preostalo, v[0].otpremnice], [1, 0, ["OTP-1"]]);
+});
+
+test("stavka otpremnice za višak: preostala količina, bez mase, opis s kg i evidencijskim otpremnicama", () => {
+  const v = { stavka: { id: "v1", naziv: "Spojni profili - dodatno (500-72)", jm: "kom" }, preostalo: 1, masaKg: 182.25 };
+  const s = stavkaOtpremniceViska(v, { idStavke: () => "s1", evidencijske: ["OTP-16-12-1/26", null] });
+  assert.deepEqual([s.id, s.narudzbaStavkaId, s.naziv, s.jm, s.kolicina, s.bezMase], ["s1", "v1", "Spojni profili - dodatno (500-72)", "kom", 1, true]);
+  assert.equal(s.masaKg, undefined);
+  assert.ok(s.opis.includes("182,25 kg"));
+  assert.ok(s.opis.includes("OTP-16-12-1/26"));
+  assert.ok(!stavkaOtpremniceViska(v, { idStavke: () => "s2" }).opis.includes("evidencijskom"));
 });
 
 test("provjera količina za otpremu", () => {
@@ -97,18 +118,13 @@ test("provjera količina za otpremu", () => {
   assert.equal(ok.odabrani.length, 1);
 });
 
-test("stavke otpremnice: evidencijska po profilu, višak jedna stavka u kg", () => {
+test("stavke evidencijske otpremnice: po profilu s masom", () => {
   const p = projekt([{ id: "a", naziv: "X", masaJed: 0.11, kolicina: 100 }, { id: "b", naziv: "Y", masaJed: 2, kolicina: 5 }]);
   const r = izracunSpojnih(p, []);
   const { odabrani } = provjeriOtpremuSpojnih(r, { a: "12", b: "2" });
   let n = 0;
   const ev = stavkeOtpremniceSpojnih(odabrani, { idStavke: () => `s${++n}` });
   assert.deepEqual(ev.map((s) => [s.spojniId, s.kolicina, s.masaKg]), [["a", 12, 1.32], ["b", 2, 4]]);
-  const vis = stavkeOtpremniceSpojnih(odabrani, { naVisak: { stavka: { id: "v1", naziv: "Spojni — višak", jm: "kg" } }, idStavke: () => "s9" });
-  assert.equal(vis.length, 1);
-  assert.equal(vis[0].kolicina, 5.3);
-  assert.equal(vis[0].narudzbaStavkaId, "v1");
-  assert.deepEqual(vis[0].spojniStavke, [{ spojniId: "a", kolicina: 12 }, { spojniId: "b", kolicina: 2 }]);
 });
 
 test("evidencijska otpremnica ne čeka fakturiranje", () => {

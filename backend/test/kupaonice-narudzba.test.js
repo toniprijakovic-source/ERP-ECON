@@ -38,7 +38,7 @@ function napraviPdf(stavke, sirina = 595, visina = 842, velicina = 7) {
 }
 const fmt = (x) => x.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // stavke: [[sifra, naziv, kol, cijena]]
-function stavkeNarudzbe({ broj = "1052609999", kod = "500-99", stavke, ukupno, firma = "boprelog.hr", preskociRb = 0 } = {}) {
+function stavkeNarudzbe({ broj = "1052609999", kod = "500-99", stavke, ukupno, firma = "boprelog.hr", preskociRb = 0, dodatno = [] } = {}) {
   const st = stavke || [["3101099001", `Pod Typ A1 (${kod})`, 4, 701.4], ["3101099002", `Pod Typ A1-GS (${kod})`, 2, 704.09], ["3102099001", `Stranica Typ A1 (${kod})`, 4, 898.46]];
   const s = [
     { s: "Dana za plac.: 60", x: 315, y: 227 }, { s: "Rok placanja: 1.3.2027.", x: 315, y: 240 }, { s: "Datum isporuke: 31.12.2026.", x: 315, y: 253 },
@@ -56,6 +56,7 @@ function stavkeNarudzbe({ broj = "1052609999", kod = "500-99", stavke, ukupno, f
   });
   s.push({ s: "Ukupno: EUR:", x: 416, y: y + 10 }, { s: fmt(ukupno ?? Math.round(zbroj * 100) / 100), x: 510, y: y + 10 });
   s.push({ s: `www.${firma}`, x: 32, y: y + 60 });
+  dodatno.forEach((tekst, i) => s.push({ s: tekst, x: 83, y: y + 25 + i * 10 }));
   return s;
 }
 
@@ -84,7 +85,7 @@ const uid = (p) => `${p}-t${++brojac}`;
   const tudji = N.procitajNarudzbuBO(await tekstPdfa(napraviPdf(stavkeNarudzbe({ firma: "nekidrugi.hr" }))));
   provjeri("narudžbenica drugog kupca → nije narudžba (preskače se)", !tudji.jeNarudzba);
   provjeri("PDF bez narudžbenice → nije narudžba", !N.procitajNarudzbuBO(await tekstPdfa(napraviPdf([{ s: "Typenaufstellung", x: 50, y: 50 }]))).jeNarudzba);
-  provjeri("pomoćne funkcije: broj, datum, grupa stavke", N.broj("2.805,60") === 2805.6 && N.broj("4") === 4 && Number.isNaN(N.broj("25,0%")) && N.datumHr("14.01.2027") === "2027-01-14" && N.grupaStavke("Stranice Typ WC1") === "komplet" && N.grupaStavke("Str Typ C2") === "komplet" && N.grupaStavke("Pod Typ B1") === "pod" && N.grupaStavke("Spojni profil") === "");
+  provjeri("pomoćne funkcije: broj, datum, grupa stavke", N.broj("2.805,60") === 2805.6 && N.broj("4") === 4 && Number.isNaN(N.broj("25,0%")) && N.datumHr("14.01.2027") === "2027-01-14" && N.grupaStavke("Stranice Typ WC1") === "komplet" && N.grupaStavke("Str Typ C2") === "komplet" && N.grupaStavke("Pod Typ B1") === "pod" && N.grupaStavke("Spojni profili - dodatno (500-72)") === "spojni" && N.grupaStavke("Transport") === "");
 
   console.log("— Izrada narudžbe (masa iz cijene)");
   const osnova = { procitano: r, kupac: kupci()[0], normativi: normativi(), narudzbe: [], nazivDatoteke: "NA1-1052609999.pdf", vrijeme: "2026-12-15T10:00:00.000Z", uid };
@@ -104,6 +105,35 @@ const uid = (p) => `${p}-t${++brojac}`;
   const bezCijene = N.izradiNarudzbu({ ...osnova, procitano: N.procitajNarudzbuBO(await tekstPdfa(napraviPdf(stavkeNarudzbe({ kod: "500-96" })))), projekt: projekti()[3], kodProjekta: "96" });
   provjeri("normativ bez €/kg za stranice → greška", bezCijene.stanje === "greska" && /stranice/.test(bezCijene.poruka), bezCijene.poruka);
   provjeri("greška čitanja → ne upisuje se", N.izradiNarudzbu({ ...osnova, procitano: losZbroj, projekt: projekti()[0], kodProjekta: "99" }).stanje === "greska");
+
+  console.log("— Narudžba viška spojnih profila (paušal 1 kom)");
+  const spojniPdf = (opt) => tekstPdfa(napraviPdf(stavkeNarudzbe({ broj: "1052600401", stavke: [["3102099006", "Spojni profili - dodatno (500-99)", 1, 832.89]], ...opt })));
+  const rs = N.procitajNarudzbuBO(await spojniPdf({ dodatno: ["182,25 kg"] }));
+  provjeri("masa iz PDF-a (\"182,25 kg\") pročitana", rs.masaKg === 182.25 && !rs.greske.length, JSON.stringify(rs));
+  provjeri("obična narudžbenica nema mase", r.masaKg === null, r.masaKg);
+  const vs = N.izradiNarudzbu({ ...osnova, procitano: rs, projekt: projekti()[0], kodProjekta: "99" });
+  const sv = vs.narudzba?.stavke?.[0] || {};
+  provjeri("upisana kao narudžba viška: spojniVisak, 1 kom, cijena iz PDF-a, masa 182,25", vs.stanje === "upisana" && vs.narudzba.spojniVisak === true && vs.narudzba.stavke.length === 1 && sv.jm === "kom" && sv.kolicina === 1 && sv.cijena === 832.89 && sv.masaJed === 182.25 && sv.nacinCijene === "rucno" && /Višak spojnih profila/.test(vs.narudzba.napomena) && /Rok plaćanja/.test(vs.narudzba.napomena) && vs.narudzba.izPdfa.masaKg === 182.25, JSON.stringify(vs));
+  const bezKg = N.izradiNarudzbu({ ...osnova, procitano: N.procitajNarudzbuBO(await spojniPdf({})), projekt: projekti()[0], kodProjekta: "99" });
+  provjeri("bez mase u PDF-u → cijena ÷ €/kg stranica (832,89 ÷ 4,57 = 182,25) + upozorenje", bezKg.stanje === "upisana" && bezKg.narudzba.stavke[0].masaJed === 182.25 && bezKg.upozorenja.some((u) => /izračunata/.test(u)), JSON.stringify(bezKg));
+  const bezKgBezCijene = N.izradiNarudzbu({ ...osnova, procitano: N.procitajNarudzbuBO(await tekstPdfa(napraviPdf(stavkeNarudzbe({ stavke: [["3102096006", "Spojni profili - dodatno (500-96)", 1, 832.89]] })))), projekt: projekti()[3], kodProjekta: "96" });
+  provjeri("bez mase u PDF-u i bez €/kg stranica → greška", bezKgBezCijene.stanje === "greska" && /masa viška/.test(bezKgBezCijene.poruka), bezKgBezCijene.poruka);
+  const mjesovita = N.izradiNarudzbu({ ...osnova, procitano: N.procitajNarudzbuBO(await tekstPdfa(napraviPdf(stavkeNarudzbe({ stavke: [["3101099001", "Pod Typ A1 (500-99)", 1, 100], ["3102099006", "Spojni profili - dodatno (500-99)", 1, 50]] })))), projekt: projekti()[0], kodProjekta: "99" });
+  provjeri("spojni + pod u istoj narudžbi → greška", mjesovita.stanje === "greska" && /istoj narudžbi/.test(mjesovita.poruka), mjesovita.poruka);
+  const dvije = N.izradiNarudzbu({ ...osnova, procitano: N.procitajNarudzbuBO(await tekstPdfa(napraviPdf(stavkeNarudzbe({ stavke: [["3102099006", "Spojni profili - dodatno (500-99)", 1, 50], ["3102099007", "Spojni profili - dodatno 2 (500-99)", 1, 60]], dodatno: ["10 kg"] })))), projekt: projekti()[0], kodProjekta: "99" });
+  provjeri("dvije stavke spojnih → greška (očekuje se jedna)", dvije.stanje === "greska" && /očekuje se jedna/.test(dvije.poruka), dvije.poruka);
+  provjeri("narudžba viška s istim brojem već postoji → ništa", N.izradiNarudzbu({ ...osnova, procitano: rs, narudzbe: [{ id: "nv", projektId: "p1", broj: "1052600401", spojniVisak: true }], projekt: projekti()[0], kodProjekta: "99" }).stanje === "postoji");
+  const masaIz = async (tekst) => N.procitajNarudzbuBO(await spojniPdf({ dodatno: tekst })).masaKg;
+  provjeri("masa: \"1.182,25 kg\" i \"1234,56 kg\" cijele; \"182.25 kg\", \"0,9 kg/m\", \"30x30x2 kg\" se ne čitaju", (await masaIz(["1.182,25 kg"])) === 1182.25 && (await masaIz(["1234,56 kg"])) === 1234.56 && (await masaIz(["182.25 kg"])) === null && (await masaIz(["Profil 0,9 kg/m"])) === null && (await masaIz(["Cijev 30x30x2 kg"])) === null && (await masaIz(["Profil 0,9 kg/m", "182,25 kg"])) === 182.25);
+  const daleko = N.izradiNarudzbu({ ...osnova, procitano: N.procitajNarudzbuBO(await spojniPdf({ dodatno: ["25 kg"] })), projekt: projekti()[0], kodProjekta: "99" });
+  provjeri("masa iz PDF-a daleko od cijene ÷ €/kg → upisuje se uz upozorenje", daleko.stanje === "upisana" && daleko.narudzba.stavke[0].masaJed === 25 && daleko.upozorenja.some((u) => /razlikuje/.test(u)), JSON.stringify(daleko.upozorenja));
+  const rucnaBezBroja = N.izradiNarudzbu({ ...osnova, procitano: rs, narudzbe: [{ id: "nv", projektId: "p1", broj: "", spojniVisak: true }], projekt: projekti()[0], kodProjekta: "99" });
+  provjeri("ručna narudžba viška bez broja u projektu → ne upisuje drugu (greška s uputom)", rucnaBezBroja.stanje === "greska" && /bez broja/.test(rucnaBezBroja.poruka), rucnaBezBroja.poruka);
+  provjeri("narudžba viška s drugim brojem (dopuna) → upisuje se", N.izradiNarudzbu({ ...osnova, procitano: rs, narudzbe: [{ id: "nv", projektId: "p1", broj: "1052600111", spojniVisak: true }], projekt: projekti()[0], kodProjekta: "99" }).stanje === "upisana");
+  const dvaKom = N.izradiNarudzbu({ ...osnova, procitano: N.procitajNarudzbuBO(await spojniPdf({ stavke: [["3102099006", "Spojni profili - dodatno (500-99)", 2, 416.45]], dodatno: ["182,25 kg"] })), projekt: projekti()[0], kodProjekta: "99" });
+  provjeri("količina ≠ 1 → upisuje se uz upozorenje", dvaKom.stanje === "upisana" && dvaKom.upozorenja.some((u) => /očekuje se 1 kom/.test(u)) && dvaKom.narudzba.stavke[0].masaJed === 91.13, JSON.stringify(dvaKom));
+  const tudjiSpojni = N.izradiNarudzbu({ ...osnova, procitano: rs, projekt: projekti()[1], kodProjekta: "98" });
+  provjeri("spojni za drugi kod projekta → greška", tudjiSpojni.stanje === "greska" && /500-99/.test(tudjiSpojni.poruka), tudjiSpojni.poruka);
 
   // ---------------------------------------------------------------- API
   console.log("— API (most)");

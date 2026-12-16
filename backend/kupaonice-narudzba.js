@@ -9,6 +9,9 @@
 //    grupa komplet; projekt bez vlastitog normativa → zadani). Cijena ostaje točno ona iz PDF-a (ručna cijena), masa na 2 decimale.
 //  • Narudžba s istim brojem (usporedba samo znamenki, "NA1 1052600343" = "1052600343") u ERP-u već postoji → ništa se ne mijenja.
 //  • Kod projekta "(500-78)" u nazivima stavki mora odgovarati projektu; kupac projekta mora biti B&O Prelog.
+//  • SPOJNI PROFILI (odluka 16.12.): narudžba s jednom stavkom "Spojni profili …" (npr. "Spojni profili - dodatno (500-72)", 1 KOM) je
+//    narudžba za VIŠAK spojnih profila iznad 5 % mase stranica → upisuje se kao narudžba viška (spojniVisak, paušal: jm kom, cijena iz PDF-a,
+//    masa = "182,25 kg" iz PDF-a, inače cijena ÷ €/kg stranica normativa). Mješavina spojnih i podova/stranica se ne upisuje.
 
 const tekst = (v, max) => String(v ?? "").replace(/[\u0000-\u001F]/g, " ").trim().slice(0, max);
 const r2 = (x) => Math.round((Number(x) || 0) * 100) / 100;
@@ -48,11 +51,15 @@ function procitajNarudzbuBO(stranice) {
   const cijeli = sviRetci.map(redakTekst).join("\n");
   const mBroj = cijeli.match(/Narud\S*nica\s+br\.?\s*:?\s*(\d{6,})/i);
   const jeBO = /boprelog|B\s*&\s*O\s+Prelog|00780302003/i.test(cijeli);
-  const rez = { jeNarudzba: !!(mBroj && jeBO), broj: mBroj ? mBroj[1] : "", datum: "", datumIsporuke: "", rokPlacanja: "", danaPlacanja: null, opis: "", stavke: [], ukupno: null, greske, upozorenja };
+  const rez = { jeNarudzba: !!(mBroj && jeBO), broj: mBroj ? mBroj[1] : "", datum: "", datumIsporuke: "", rokPlacanja: "", danaPlacanja: null, opis: "", masaKg: null, stavke: [], ukupno: null, greske, upozorenja };
   if (!rez.jeNarudzba) return rez;
 
   const vrijednost = (re) => { const m = cijeli.match(re); return m ? m[1].trim() : ""; };
   rez.datum = datumHr(vrijednost(/Prelog,\s*(\d{1,2}\.\s*\d{1,2}\.\s*\d{4})/i));
+  // masa navedena u PDF-u ("182,25 kg" — kod narudžbe viška spojnih profila), inače null
+  // (broj ne smije biti nastavak drugog broja: "1234,56 kg" ili "182.25 kg" se ne čitaju krivo kao 234,56 / 25 — tada se masa računa iz cijene)
+  const kg = broj(vrijednost(/(?<![\d.,x×])(\d{1,3}(?:\.\d{3})*,\d+|\d+(?:,\d+)?)\s*kg\b(?!\s*\/)/i));
+  rez.masaKg = Number.isFinite(kg) && kg > 0 ? kg : null;
   rez.datumIsporuke = datumHr(vrijednost(/Datum isporuke:\s*(\d{1,2}\.\s*\d{1,2}\.\s*\d{4})/i));
   rez.rokPlacanja = datumHr(vrijednost(/Rok pla\S*:\s*(\d{1,2}\.\s*\d{1,2}\.\s*\d{4})/i));
   const dana = Number(vrijednost(/Dana za pla\S*\s*:?\s*(\d{1,3})/i));
@@ -108,7 +115,7 @@ function procitajNarudzbuBO(stranice) {
 }
 
 const kodIzNaziva = (naziv) => { const m = String(naziv || "").match(/\(\s*500\s*-\s*0*(\d{1,3})\s*\)/); return m ? String(Number(m[1])) : ""; };
-const grupaStavke = (naziv) => (/^pod\b/i.test(naziv) ? "pod" : /^(stranic[ae]|str\.?)\s/i.test(naziv) ? "komplet" : "");
+const grupaStavke = (naziv) => (/^pod\b/i.test(naziv) ? "pod" : /^(stranic[ae]|str\.?)\s/i.test(naziv) ? "komplet" : /^spojni\s+profil/i.test(naziv) ? "spojni" : "");
 const jeBOPrelog = (kupac) => /b\s*&\s*o\s+prelog/i.test(String(kupac?.naziv || ""));
 
 // Od pročitanog PDF-a do zapisa narudžbe. Vraća { stanje: "upisana" | "postoji" | "greska", poruka, narudzba?, upozorenja }.
@@ -128,6 +135,8 @@ function izradiNarudzbu({ procitano, projekt, kupac, normativi, narudzbe, kodPro
   const normativ = (projekt.id && normativi?.poProjektima?.[projekt.id]) || normativi;
   const cijenaKg = (g) => Number((normativ?.grupe || []).find((x) => x.kljuc === g)?.cijenaKg) || 0;
   const nepoznate = procitano.stavke.filter((s) => !grupaStavke(s.naziv));
+  const spojne = procitano.stavke.filter((s) => grupaStavke(s.naziv) === "spojni");
+  if (spojne.length && !nepoznate.length) return narudzbaViskaSpojnih({ procitano, projekt, spojne, cijenaKgStranica: cijenaKg("komplet"), narudzbe, nazivDatoteke, vrijeme, uid, upozorenja });
   if (nepoznate.length) return { stanje: "greska", poruka: `Narudžba ${procitano.broj} nije upisana: stavka ${nepoznate.map((s) => `"${s.naziv}"`).join(", ")} nije ni pod ni stranica — upišite narudžbu ručno.`, upozorenja };
   const bezCijeneKg = [...new Set(procitano.stavke.map((s) => grupaStavke(s.naziv)).filter((g) => !(cijenaKg(g) > 0)))];
   if (bezCijeneKg.length) return { stanje: "greska", poruka: `Narudžba ${procitano.broj} nije upisana: normativ projekta nema €/kg za ${bezCijeneKg.map((g) => (g === "pod" ? "pod" : "stranice (komplet)")).join(" i ")}.`, upozorenja };
@@ -136,11 +145,7 @@ function izradiNarudzbu({ procitano, projekt, kupac, normativi, narudzbe, kodPro
     const g = grupaStavke(s.naziv);
     return { id: uid("nst"), sifra: s.sifra, naziv: s.naziv, jm: "Stk", kolicina: s.kolicina, masaJed: r2(s.cijena / cijenaKg(g)), nacinCijene: "rucno", cijenaKg: 0, cijena: s.cijena, bezMase: false };
   });
-  const dijelovi = [
-    procitano.datumIsporuke ? `Datum isporuke ${procitano.datumIsporuke.split("-").reverse().join(".")}.` : "",
-    procitano.rokPlacanja ? `Rok plaćanja ${procitano.rokPlacanja.split("-").reverse().join(".")}.${procitano.danaPlacanja ? ` (${procitano.danaPlacanja} dana)` : ""}` : "",
-    procitano.opis ? `Kupac: ${procitano.opis}` : "",
-  ].filter(Boolean);
+  const dijelovi = dijeloviNapomene(procitano);
   const narudzba = {
     id: uid("nar"), projektId: projekt.id, kupacId: projekt.kupacId, broj: procitano.broj, datum: procitano.datum,
     napomena: tekst(dijelovi.join(" · "), 300), bv: "", lieferanschrift: "",
@@ -152,6 +157,42 @@ function izradiNarudzbu({ procitano, projekt, kupac, normativi, narudzbe, kodPro
   return {
     stanje: "upisana",
     poruka: `Narudžba ${procitano.broj} upisana: ${stavke.length} stavki, ${kom} kom, ${procitano.ukupno.toLocaleString("hr-HR", { minimumFractionDigits: 2 })} €, ≈${kg.toLocaleString("hr-HR")} kg (masa = cijena ÷ €/kg normativa).`,
+    narudzba, upozorenja,
+  };
+}
+
+// "Datum isporuke … · Rok plaćanja … (60 dana) · Kupac: …" — dijelovi napomene narudžbe iz PDF-a.
+function dijeloviNapomene(procitano) {
+  return [
+    procitano.datumIsporuke ? `Datum isporuke ${procitano.datumIsporuke.split("-").reverse().join(".")}.` : "",
+    procitano.rokPlacanja ? `Rok plaćanja ${procitano.rokPlacanja.split("-").reverse().join(".")}.${procitano.danaPlacanja ? ` (${procitano.danaPlacanja} dana)` : ""}` : "",
+    procitano.opis ? `Kupac: ${procitano.opis}` : "",
+  ].filter(Boolean);
+}
+
+// Narudžba viška spojnih profila (paušal, vidi zaglavlje): točno jedna stavka "Spojni profili …", samo uz podove/stranice ne.
+function narudzbaViskaSpojnih({ procitano, projekt, spojne, cijenaKgStranica, narudzbe, nazivDatoteke, vrijeme, uid, upozorenja }) {
+  if (spojne.length !== procitano.stavke.length) return { stanje: "greska", poruka: `Narudžba ${procitano.broj} nije upisana: spojni profili su u istoj narudžbi s podovima/stranicama — upišite narudžbu ručno.`, upozorenja };
+  if (spojne.length !== 1) return { stanje: "greska", poruka: `Narudžba ${procitano.broj} nije upisana: ${spojne.length} stavke spojnih profila (očekuje se jedna, paušal za višak) — upišite narudžbu ručno.`, upozorenja };
+  const s = spojne[0];
+  // Ručno upisana narudžba viška bez broja → most ne zna je li to ista narudžba; ne upisuje drugu (da se višak ne fakturira dvaput).
+  const bezBroja = (narudzbe || []).find((n) => n.projektId === projekt.id && n.spojniVisak && !samoZnamenke(n.broj));
+  if (bezBroja) return { stanje: "greska", poruka: `Narudžba ${procitano.broj} nije upisana: projekt već ima narudžbu za višak spojnih profila bez broja — upišite joj broj ${procitano.broj} (ako je to ista narudžba).`, upozorenja };
+  if (s.kolicina !== 1) upozorenja.push(`Količina viška spojnih profila je ${s.kolicina} (očekuje se 1 kom paušal) — provjerite narudžbu.`);
+  const izCijene = cijenaKgStranica > 0 ? r2((s.kolicina * s.cijena) / cijenaKgStranica) : 0;
+  const kg = procitano.masaKg > 0 ? procitano.masaKg : izCijene;
+  if (procitano.masaKg > 0 && izCijene > 0 && Math.abs(procitano.masaKg - izCijene) > 0.1 * izCijene) upozorenja.push(`Masa iz PDF-a (${procitano.masaKg.toLocaleString("hr-HR")} kg) jako se razlikuje od mase iz cijene i €/kg stranica (${izCijene.toLocaleString("hr-HR")} kg) — provjerite narudžbu.`);
+  if (!(kg > 0)) return { stanje: "greska", poruka: `Narudžba ${procitano.broj} nije upisana: masa viška spojnih profila (kg) nije navedena u PDF-u, a normativ projekta nema €/kg stranica.`, upozorenja };
+  if (!(procitano.masaKg > 0)) upozorenja.push(`Masa viška nije navedena u PDF-u — izračunata iz cijene i €/kg stranica normativa (${kg.toLocaleString("hr-HR")} kg).`);
+  const narudzba = {
+    id: uid("nar"), projektId: projekt.id, kupacId: projekt.kupacId, broj: procitano.broj, datum: procitano.datum, spojniVisak: true,
+    napomena: tekst([`Višak spojnih profila iznad 5 % mase stranica — ${kg.toLocaleString("hr-HR")} kg.`, ...dijeloviNapomene(procitano)].join(" · "), 300), bv: "", lieferanschrift: "",
+    stavke: [{ id: uid("nst"), sifra: s.sifra, naziv: s.naziv, jm: "kom", kolicina: s.kolicina, masaJed: r2(kg / s.kolicina), nacinCijene: "rucno", cijenaKg: 0, cijena: s.cijena, bezMase: false }],
+    izPdfa: { datoteka: tekst(nazivDatoteke, 200), vrijeme, ukupno: procitano.ukupno, datumIsporuke: procitano.datumIsporuke || "", rokPlacanja: procitano.rokPlacanja || "", masaKg: kg },
+  };
+  return {
+    stanje: "upisana",
+    poruka: `Narudžba ${procitano.broj} upisana kao narudžba za višak spojnih profila: ${s.kolicina} kom, ${procitano.ukupno.toLocaleString("hr-HR", { minimumFractionDigits: 2 })} €, ${kg.toLocaleString("hr-HR")} kg (otpremnica i fakturiranje: kartica Spojni → Otpremnica za višak).`,
     narudzba, upozorenja,
   };
 }

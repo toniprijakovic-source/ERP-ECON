@@ -8,7 +8,9 @@ const zaokruzi = (n) => Math.round((Number(n) || 0) * 10) / 10;
 
 // Težina jedne stavke otpremnice (0 = nepoznata): masa upisana na stavci (masaKg); masa iz narudžbe kupca (masaJed × količina);
 // za kupaonice po normativu (stavka ima isporukaIds) masa iz projekta: masaJed stavke Pod/Stranica × količina na otpremnici.
+// Stavka bez mase (bezMase — npr. paušal viška spojnih profila, čija je masa na evidencijskoj otpremnici) uvijek 0 i ne traži masu.
 export function tezinaStavkeOtpremnice(s, otpremnica, { narudzbe = [], projekti = [] } = {}) {
+  if (s?.bezMase) return 0;
   const narudzba = narudzbe.find((n) => n.id === otpremnica.narudzbaId);
   const projekt = projekti.find((p) => p.id === otpremnica.projektId);
   const kolicina = Number(s.kolicina) || 0;
@@ -32,6 +34,7 @@ export function tezinaStavkeOtpremnice(s, otpremnica, { narudzbe = [], projekti 
 export function tezinaOtpremnice(otpremnica, izvori = {}) {
   let ukupno = 0, nedostaje = 0;
   (otpremnica.stavke || []).forEach((s) => {
+    if (s?.bezMase) return;
     const t = tezinaStavkeOtpremnice(s, otpremnica, izvori);
     if (t > 0) ukupno += t; else nedostaje += 1;
   });

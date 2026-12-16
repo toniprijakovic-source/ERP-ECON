@@ -1,8 +1,10 @@
 // Spojni profili tipskih projekata (kupaonice po normativu) — kartica "Spojni" u detalju projekta.
 // Spojni profili naručuju se posebno i otpremaju na EVIDENCIJSKOJ otpremnici (vrsta "evidencijska"): ne fakturira se, ne ulazi u
 // podloge za fakturu ni u vrijednost isporuka. Uključeni su u cijenu stranica do PRAG_SPOJNIH (5 %) mase stranica projekta; iznad toga
-// voditelj projekta dobiva zadatak, a kupac šalje novu narudžbu za višak (narudžba kupca s oznakom spojniVisak). Višak se otprema
-// običnom otpremnicom na tu narudžbu (jedna stavka u kg; spojniStavke pamte koji su profili otišli) i fakturira kroz podlogu.
+// voditelj projekta dobiva zadatak, a kupac šalje novu narudžbu za višak (narudžba kupca s oznakom spojniVisak).
+// Višak je PAUŠAL (odluka 16.12.2026., kao narudžba B&O): jedna stavka "1 kom" = višak u kg (masaJed) po ugovorenoj cijeni. Profili fizički
+// idu evidencijskom otpremnicom (svi, i oni iznad 5 %), a višak se fakturira posebnom otpremnicom "1 kom" na narudžbu viška (bez mase —
+// masa je već na evidencijskoj otpremnici, da se u statistici ne broji dvaput) → podloga → račun.
 // Čiste funkcije — testirano u spojniProfili.test.js.
 //   projekt.spojniProfili  = [{ id, naziv, masaJed (kg/kom), kolicina (kom) }]
 //   projekt.spojniObavijest = { visakKg, postotak, datum } — višak u trenutku zadnje obavijesti voditelju (nova tek kad višak naraste)
@@ -81,23 +83,53 @@ export function patchObavijestiSpojnih(projekt, rez, { id, mojId, sada, danas })
   };
 }
 
+// €/kg stranica iz glavne narudžbe kupca (stavke "Stranica …" s masom i cijenom): Σ cijena × kom ÷ Σ masa × kom. 0 ako se ne može izračunati.
+// Služi samo za prijedlog cijene viška — pravu cijenu upisuje korisnik prema narudžbi kupca.
+export function cijenaKgStranica(projekt, narudzbe = []) {
+  let eur = 0, kg = 0;
+  (narudzbe || []).filter((n) => n.projektId === projekt?.id && !n.spojniVisak).flatMap((n) => n.stavke || [])
+    .filter((s) => /^(stranic[ae]|str\.?)\s/i.test(String(s.naziv || "").trim()) && broj(s.masaJed) > 0 && broj(s.cijena) > 0)
+    .forEach((s) => { eur += broj(s.cijena) * broj(s.kolicina); kg += broj(s.masaJed) * broj(s.kolicina); });
+  return kg > 0 ? eur / kg : 0;
+}
+
 // Prijedlog narudžbe kupca za višak (otvara se u obrascu narudžbe; broj i cijenu upisuje korisnik kad kupac pošalje narudžbu).
-export function prijedlogNarudzbeViska(projekt, rez, { stavkaId, danas }) {
+// Paušal: 1 kom, masa/kom = višak u kg; cijena = višak × €/kg stranica (prijedlog, provjeriti prema narudžbi kupca).
+// vecNaruceno = kg koje postojeće narudžbe viška već pokrivaju → prijedlog je samo DOPUNA (višak − već naručeno).
+export function prijedlogNarudzbeViska(projekt, rez, { stavkaId, danas, cijenaKg = 0, vecNaruceno = 0 }) {
+  const kg = zaokruzi(Math.max(0, rez.visakKg - (Number(vecNaruceno) || 0)), 2);
+  const dopuna = Number(vecNaruceno) > 0 ? ` Dopuna — postojeće narudžbe viška pokrivaju ${zaokruzi(vecNaruceno, 2).toLocaleString("hr-HR")} kg od ${zaokruzi(rez.visakKg, 2).toLocaleString("hr-HR")} kg.` : "";
   return {
     id: null, projektId: projekt.id, kupacId: projekt.kupacId || "", broj: "", datum: danas, spojniVisak: true,
-    napomena: `Višak spojnih profila iznad 5 % mase stranica (${fmtPost(rez.postotak)} %).`,
-    stavke: [{ id: stavkaId, sifra: "", naziv: "Spojni profili — višak iznad 5 % mase stranica", jm: "kg", kolicina: zaokruzi(rez.visakKg, 1), masaJed: 1, nacinCijene: "rucno", cijenaKg: 0, cijena: 0 }],
+    napomena: `Višak spojnih profila iznad 5 % mase stranica (${fmtPost(rez.postotak)} %) — ${kg.toLocaleString("hr-HR")} kg.${dopuna}`,
+    stavke: [{ id: stavkaId, sifra: "", naziv: "Spojni profili - dodatno", jm: "kom", kolicina: 1, masaJed: kg, nacinCijene: "rucno", cijenaKg: 0, cijena: cijenaKg > 0 ? zaokruzi(kg * cijenaKg, 2) : 0, bezMase: false }],
   };
 }
 
-// Narudžbe viška projekta i koliko je kg na njih već otpremljeno.
+// Narudžbe viška projekta: naručeno / otpremljeno / preostalo u jedinici stavke (kom), masa viška (kg) i iznos.
+// Otpremljeno = stavke otpremnica (ne kooperantskih) vezane uz stavku narudžbe viška.
 export function narudzbeViska(projekt, narudzbe = [], otpremnice = []) {
   return (narudzbe || []).filter((n) => n.projektId === projekt?.id && n.spojniVisak).map((n) => {
     const stavka = (n.stavke || [])[0] || null;
-    const otpremljeno = (otpremnice || []).filter((o) => o.projektId === projekt.id && o.vrsta !== "kooperant")
-      .flatMap((o) => o.stavke || []).filter((st) => stavka && st.narudzbaStavkaId === stavka.id).reduce((s, st) => s + broj(st.kolicina), 0);
-    return { narudzba: n, stavka, naruceno: broj(stavka?.kolicina), otpremljeno, preostalo: broj(stavka?.kolicina) - otpremljeno };
+    const otp = (otpremnice || []).filter((o) => o.projektId === projekt.id && o.vrsta !== "kooperant" && (o.stavke || []).some((st) => stavka && st.narudzbaStavkaId === stavka.id));
+    const otpremljeno = otp.flatMap((o) => o.stavke || []).filter((st) => st.narudzbaStavkaId === stavka.id).reduce((s, st) => s + broj(st.kolicina), 0);
+    const naruceno = broj(stavka?.kolicina);
+    const kgPoJedinici = String(stavka?.jm || "").toLowerCase() === "kg" ? 1 : broj(stavka?.masaJed);
+    return {
+      narudzba: n, stavka, jm: stavka?.jm || "kom", naruceno, otpremljeno, preostalo: zaokruzi(naruceno - otpremljeno),
+      masaKg: zaokruzi(kgPoJedinici * naruceno, 2), iznos: zaokruzi(broj(stavka?.cijena) * naruceno, 2), otpremnice: otp.map((o) => o.broj),
+    };
   });
+}
+
+// Stavka otpremnice za višak (paušal): preostala količina stavke narudžbe viška, BEZ MASE (bezMase — profili i njihova masa su na
+// evidencijskoj otpremnici), opis s kilogramima i brojevima evidencijskih otpremnica spojnih profila.
+export function stavkaOtpremniceViska(v, { idStavke, evidencijske = [] }) {
+  const ev = evidencijske.filter(Boolean);
+  return {
+    id: idStavke(), narudzbaStavkaId: v.stavka.id, naziv: v.stavka.naziv, jm: v.stavka.jm || "kom", kolicina: v.preostalo, bezMase: true,
+    opis: `Višak spojnih profila iznad 5 % mase stranica: ${v.masaKg.toLocaleString("hr-HR", { maximumFractionDigits: 2 })} kg.${ev.length ? ` Profili isporučeni evidencijskom otpremnicom ${ev.join(", ")}.` : ""}`,
+  };
 }
 
 // Provjera količina za otpremu: cijeli broj > 0, ne više od ostatka. kolicine = { [spojniId]: "12" }. Vraća { odabrani, greske }.
@@ -115,18 +147,9 @@ export function provjeriOtpremuSpojnih(rez, kolicine) {
   return { odabrani, greske };
 }
 
-// Stavke otpremnice: evidencijska = po jedan redak po profilu (spojniId, masaKg za CMR/statistiku);
-// na narudžbu viška = jedan redak u kg (cijena iz narudžbe u podlozi), profili u opisu i u spojniStavke.
-export function stavkeOtpremniceSpojnih(odabrani, { naVisak = null, idStavke }) {
-  if (!naVisak) {
-    return odabrani.map(({ r, komada }) => ({ id: idStavke(), spojniId: r.id, naziv: r.naziv, jm: "kom", kolicina: komada, masaKg: zaokruzi(r.masaJed * komada) }));
-  }
-  const kg = zaokruzi(odabrani.reduce((s, { r, komada }) => s + r.masaJed * komada, 0), 1);
-  return [{
-    id: idStavke(), narudzbaStavkaId: naVisak.stavka.id, naziv: naVisak.stavka.naziv, jm: naVisak.stavka.jm || "kg", kolicina: kg, masaKg: kg,
-    opis: odabrani.map(({ r, komada }) => `${r.naziv} × ${komada}`).join(", "),
-    spojniStavke: odabrani.map(({ r, komada }) => ({ spojniId: r.id, kolicina: komada })),
-  }];
+// Stavke evidencijske otpremnice spojnih profila: po jedan redak po profilu (spojniId, masaKg za CMR/statistiku).
+export function stavkeOtpremniceSpojnih(odabrani, { idStavke }) {
+  return odabrani.map(({ r, komada }) => ({ id: idStavke(), spojniId: r.id, naziv: r.naziv, jm: "kom", kolicina: komada, masaKg: zaokruzi(r.masaJed * komada) }));
 }
 
 // ---------- Izvoz u Excel (gumb "Izvoz u Excel" u kartici Spojni) ----------
