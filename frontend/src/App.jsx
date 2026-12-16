@@ -2327,7 +2327,7 @@ function useKarticaIzIzbornika(modul, tab, setTab, dopustene) {
 // (koji ključevi se smiju čitati/mijenjati) živi na backendu — vidi KARTICE_MODULA u server.js.
 const KARTICE_MODULA = {
   dashboard: { kartice: [{ key: "pregled", naziv: "Pregled" }] },
-  direktor: { kartice: [{ key: "pregled", naziv: "Pregled" }, { key: "server", naziv: "Stanje servera" }] },
+  direktor: { kartice: [{ key: "pregled", naziv: "Pregled" }, { key: "server", naziv: "Stanje sustava" }] },
   skladiste: { kartice: [{ key: "zalihe", naziv: "Zalihe" }, { key: "katalog", naziv: "Katalog profila i limova" }, { key: "kvaliteta", naziv: "Kvaliteta materijala" }, { key: "izdatnice", naziv: "Izdatnice" }, { key: "potrosnja", naziv: "Potrošnja po radniku" }] },
   transporti: { kartice: [{ key: "upiti", naziv: "Upiti za transport" }, { key: "narudzbe", naziv: "Narudžbe za transport" }] },
   kontrola: { kartice: [{ key: "maticna", naziv: "Matična knjiga" }, { key: "ugradeni", naziv: "Ugrađeni materijal" }, { key: "nesukladnosti", naziv: "Nesukladnosti" }] },
@@ -2404,7 +2404,7 @@ const KIOSK_PROVJERA_VERZIJE_MS = 33 * 60 * 1000;
 // Tipka "Potrošni materijal" na zaslonu za evidenciju radnog vremena (?kiosk=1) za sada je skrivena — potrošni materijal se bilježi na posebnom zaslonu
 // (?kiosk=potrosni). Postavi na true da se tipka vrati.
 const KIOSK_TIPKA_POTROSNI = false;
-// Oznaka ovog uređaja (nasumična, trajno u pregledniku) — kiosk je šalje uz svaki ping, pa poslužitelj zna koji je kiosk živ (Pregled poslovanja → Stanje servera → Kiosk zasloni).
+// Oznaka ovog uređaja (nasumična, trajno u pregledniku) — kiosk je šalje uz svaki ping, pa poslužitelj zna koji je kiosk živ (Pregled poslovanja → Stanje sustava → Kiosk zasloni).
 const idUredajaKioska = () => {
   try {
     let v = localStorage.getItem("erp_kiosk_uredaj");
@@ -3891,7 +3891,7 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
 }
 
 /* ============================== STANJE SERVERA ============================== */
-// Direktorski pregled → Stanje servera: most na serveru ECON-R550, sigurnosne kopije, mjesečna probna obnova, slobodan prostor, red zadataka mosta,
+// Pregled poslovanja → Stanje sustava: most na serveru ECON-R550, sigurnosne kopije, mjesečna probna obnova, slobodan prostor, red zadataka mosta,
 // automatski upisane mape projekata i tko prima upozorenja. Podaci: GET /api/server/stanje (backend/most-veza.js), osvježava se svakih 30 s.
 // Upozorenja (backend/stanje-servera.js) postaju zadatak u zvoncu odabrane osobe i sama se zatvaraju kad problem nestane.
 const prijeKoliko = (iso, sada) => {

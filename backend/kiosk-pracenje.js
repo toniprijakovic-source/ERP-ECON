@@ -63,8 +63,8 @@ function registrirajPracenjeKioska(app, d) {
     zabiljezi(req).catch(() => {});
   });
 
-  // ---------------- Pregled za prijavljene (Pregled poslovanja → Stanje servera; ranije kartica Evidencija rada) ----------------
-  // Ovlast ima pozicija s pristupom kartici Stanje servera (modul direktor) ili kartici Evidencija rada; izmjene (naziv,
+  // ---------------- Pregled za prijavljene (Pregled poslovanja → Stanje sustava; ranije kartica Evidencija rada) ----------------
+  // Ovlast ima pozicija s pristupom kartici Stanje sustava (modul direktor) ili kartici Evidencija rada; izmjene (naziv,
   // uklanjanje) traže izmjene na toj kartici.
   const ovlast = async (req, res, izmjene) => {
     const pozicija = await ucitajPozicijuZaposlenika(req.zaposlenikId);

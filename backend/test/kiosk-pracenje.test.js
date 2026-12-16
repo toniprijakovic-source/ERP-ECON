@@ -84,11 +84,11 @@ const pauza = (ms) => new Promise((r) => setTimeout(r, ms));
   r = await h("GET", "/api/kiosk/uredaji");
   provjeri("  bez prijave → 401", r.s === 401, r.s);
   r = await h("GET", "/api/kiosk/uredaji", undefined, S1);
-  provjeri("  Pregled poslovanja → Stanje servera smije čitati popis", r.s === 200 && Array.isArray(r.j?.uredaji), r.s);
+  provjeri("  Pregled poslovanja → Stanje sustava smije čitati popis", r.s === 200 && Array.isArray(r.j?.uredaji), r.s);
   r = await h("PUT", "/api/kiosk/uredaji/kiosk-ulaz-1/naziv", { naziv: "Ulaz" }, S2);
-  provjeri("  Stanje servera bez izmjena → 403 na preimenovanje", r.s === 403, r.s);
+  provjeri("  Stanje sustava bez izmjena → 403 na preimenovanje", r.s === 403, r.s);
   r = await h("PUT", "/api/kiosk/uredaji/kiosk-ulaz-1/naziv", { naziv: "Ulaz" }, S1);
-  provjeri("  Stanje servera s izmjenama smije preimenovati", r.s === 200, r.s);
+  provjeri("  Stanje sustava s izmjenama smije preimenovati", r.s === 200, r.s);
 
   console.log("\n— Preimenovanje i uklanjanje");
   r = await h("PUT", "/api/kiosk/uredaji/kiosk-ulaz-1/naziv", { naziv: "Ulaz — portirnica" }, E2);
