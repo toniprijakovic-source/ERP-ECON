@@ -47,7 +47,7 @@ try {
 
   // Izrada računa s tako spremljenim kumulativom daje iznos iz PDF-a kupcu
   const ishod = await izradi(procitajKonplast(xmlTekst), { prodavatelj: okolina.postavke.prodavatelj, eAdresa: "platzhalter@example.com", referenca: "", sifra: "RN 777-1", kumulativ: spremljeno });
-  provjeri(ishod.sazetak.zaPlatiti === 104692, "Račun 107/1/8 s tim kumulativom: za platiti 104.692,00");
+  provjeri(ishod.sazetak.restZuZahlen === 104692, "Račun 107/1/8 s tim kumulativom: Rest zu zahlen 104.692,00");
 
   const r2 = await spremiKumulativ({ ...z, kumulativ: { ...obrazac, pozicija: "Nova pozicija" } }, okolina);
   const kopije = fs.readdirSync(path.dirname(datoteka)).filter((n) => n.startsWith("kumulativ.json.bak-"));

@@ -29,12 +29,32 @@ export const MAPE_DOKUMENATA = {
   // A3 plan proizvodnje kupaonica (ERP: Proizvodnja → Isporuke kupaonica): aktualni plan stoji u korijenu mape termina, a stariji
   // planovi (original kupca i A3) most premješta u =OUT= (lib/kupaonice.js → premjestiStarijePlanove).
   planKupaonica: "Econ_{godina}_Projekti/RN 180 - termini isporuke",
+  // A-Konto Rechnung (avansni račun N/1/3) iz ERP-a — ista mapa u kojoj su dosad bili Word avansni računi (Econ_9-1-3_170-332_2026_RzP).
+  predujam: "Econ_{godina}_Fakture/ECON_Fakture-RzP_{godina}/PREDUJAM",
 };
 const NAZIV = /^[^\\/:*?"<>|\u0000-\u001F]{1,140}\.pdf$/i;
 const REZERVIRANA = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 const jePdf = (b) => Buffer.isBuffer(b) && b.length > 8 && b.subarray(0, 5).toString("latin1") === "%PDF-";
 const uGodinu = (s, godina) => String(s).split("{godina}").join(String(godina));
 const unutar = (roditelj, dijete) => { const r = path.relative(roditelj, dijete); return !r || (!r.startsWith("..") && !path.isAbsolute(r)); };
+
+// Putanja mape dokumenta (oznaka iz MAPE_DOKUMENATA, godina, mjesec za mape po mjesecu) — bez stvaranja; { korijenGodine, odrediste }.
+// Koriste je spremanje (ovdje) i čitanje mape PREDUJAM (lib/avansi-konplast.js).
+export function mapaDokumenta(oznaka, godina, okolina, mjesec = "") {
+  if (!Number.isInteger(godina) || godina < 2020 || godina > 2100) throw new Greska(`Neispravna godina: ${String(godina).slice(0, 10)}`);
+  const mape = { ...MAPE_DOKUMENATA, ...(okolina.postavke?.mapeDokumenata || {}) };
+  const rel = Object.prototype.hasOwnProperty.call(mape, oznaka) ? mape[oznaka] : null;
+  if (!rel) throw new Greska(`Nepoznata mapa dokumenta: ${String(oznaka).slice(0, 40)}`);
+  mjesec = String(mjesec ?? "");
+  if (rel.includes("{mjesec}") && !/^(0[1-9]|1[0-2])$/.test(mjesec)) throw new Greska(`Neispravan mjesec: ${mjesec.slice(0, 10)}`);
+  const relGodine = uGodinu(rel, godina).split("{mjesec}").join(mjesec);
+  const korijenGodine = okolina.probno
+    ? path.join(okolina.probnoIzlaz, "dokumenti", String(godina))
+    : path.normalize(uGodinu(okolina.korijenDokumenata || okolina.postavke?.korijenDokumenata || ZADANI_KORIJEN_DOKUMENATA, godina));
+  const odrediste = path.join(korijenGodine, ...relGodine.split(/[\\/]+/).filter(Boolean));
+  if (!unutar(korijenGodine, odrediste)) throw new Greska("Odredišna mapa nije unutar mape godine.");
+  return { korijenGodine, odrediste };
+}
 
 // d = { mapa, godina, naziv, nacin } iz ERP-a. Vraća { status: "spremljeno" | "postoji", putanja }.
 export function spremiDokument(d, bajtovi, okolina) {
@@ -43,19 +63,8 @@ export function spremiDokument(d, bajtovi, okolina) {
   if (!NAZIV.test(naziv) || naziv !== naziv.trim() || naziv.includes("..") || REZERVIRANA.test(naziv)) throw new Greska(`Neispravan naziv datoteke: ${naziv.slice(0, 80)}`);
   const godina = Number(d?.godina);
   if (!Number.isInteger(godina) || godina < 2020 || godina > 2100) throw new Greska(`Neispravna godina: ${String(d?.godina).slice(0, 10)}`);
-  const mape = { ...MAPE_DOKUMENATA, ...(okolina.postavke?.mapeDokumenata || {}) };
-  const rel = Object.prototype.hasOwnProperty.call(mape, d?.mapa) ? mape[d.mapa] : null;
-  if (!rel) throw new Greska(`Nepoznata mapa dokumenta: ${String(d?.mapa).slice(0, 40)}`);
-  const mjesec = String(d?.mjesec ?? "");
-  if (rel.includes("{mjesec}") && !/^(0[1-9]|1[0-2])$/.test(mjesec)) throw new Greska(`Neispravan mjesec: ${mjesec.slice(0, 10)}`);
-  const relGodine = uGodinu(rel, godina).split("{mjesec}").join(mjesec);
-
-  const korijenGodine = okolina.probno
-    ? path.join(okolina.probnoIzlaz, "dokumenti", String(godina))
-    : path.normalize(uGodinu(okolina.korijenDokumenata || okolina.postavke?.korijenDokumenata || ZADANI_KORIJEN_DOKUMENATA, godina));
+  const { korijenGodine, odrediste } = mapaDokumenta(d?.mapa, godina, okolina, d?.mjesec ?? "");
   if (!okolina.probno && !fs.existsSync(korijenGodine)) throw new Greska(`Mapa godine ne postoji: ${korijenGodine} (je li Z: spojen?)`);
-  const odrediste = path.join(korijenGodine, ...relGodine.split(/[\\/]+/).filter(Boolean));
-  if (!unutar(korijenGodine, odrediste)) throw new Greska("Odredišna mapa nije unutar mape godine.");
   fs.mkdirSync(odrediste, { recursive: true });
 
   const osnova = naziv.slice(0, -4);

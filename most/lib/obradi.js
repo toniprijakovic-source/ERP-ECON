@@ -8,7 +8,8 @@ import { validirajXml } from "./validator.js";
 import { napraviPrikazPdf } from "./prikaz.js";
 import { provjeriKumulativ } from "./kumulativ.js";
 import { nadjiAnlagen } from "./anlagen.js";
-import { rechnungIzvozaZaXRechnung } from "./izvoz.js";
+import { rechnungIzvozaZaXRechnung, mapaRacunaProjekta } from "./izvoz.js";
+import { racunIzErpa, usporediSKonplastom } from "./akonto-erp.js";
 
 // Broj računa kako ga korisnik upiše: "133-1-8" (kao u nazivu datoteke / mape Anlagen) ili "133 / 1 / 8" znači isto što i Konplastov "133/1/8".
 export const normalizirajBroj = (broj) => String(broj || "").trim().replace(/\s*[-/]\s*/g, "/");
@@ -17,13 +18,13 @@ export const normalizirajBroj = (broj) => String(broj || "").trim().replace(/\s*
 // <korijen Konplasta>\<godina>\Dokumenti_IFA\<vrsta>\<redni broj, 6 znamenki>\*.xml, ove i prošle godine; XML mora nositi baš taj broj.
 // Vrste: IP = avansni račun (A-Konto), IFB i IFZ = obični računi (iste mape čita i lib/izlazni-racuni.js).
 const VRSTE_KONPLASTA = [["IP", "avansni račun"], ["IFZ", "račun"], ["IFB", "račun"]];
-function nadjiUKonplastu(broj, okolina) {
+export function nadjiUKonplastu(broj, okolina, { vrste = VRSTE_KONPLASTA.map((v) => v[0]), godine = null } = {}) {
   const korijen = okolina.korijenKonplasta;
   const m = /^(\d{1,6})\//.exec(broj);
   if (!korijen || !m) return null;
   const godina = new Date().getFullYear();
-  for (const god of [godina, godina - 1]) {
-    for (const [vrsta, opis] of VRSTE_KONPLASTA) {
+  for (const god of godine || [godina, godina - 1]) {
+    for (const [vrsta, opis] of VRSTE_KONPLASTA.filter(([v]) => vrste.includes(v))) {
       const dir = path.join(korijen, String(god), "Dokumenti_IFA", vrsta, m[1].padStart(6, "0"));
       let datoteke = [];
       try { datoteke = fs.readdirSync(dir).filter((x) => /\.xml$/i.test(x)); } catch { continue; }
@@ -59,25 +60,62 @@ function nizDoRacuna(cfg, broj) {
 
 export async function obradi(zadatak, okolina) {
   const poruke = [];
-  const mapaProjekta = nadjiMapuProjekta(okolina.korijen, zadatak.sifra, zadatak.mapa);
-  const mapeRacuna = nadjiMapeRacuna(mapaProjekta, okolina.postavke.mapeRacuna || ["Fakture"]);
-  const racuni = nadjiRacune(mapeRacuna);
-  // Zadani broj računa koji nije u mapi računa projekta (A-Konto ili običan račun čiji XML nije kopiran) traži se u Konplastu;
-  // rezultat ide u mapu računa projekta. "133-1-8" i "133/1/8" su isti broj.
   const trazeni = normalizirajBroj(zadatak.racunBroj);
-  let odabran = trazeni ? racuni.find((r) => normalizirajBroj(r.broj) === trazeni) : racuni[0];
-  if (!odabran && trazeni) {
-    const k = nadjiUKonplastu(trazeni, okolina);
-    if (k) {
-      const mapaRacuna = mapeRacuna[0] || path.join(mapaProjekta, (okolina.postavke.mapeRacuna || ["Fakture"])[0]);
-      odabran = { ...k, mapaRacuna, izKonplasta: true };
+  // Obračun iz ERP-a za zadani broj dohvaća se odmah: ako je to avans s brojem N/1/3 iz ERP-a (racunErp, varijanta B od 16.12.2026.),
+  // XRechnung se slaže iz podataka avansa i ne traži se Konplastov XML (vidi lib/akonto-erp.js).
+  let obracunRano = null, greskaRano = "", dohvacenRano = false;
+  if (trazeni && okolina.dohvatiObracun) {
+    try { obracunRano = await okolina.dohvatiObracun(zadatak.sifra, trazeni); dohvacenRano = true; } catch (e) { greskaRano = e.message; }
+  }
+  // Avansni broj (N/1/3) bez odgovora ERP-a ne smije se tiho napraviti iz Konplasta (drugi PDF i podaci, bez usporedbe) — ponovi kasnije.
+  if (greskaRano && /^\d{1,6}\/1\/3$/.test(trazeni)) throw new Greska(`Obračun iz ERP-a nije dohvaćen (${greskaRano}) — avansni račun ${trazeni} radi se iz podataka ERP-a; pokušajte ponovno za minutu.`);
+  let akontoErp = obracunRano?.racunErp || null;
+  // Stariji avansi (izdani u Konplastu prije 16.12.2026., PDF u Wordu): ako ERP-u nedostaju podaci ili A-Konto PDF, a račun je u Konplastu (IP),
+  // XRechnung se radi kao dosad iz Konplasta. Bez IP-a ostaje greška s uputom što dopuniti u ERP-u.
+  if (akontoErp) {
+    const imaPdf = (obracunRano?.prilozi || []).some((p) => p.vrsta === "akonto" && p.bajtovi?.length);
+    const fali = [...(akontoErp.nedostaje || []), ...(imaPdf ? [] : ["A-Konto PDF (Obračun projekta → Spremi i PDF)"])];
+    if (fali.length && nadjiUKonplastu(trazeni, okolina, { vrste: ["IP"] })) {
+      poruke.push(`ERP-u za A-Konto ${trazeni} nedostaje: ${fali.join("; ")} — XRechnung se radi kao dosad iz Konplasta (avansni račun IP).`);
+      akontoErp = null;
     }
   }
-  if (!odabran && !racuni.length && !trazeni) throw new Greska(`U mapama računa nema XML računa (Konplast izvoz): ${mapeRacuna.map((m) => path.basename(m)).join(", ")}`);
-  if (!odabran) throw new Greska(`Račun ${trazeni} nije pronađen ni u mapama računa (${mapeRacuna.map((m) => path.basename(m)).join(", ") || "nema ih"}) ni u Konplastu (avansni i obični računi ove i prošle godine).`);
-  poruke.push(`Račun: ${odabran.broj} od ${odabran.datum} (${odabran.izKonplasta ? `Konplast, ${odabran.opis}` : path.relative(mapaProjekta, odabran.putanja)})`);
 
-  const racun = procitajKonplast(fs.readFileSync(odabran.putanja, "utf8"));
+  let mapaProjekta, mapeRacuna, odabran, racun;
+  if (akontoErp) {
+    racun = racunIzErpa(akontoErp);
+    // Mapa računa projekta ("Fakture" / "07 Fakture" / "Rechnungen"); ako je nema, stvara se — tamo idu XRechnung i kumulativ.json.
+    const m = mapaRacunaProjekta(okolina, zadatak, { stvori: true });
+    mapaProjekta = m.mapaProjekta;
+    let ostale = [];
+    try { ostale = nadjiMapeRacuna(mapaProjekta, okolina.postavke.mapeRacuna || ["Fakture"]); } catch { /* samo nova mapa */ }
+    mapeRacuna = [m.mapaRacuna, ...ostale.filter((x) => x !== m.mapaRacuna)];
+    odabran = { broj: racun.broj, datum: racun.datum, mapaRacuna: m.mapaRacuna, izErpa: true };
+    poruke.push(`Račun: A-Konto ${racun.broj} od ${racun.datum} (iz ERP-a — avans u Obračunu projekta; Konplast se ne čeka)`);
+    // Je li kolegica već upisala isti avansni račun u Konplast (IP, godina računa) — samo usporedba, XRechnung je iz ERP-a.
+    const god = Number(String(racun.datum).slice(0, 4)) || new Date().getFullYear();
+    let ip = null;
+    try { const k = nadjiUKonplastu(trazeni, okolina, { vrste: ["IP"], godine: [god] }); if (k) ip = procitajKonplast(fs.readFileSync(k.putanja, "utf8")); } catch { ip = null; }
+    poruke.push(...usporediSKonplastom(racun, ip));
+  } else {
+    mapaProjekta = nadjiMapuProjekta(okolina.korijen, zadatak.sifra, zadatak.mapa);
+    mapeRacuna = nadjiMapeRacuna(mapaProjekta, okolina.postavke.mapeRacuna || ["Fakture"]);
+    const racuni = nadjiRacune(mapeRacuna);
+    // Zadani broj računa koji nije u mapi računa projekta (A-Konto ili običan račun čiji XML nije kopiran) traži se u Konplastu;
+    // rezultat ide u mapu računa projekta. "133-1-8" i "133/1/8" su isti broj.
+    odabran = trazeni ? racuni.find((r) => normalizirajBroj(r.broj) === trazeni) : racuni[0];
+    if (!odabran && trazeni) {
+      const k = nadjiUKonplastu(trazeni, okolina);
+      if (k) {
+        const mapaRacuna = mapeRacuna[0] || path.join(mapaProjekta, (okolina.postavke.mapeRacuna || ["Fakture"])[0]);
+        odabran = { ...k, mapaRacuna, izKonplasta: true };
+      }
+    }
+    if (!odabran && !racuni.length && !trazeni) throw new Greska(`U mapama računa nema XML računa (Konplast izvoz): ${mapeRacuna.map((m) => path.basename(m)).join(", ")}`);
+    if (!odabran) throw new Greska(`Račun ${trazeni} nije pronađen ni u mapama računa (${mapeRacuna.map((m) => path.basename(m)).join(", ") || "nema ih"}) ni u Konplastu (avansni i obični računi ove i prošle godine).`);
+    poruke.push(`Račun: ${odabran.broj} od ${odabran.datum} (${odabran.izKonplasta ? `Konplast, ${odabran.opis}` : path.relative(mapaProjekta, odabran.putanja)})`);
+    racun = procitajKonplast(fs.readFileSync(odabran.putanja, "utf8"));
+  }
   const jeAkonto = racun.tip === "386";
   const kum = ucitajKumulativ([odabran.mapaRacuna, ...mapeRacuna.filter((m) => m !== odabran.mapaRacuna)].filter((m) => fs.existsSync(m)), zadatak.sifra, okolina);
 
@@ -85,11 +123,17 @@ export async function obradi(zadatak, okolina) {
   // nema ili ERP nije dostupan, XRechnung se izrađuje kao dosad, bez tih priloga.
   let obracun = null;
   if (okolina.dohvatiObracun) {
+    const isti = normalizirajBroj(racun.broj) === trazeni; // već dohvaćen na početku (isti broj) — ne dohvaća se ponovno
     try {
-      obracun = await okolina.dohvatiObracun(zadatak.sifra, racun.broj);
+      if (isti && greskaRano) throw new Error(greskaRano);
+      obracun = isti && dohvacenRano ? obracunRano : await okolina.dohvatiObracun(zadatak.sifra, racun.broj);
       if (!obracun) poruke.push(`U obračunu ERP-a nema fakturiranog lista s računom ${racun.broj} — XRechnung je bez Aufmaß/Abrechnung priloga.`);
     } catch (e) { poruke.push(`Obračun iz ERP-a nije dohvaćen (${e.message}) — XRechnung je bez Aufmaß/Abrechnung priloga.`); }
   }
+  if (akontoErp && !(obracun?.prilozi || []).some((p) => p.vrsta === "akonto" && p.bajtovi?.length)) {
+    throw new Greska(`A-Konto ${racun.broj}: u ERP-u još nema A-Konto PDF-a — u Obračunu projekta kliknite „Spremi i PDF” pa ponovno pokrenite XRechnung.`);
+  }
+  if (akontoErp?.bisJetzt > 0) poruke.push(`Napomena: na A-Konto PDF-u je „Bis jetzt fakturiert” ${akontoErp.bisJetzt.toLocaleString("hr-HR", { minimumFractionDigits: 2 })} € (raniji avansi projekta), a XRechnung nosi iznos ovog avansa (${akontoErp.iznos.toLocaleString("hr-HR", { minimumFractionDigits: 2 })} €) — provjerite da kupac plaća isto.`);
   // A-Konto ne ide kroz kumulativ (nema odbitka); nakon valjanog XRechnunga upisuje se u kumulativ.json kao avans (vidi dolje).
   // Bez kumulativ.json uz račune vrijedi kumulativ iz ERP obračuna (avansi i prijašnji računi; novi projekti i Fakture-IZVOZ) — ništa se ne zapisuje.
   const kumErp = !kum && !jeAkonto && obracun?.kumulativ?.racuni ? obracun.kumulativ : null;
@@ -134,7 +178,7 @@ export async function obradi(zadatak, okolina) {
     const val = await validirajXml({ java: okolina.java, jar: okolina.jar, konfig: okolina.konfig, xmlPutanja: xmlPrivremeni, izlaz: path.join(privremena, "izvjestaj") });
     if (val.pogreska) poruke.push(`Službena provjera nije provedena: ${val.pogreska}`);
 
-    const mapaIzlaza = odabran.izKonplasta ? odabran.mapaRacuna : path.dirname(odabran.putanja); // Konplast se nikad ne piše
+    const mapaIzlaza = odabran.izKonplasta || odabran.izErpa ? odabran.mapaRacuna : path.dirname(odabran.putanja); // Konplast se nikad ne piše
     const izlaznaMapa = okolina.probno
       ? path.join(okolina.probnoIzlaz, zadatak.sifra.replace(/\s+/g, "-"), path.basename(mapaIzlaza))
       : path.join(mapaIzlaza, "XRechnung");
@@ -151,7 +195,10 @@ export async function obradi(zadatak, okolina) {
 
     // A-Konto: nakon valjanog XRechnunga avans se upisuje u kumulativ.json (avans + zapis "aconto"), da kasniji Abschlag računi odbijaju
     // avans razmjerno. Ako kumulativa nema, napravi se iz obračuna ERP-a (ugovorena vrijednost); postojeći se prije izmjene kopira u .bak.
-    if (valjan && ishod.akonto && !okolina.probno) {
+    // Avans iz ERP-a (izErpa): kasniji Abschlag računi ga odbijaju iz ERP obračuna (kumulativZaMost), pa se kumulativ.json NE stvara —
+    // dopunjuje se samo postojeći (stari projekti koji još rade s kumulativ.json), da ne bi bila dva izvora kumulativa.
+    if (valjan && ishod.akonto && !okolina.probno && odabran.izErpa && !kum?.datoteka) poruke.push(`A-Konto ${ishod.akonto.broj} je u ERP obračunu — kasniji Abschlag računi odbijaju ga iz ERP-a (kumulativ.json se ne stvara).`);
+    if (valjan && ishod.akonto && !okolina.probno && (!odabran.izErpa || kum?.datoteka)) {
       try {
         const a = ishod.akonto;
         const datoteka = kum?.datoteka || path.join(odabran.mapaRacuna, "kumulativ.json");

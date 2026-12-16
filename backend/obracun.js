@@ -11,10 +11,12 @@
 //  • prilozi lista (tablica obracun_prilozi): potpisana potvrda Aufmaßa (PDF/JPG/PNG) i Aufmaß-/Abrechnungsblatt zamrznut pri fakturiranju;
 //    most ih uz broj narudžbe kupca (Auftrags-Nr. iz zaglavlja) dodaje u XRechnung tog računa (GET /api/most/obracun/racun)
 //  • uz odbijene račune poslužitelj javlja jesu li u Konplastu već stornirani (izlazni_racuni) — dok nisu, zarada ih broji kao prihod
-//  • avansi (vorauszahlungen, A-Konto Rechnung): iznos (prijedlog % ugovora ili ručno), broj avansnog računa iz Konplasta (IP, npr. 9/1/3);
-//    njemački A-Konto PDF je prilog "akonto" (list_id = id avansa), a most ga za taj broj računa uzima u XRechnung (Vorauszahlungsrechnung)
+//  • avansi (vorauszahlungen, A-Konto Rechnung): iznos (prijedlog % ugovora ili ručno), broj avansnog računa N/1/3 — od 16.12.2026. ga daje ERP
+//    (sljedeći po redu, akonto.js), a kolegica isti broj upisuje u Konplast; njemački A-Konto PDF je prilog "akonto" (list_id = id avansa), most
+//    iz podataka avansa odmah radi XRechnung (Vorauszahlungsrechnung 386, racunErp) i uspoređuje ga s Konplastom kad se tamo pojavi
 const crypto = require("crypto");
 const { vezaStorna } = require("./izlazni-racuni");
+const AK = require("./akonto");
 const greska = (status, poruka) => Object.assign(new Error(poruka), { httpStatus: status });
 const tekst = (v, max) => String(v ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").trim().slice(0, max);
 const ID = /^[A-Za-z0-9_-]{1,60}$/;
@@ -180,6 +182,10 @@ const SQL = {
   obrisiPrilog: "DELETE FROM obracun_prilozi WHERE id = $1 AND projekt_id = $2",
   unosPriloga: "INSERT INTO obracun_prilozi (id, projekt_id, list_id, vrsta, naziv, mime, velicina, sadrzaj, dodano, dodao) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now(), $9)",
   // Izlazni računi (izlazni-racuni.js) za provjeru storna odbijenih računa: odobrenja (storno, OKI) i sami odbijeni računi.
+  sviObracuni: "SELECT projekt_id, podaci, verzija FROM obracun_projekta",
+  stanjeKonplasta: "SELECT vrijednost FROM most_stanje WHERE kljuc = $1",
+  spremiStanjeKonplasta: `INSERT INTO most_stanje (kljuc, vrijednost, azurirano) VALUES ($1, $2::jsonb, now())
+     ON CONFLICT (kljuc) DO UPDATE SET vrijednost = EXCLUDED.vrijednost, azurirano = now()`,
   zaStorno: "SELECT vrsta, podaci->>'broj' AS broj, podaci->'napomene' AS napomene, podaci->'vezaRacun' AS veza, podaci->'iznosi'->>'neto' AS neto FROM izlazni_racuni WHERE vrsta = 'odobrenje' OR podaci->>'broj' = ANY($1::text[])",
 };
 
@@ -279,12 +285,31 @@ function registrirajObracun(app, d) {
   const imeZaposlenika = async (zid) => { const z = ((await ucitajKljuc("zaposlenici")) || []).find((x) => x.id === zid); return z ? `${z.ime || ""} ${z.prezime || ""}`.trim() : ""; };
   const odgovor = (r) => (r ? { podaci: r.podaci, verzija: r.verzija, izmijenjeno: r.izmijenjeno, izmijenio: r.izmijenio } : { podaci: null, verzija: 0, izmijenjeno: null, izmijenio: "" });
   const prilozi = async (projektId) => (await pool.query(SQL.prilozi, [projektId])).rows.map((p) => ({ id: p.id, listId: p.list_id, vrsta: p.vrsta, naziv: p.naziv, mime: p.mime, velicina: Number(p.velicina) || 0, dodano: p.dodano, dodao: p.dodao }));
-  // Odgovor aplikaciji: obračun + prilozi listova + stanje storna odbijenih računa.
+  const danasHr = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zagreb" });
+  // Što most javlja o Konplastu (IP) i mapi PREDUJAM (akonto.js); bez tablice / podatka → null.
+  const stanjeKonplasta = async () => { try { return (await pool.query(SQL.stanjeKonplasta, ["avansiKonplast"])).rows[0]?.vrijednost || null; } catch { return null; } };
+  const kupacProjekta = async (p) => (p?.kupacId ? ((await ucitajKljuc("kupci")) || []).find((k) => k.id === p.kupacId) || null : null);
+  // Odgovor aplikaciji: obračun + prilozi listova + stanje storna odbijenih računa + avansi u Konplastu (usporedba s ERP-om).
   const puniOdgovor = async (projektId) => {
     const o = odgovor((await pool.query(SQL.jedan, [projektId])).rows[0]);
-    return { ...o, prilozi: await prilozi(projektId), odbijeni: await stanjeOdbijenih(pool, o.podaci) };
+    let akontoKonplast = {};
+    if ((o.podaci?.vorauszahlungen || []).some((v) => AK.redniBrojAkonta(v.racunBroj))) {
+      const p = ((await ucitajKljuc("projekti")) || []).find((x) => x.id === projektId);
+      const danas = danasHr();
+      akontoKonplast = AK.usporedbeObracuna(o.podaci, await stanjeKonplasta(), { kupac: await kupacProjekta(p), sifra: p?.sifra || "", godina: Number(danas.slice(0, 4)), danas });
+    }
+    return { ...o, prilozi: await prilozi(projektId), odbijeni: await stanjeOdbijenih(pool, o.podaci), akontoKonplast };
   };
-  const danasHr = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zagreb" });
+
+  // Sljedeći slobodni broj avansnog računa: GET ?godina=2026&avans=<id avansa koji se uređuje> → { prijedlog: "10/1/3", n, izvori: { erp, konplast, z }, … }.
+  app.get("/api/obracun/akonto/sljedeci", autentikacija, obradi(async (req, res) => {
+    if (!(await dozvole(req)).citljivo.has("projekti")) throw greska(403, "Vaša pozicija nema pristup projektima.");
+    const tekuca = Number(danasHr().slice(0, 4));
+    const godina = /^\d{4}$/.test(String(req.query.godina || "")) ? Number(req.query.godina) : tekuca;
+    const avans = ID.test(String(req.query.avans || "")) ? String(req.query.avans) : null;
+    const obracuni = (await pool.query(SQL.sviObracuni)).rows.map((x) => ({ projektId: x.projekt_id, podaci: x.podaci }));
+    res.json(AK.sljedeciBrojAkonta({ obracuni, stanje: await stanjeKonplasta(), godina, bezAvansa: avans }));
+  }));
 
   app.get("/api/obracun/projekt/:id", autentikacija, obradi(async (req, res) => {
     if (!(await dozvole(req)).citljivo.has("projekti")) throw greska(403, "Vaša pozicija nema pristup projektima.");
@@ -299,6 +324,13 @@ function registrirajObracun(app, d) {
     const novi = ocistiObracun(req.body?.podaci);
     const verzija = Math.floor(broj(req.body?.verzija, 0, 1e9));
     const ime = await imeZaposlenika(req.zaposlenikId);
+    // Broj avansnog računa (N/1/3) smije imati samo jedan avans u godini — ni na drugom projektu (ERP daje brojeve, akonto.js).
+    if (novi.vorauszahlungen.some((v) => v.racunBroj)) {
+      const [svi, projekti] = await Promise.all([pool.query(SQL.sviObracuni).then((r) => r.rows.map((x) => ({ projektId: x.projekt_id, podaci: x.podaci }))), ucitajKljuc("projekti")]);
+      const stari = svi.find((x) => x.projektId === req.params.id)?.podaci?.vorauszahlungen || [];
+      const dup = AK.duplikatAkonta({ projektId: req.params.id, avansi: novi.vorauszahlungen, obracuni: svi, projekti: projekti || [], stari, godina: Number(danasHr().slice(0, 4)) });
+      if (dup) throw greska(400, dup); // 400, ne 409 — 409 aplikacija čita kao "netko je u međuvremenu spremio" i učitava novo stanje
+    }
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -348,7 +380,7 @@ function registrirajObracun(app, d) {
     const ob = (await pool.query(SQL.jedan, [req.params.id])).rows[0]?.podaci;
     const list = vrsta === "akonto" ? (ob?.vorauszahlungen || []).find((v) => v.id === listId) : (ob?.listovi || []).find((l) => l.id === listId);
     if (!list) throw greska(404, vrsta === "akonto" ? "Avans ne postoji — najprije ga spremite." : "Obračunski list ne postoji — najprije ga spremite.");
-    if (vrsta === "akonto" && !list.racunBroj) throw greska(409, "A-Konto Rechnung se sprema tek kad avans ima broj računa iz Konplasta.");
+    if (vrsta === "akonto" && !list.racunBroj) throw greska(409, "A-Konto Rechnung se sprema tek kad avans ima broj računa (N/1/3).");
     if (["aufmass", "abrechnung"].includes(vrsta) && list.status !== "fakturirano") throw greska(409, "Aufmaß i Abrechnungsblatt spremaju se samo za fakturirani list.");
     const nastavak = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png" }[mime];
     const naziv = (tekst(req.query.naziv, 160).replace(/[\\/:*?"<>|]+/g, "-") || `${vrsta}-${list.rb}`).replace(/\.(pdf|jpe?g|png)$/i, "") + `.${nastavak}`;
@@ -396,14 +428,20 @@ function registrirajObracun(app, d) {
       const sifra = tekst(req.query.sifra, 60), broj = brojRacuna(req.query.broj);
       const p = ((await ucitajKljuc("projekti")) || []).find((x) => String(x.sifra || "").trim() === sifra);
       if (!p || !broj) return res.json({ nadjeno: false });
-      const ob = (await pool.query(SQL.jedan, [p.id])).rows[0]?.podaci;
+      const red = (await pool.query(SQL.jedan, [p.id])).rows[0];
+      const ob = red?.podaci;
       const auftragsNr = auftragsNrObracuna(ob);
       const gesamtauftrag = ugovorNeto(ob);
       // Avansni račun (A-Konto): broj iz Konplasta na avansu u obračunu → njemački A-Konto PDF i podaci avansa.
-      const avans = (ob?.vorauszahlungen || []).find((v) => v.racunBroj && brojRacuna(v.racunBroj) === broj);
+      // "10-1-3" i "10/1/3" su isti broj (most šalje normalizirani, korisnik može upisati bilo koji).
+      const avans = (ob?.vorauszahlungen || []).find((v) => v.racunBroj && (brojRacuna(v.racunBroj) === broj || AK.normalizirajBrojAkonta(v.racunBroj) === AK.normalizirajBrojAkonta(broj)));
       if (avans) {
         const pr = (await pool.query(SQL.priloziLista, [p.id, avans.id])).rows.filter((x) => x.vrsta === "akonto").map((x) => ({ id: x.id, vrsta: x.vrsta, naziv: x.naziv, mime: x.mime }));
-        return res.json({ nadjeno: true, auftragsNr, gesamtauftrag: gesamtauftrag || avans.osnovica || 0, list: {}, vorauszahlung: { opis: avans.opis, postotak: avans.postotak, osnovica: avans.osnovica, iznos: avans.iznos }, prilozi: pr });
+        // racunErp: sve što most treba za XRechnung bez Konplasta (kupac, tvrtka, IBAN, iznos, datumi); kontakt = tko je zadnji spremio obračun.
+        const racunErp = AK.redniBrojAkonta(avans.racunBroj)
+          ? AK.racunErpAvansa({ avans, ob, projekt: p, kupac: await kupacProjekta(p), tvrtka: (await ucitajKljuc("postavkeTvrtke")) || {}, kontakt: red?.izmijenio || "" })
+          : null;
+        return res.json({ nadjeno: true, auftragsNr, gesamtauftrag: gesamtauftrag || avans.osnovica || 0, list: {}, vorauszahlung: { opis: avans.opis, postotak: avans.postotak, osnovica: avans.osnovica, iznos: avans.iznos }, prilozi: pr, ...(racunErp ? { racunErp } : {}) });
       }
       const list = (ob?.listovi || []).find((l) => l.status === "fakturirano" && brojRacuna(l.racunBroj) === broj);
       if (!list) return res.json({ nadjeno: false });
@@ -411,6 +449,12 @@ function registrirajObracun(app, d) {
       const prilozi = (await pool.query(SQL.priloziLista, [p.id, list.id])).rows.sort((a, b) => redoslijed[a.vrsta] - redoslijed[b.vrsta]).map((x) => ({ id: x.id, vrsta: x.vrsta, naziv: x.naziv, mime: x.mime }));
       // kumulativ: avansi i prijašnji računi iz ERP obračuna — most ga koristi kad uz račune nema kumulativ.json (novi projekti, Fakture-IZVOZ).
       res.json({ nadjeno: true, auftragsNr, gesamtauftrag, list: { rb: list.rb, konacni: !!list.konacni, datumPotvrde: list.datumPotvrde || "", potvrdio: list.potvrdio || "" }, prilozi, kumulativ: kumulativZaMost(ob, broj) });
+    }));
+    // Avansni računi u Konplastu (IP) i datoteke u mapi PREDUJAM (most/lib/avansi-konplast.js, svake 2 minute kad se nešto promijeni).
+    app.post("/api/most/avansi-konplast", mostAutentikacija, obradi(async (req, res) => {
+      const stanje = AK.ocistiStanjeKonplasta(req.body, new Date().toISOString(), await stanjeKonplasta());
+      await pool.query(SQL.spremiStanjeKonplasta, ["avansiKonplast", JSON.stringify(stanje)]);
+      res.json({ ok: true, godina: Object.keys(stanje.godine) });
     }));
     app.get("/api/most/obracun/prilog/:pid", mostAutentikacija, obradi(async (req, res) => {
       const p = (await pool.query(SQL.prilog, [String(req.params.pid || "")])).rows[0];

@@ -3,7 +3,8 @@
 // obračuna, jedna stavka "… - Vorauszahlung" (Menge = postotak, E-Preis = ugovorena vrijednost, Gesamt = avans), Summe 1, Bis jetzt fakturiert,
 // Summe 2, USt 0 (oslobođeno, isporuka u EU), Gesamt zu zahlen, napomena o oslobođenju i pravni podaci tvrtke u podnožju.
 // Korekcija 16.12.2026. (kao avansni račun u Konplastu): "Datum und Uhrzeit" (datum i vrijeme izdavanja), bez Lieferdatuma, Zahlungsziel = datum
-// izdavanja (kao DueDate u Konplastu → isti u XRechnungu), uputa za uplatu (IBAN/SWIFT) lijevo uz iznose, tekst oslobođenja PDV-a na dnu stranice.
+// izdavanja (kao DueDate u Konplastu → isti u XRechnungu). Dorada 16.12.: ispod iznosa uputa za uplatu (IBAN/SWIFT), pa nakon dva prazna retka tekst
+// oslobođenja PDV-a — jedno ispod drugog, ista veličina slova kao ostatak računa.
 // Podatke priprema App.jsx (obracunSituacija.js → noviAvans, prijasnjiAvansi); ovdje je samo izgled.
 import { ucitajPdfMake } from "./pdfNabave.js";
 
@@ -36,14 +37,13 @@ export function definicijaPdfAkonto(podaci) {
   const red = (oznaka, vrijednost, jako) => [{ text: oznaka, alignment: "right", italics: true, bold: jako }, { text: vrijednost, alignment: "right", italics: true, bold: jako }];
   return {
     pageSize: "A4",
-    pageMargins: [48, 40, 48, 128],
+    pageMargins: [48, 40, 48, 80],
     defaultStyle: { font: "Roboto", fontSize: 9.5, color: "#000" },
     info: { title: `A-Konto Rechnung ${a.racunBroj || "Entwurf"}${podaci.projekt?.sifra ? ` ${podaci.projekt.sifra}` : ""}`, author: t.naziv || "" },
     ...(nacrt ? { watermark: { text: "ENTWURF", color: "#C8C8C8", opacity: 0.35, bold: true } } : {}),
     footer: (stranica, ukupno) => ({
       margin: [48, 6, 48, 0], fontSize: 6.8, color: "#333",
       stack: [
-        { fontSize: 7.5, color: "#000", margin: [0, 0, 0, 14], stack: TEKST_OSLOBODJENJA.map((x) => ({ text: x })) },
         { columns: [{ text: podaci.izradio ? `Durch: ${podaci.izradio}` : "", fontSize: 9 }, { text: t.uprava ? `Direktor: ${t.uprava}` : "", fontSize: 9, alignment: "right" }] },
         { canvas: [{ type: "line", x1: 0, y1: 3, x2: 499, y2: 3, lineWidth: 0.6 }], margin: [0, 0, 0, 3] },
         { columns: [
@@ -113,20 +113,23 @@ export function definicijaPdfAkonto(podaci) {
       {
         margin: [0, 10, 0, 0],
         columns: [
-          {
-            width: "*",
-            margin: [0, 52, 10, 0],
-            stack: [
-              { text: "Bitte überweisen Sie den Betrag auf unser Konto:" },
-              ...(t.iban ? [{ text: `IBAN: ${t.iban}` }] : []),
-              ...(t.swift ? [{ text: `SWIFT: ${t.swift}` }] : []),
-            ],
-          },
+          { width: "*", text: "" },
           {
             width: 230,
             table: { widths: ["*", 80], body: [red("Summe 1(€)=", de(summe1)), red("Bis jetzt fakturiert (€)=", de(bisJetzt)), red("Summe 2(€)=", de(summe2)), red("25 % USt =", de(0)), red("Gesamt zu zahlen (€)=", de(summe2), true)] },
             layout: { hLineWidth: (i, node) => (i === 2 || i === 4 ? 0.7 : i === node.table.body.length - 1 ? 1.2 : 0), vLineWidth: () => 0, paddingTop: () => 1.5, paddingBottom: () => 1.5 },
           },
+        ],
+      },
+      // Uputa za uplatu, dva prazna retka, oslobođenje PDV-a — sve jedno ispod drugog, ista veličina slova (zadanih 9,5).
+      {
+        margin: [0, 30, 0, 0],
+        stack: [
+          { text: "Bitte überweisen Sie den Betrag auf unser Konto:" },
+          ...(t.iban ? [{ text: `IBAN: ${t.iban}` }] : []),
+          ...(t.swift ? [{ text: `SWIFT: ${t.swift}` }] : []),
+          { text: " " }, { text: " " },
+          ...TEKST_OSLOBODJENJA.map((x) => ({ text: x })),
         ],
       },
       ...(a.napomena ? [{ text: a.napomena, margin: [0, 16, 0, 0] }] : []),

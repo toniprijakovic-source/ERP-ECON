@@ -38,7 +38,7 @@ import { razlikaGodisnjeg, primijeniRazlikuGodisnjeg } from "./godisnjiPatch";
 import { stavkeBezMase, prijedlogMase, provjeriPorezniBroj } from "./kvalitetaPodataka";
 import { DANA_ZA_PODSJETNIK, RAZLOZI_ODBIJANJA, danaCekanja, cekajuOdgovor, sNovimStatusom, zadnjiBrojUsluge } from "./ponudeStatus";
 import { narudzbePoStavkama, narudzbeOtpremnice, narudzbePodloge, brojeviNarudzbi } from "./narudzbeOtpremnice";
-import { TRZISTA, zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, blobUBase64 } from "./dokumentiZ";
+import { TRZISTA, zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, blobUBase64, nacinAkontoNaZ } from "./dokumentiZ";
 import { kodOdredista, odredisteIzKoda, izracunajDijelove, preostaloStavke as preostaloStavkeRacuna, greskeRaspodjele, raspodjelaCijeloNa, predloziRaspodjelu, zbrojPoOdredistu, troskoviRacunaProjekta, opciRnIzExcela } from "./ulazniRacuni";
 import { rasporediIzlazne, zaradaProjekta, izlazniRacuniTekst } from "./izlazniRacuni";
 import { materijalZaZaradu, procjenaZaZaradu, predloziIzPrimki, razlikeOdPrimki, primkeSProjektom } from "./konplastPrimke";
@@ -20251,6 +20251,8 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
   const [listOtvoren, setListOtvoren] = useState(null); // { list, novi }
   const [statusOtvoren, setStatusOtvoren] = useState(null); // list
   const [avansOtvoren, setAvansOtvoren] = useState(null); // avans (A-Konto) za uređivanje
+  const [stanjeZAkonta, setStanjeZAkonta] = useState({}); // A-Konto PDF u Z:\…\PREDUJAM po id-u avansa (backend/dokumenti-z.js)
+  const osvjeziZAkonta = () => ucitajStanjeZ("akonto").then((st) => { if (st) setStanjeZAkonta(st); });
   const ucitaj = async () => {
     try {
       const r = await obracunApi("GET", projekt.id);
@@ -20258,7 +20260,7 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
       setStanje(r.podaci); setGreska("");
     } catch (e) { setGreska(e.message || "Obračun se nije mogao učitati."); }
   };
-  useEffect(() => { ucitaj(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [projekt.id]);
+  useEffect(() => { ucitaj(); osvjeziZAkonta(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [projekt.id]);
   const podaci = stanje?.podaci || null;
   const sazetak = useMemo(() => (podaci ? sazetakObracuna(podaci) : null), [podaci]);
   const listovi = useMemo(() => (podaci ? sortiraniListovi(podaci) : []), [podaci]);
@@ -20324,7 +20326,11 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
     avans: { ...avans, postotak: avans.rucno ? postotakAvansa(avans) : avans.postotak }, bisJetzt: prijasnjiAvansi(dok, avans), kupac: kupac || {}, zaglavlje: dok.zaglavlje,
     projekt, tvrtka: db.postavkeTvrtke || {}, logo: await ucitajLogoZaPdf(), izradio: imeIzradio,
   });
-  // Izdan avans (s brojem iz Konplasta): njemački A-Konto PDF sprema se uz obračun — most ga stavlja u XRechnung tog računa.
+  // A-Konto PDF u Z:\…\ECON_Fakture-RzP_<g>\PREDUJAM (Econ_10-1-3_170-330_2026_RzP.pdf); izmjena ide kao _rev1, _rev2…
+  const spremiAkontoNaZ = async (dok, avans, revizija) => {
+    await spremiDokumentNaZ({ vrsta: "akonto", id: avans.id, broj: avans.racunBroj, izradiPdf: () => pdfAkontoBajtovi(dok, avans), showToast, revizija, poSpremanju: () => { osvjeziZAkonta(); setTimeout(osvjeziZAkonta, 15000); } });
+  };
+  // Izdan avans (s brojem N/1/3): njemački A-Konto PDF sprema se uz obračun — most ga stavlja u XRechnung tog računa.
   const spremiAkontoPrilog = async (dok, avans) => {
     if (!String(avans.racunBroj || "").trim()) return;
     try { await posaljiPrilog(avans.id, "akonto", nazivPdfAkonto(avans, projekt), await pdfAkontoBajtovi(dok, avans)); } catch (e) { showToast(`A-Konto Rechnung nije spremljen uz obračun: ${e.message || e}`, 9000); }
@@ -20350,7 +20356,10 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
   // Odbijeni račun koji u Konplastu još nije storniran i dalje je prihod u zaradi projekta (izlazni računi iz Konplasta).
   const upozorenjaStorna = listovi.flatMap((l) => (l.odbijeniRacuni || []).filter((o) => odbijeni[o.broj]?.uErpu && !odbijeni[o.broj]?.storniran)
     .map((o) => `Račun ${o.broj} je odbijen, a u Konplastu još nije ${odbijeni[o.broj].djelomicno ? "potpuno " : ""}storniran — zarada projekta ga i dalje broji kao prihod. Stornirajte ga u Konplastu.`));
-  const svaUpozorenja = [...sazetak.upozorenja.map((u) => u.tekst), ...upozorenjaStorna];
+  // Avans u Konplastu (most javlja IP svake 2 minute): razlika iznosa, datuma, kupca ili projekta je upozorenje.
+  const akontoKonplast = stanje?.akontoKonplast || {};
+  const upozorenjaAkonta = (podaci.vorauszahlungen || []).filter((v) => akontoKonplast[v.id]?.status === "razlika").map((v) => akontoKonplast[v.id].poruka);
+  const svaUpozorenja = [...sazetak.upozorenja.map((u) => u.tekst), ...upozorenjaStorna, ...upozorenjaAkonta];
   const avansi = [...(podaci.vorauszahlungen || [])].sort((a, b) => (Number(a.rb) || 0) - (Number(b.rb) || 0));
   const avansUkupno = zbrojAvansa(podaci);
   const zadnjiFaktList = sazetak.zadnjiFakt;
@@ -20380,7 +20389,7 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
           <div>
             <strong className="f-display" style={{ fontSize: 14 }}>Avans (A-Konto Rechnung)</strong>
-            <div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Avansni račun izdaje se u Konplastu; ovdje upišite njegov broj — ERP izradi njemački A-Konto Rechnung, a XRechnung se radi u Financije → XRechnung. Avans se odbija razmjerno na obračunskim listovima.</div>
+            <div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Broj avansnog računa daje ERP (sljedeći po redu, N/1/3). „Spremi i PDF” izradi njemački A-Konto Rechnung i spremi ga u <span className="f-mono">Fakture\ECON_Fakture-RzP\PREDUJAM</span> na Z:; XRechnung se radi odmah u Financije → Fakture-IZVOZ (A-Konto). Isti broj, iznos i datum upišite u Konplast — ERP ih uspoređuje. Avans se odbija razmjerno na obračunskim listovima.</div>
           </div>
           {mozeMijenjati && <Btn size="sm" variant="primary" icon={Plus} disabled={sprema} onClick={() => setAvansOtvoren(noviAvans(podaci, todayISO(), `${((podaci.zaglavlje || []).find((z) => /gewerk/i.test(z.oznaka || "")) || {}).tekst || "Leistung"} - Vorauszahlung`))}>Novi avans</Btn>}
         </div>
@@ -20391,7 +20400,14 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
               <tbody>
                 {avansi.map((v) => (
                   <tr key={v.id}>
-                    <td className="f-mono">{v.racunBroj || <span style={{ color: "var(--warning)", fontFamily: "inherit" }}>nacrt — čeka broj iz Konplasta</span>}</td>
+                    <td className="f-mono">
+                      {v.racunBroj || <span style={{ color: "var(--warning)", fontFamily: "inherit" }}>nacrt — bez broja</span>}
+                      {akontoKonplast[v.id] && <div title={akontoKonplast[v.id].poruka} style={{ fontSize: 10.5, fontFamily: "inherit", color: { slaze: "var(--green)", razlika: "var(--rust)", nema: "var(--warning)" }[akontoKonplast[v.id].status] || "var(--ink-faint)" }}>{{ slaze: "Konplast ✓", razlika: "Konplast: razlika", nema: "nije u Konplastu", bezXml: "u Konplastu (bez XML-a)", nepoznato: "Konplast: čeka most" }[akontoKonplast[v.id].status]}</div>}
+                      {v.racunBroj && <div style={{ fontFamily: "inherit" }}>
+                        <StanjeZ stanje={stanjeZAkonta[v.id]} onPonovi={mozeMijenjati ? () => spremiAkontoNaZ(podaci, v, true) : undefined} />
+                        {!stanjeZAkonta[v.id] && mozeMijenjati && <button type="button" onClick={() => spremiAkontoNaZ(podaci, v, true)} title="A-Konto PDF u Z:\…\ECON_Fakture-RzP\PREDUJAM (postojeća datoteka se ne prepisuje)" style={{ background: "none", border: "none", padding: 0, color: "var(--accent-ink)", cursor: "pointer", fontSize: 10.5, textDecoration: "underline" }}>spremi na Z:</button>}
+                      </div>}
+                    </td>
                     <td className="f-mono">{fmtDate(v.datum)}</td>
                     <td>{v.opis}{v.rucno && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>iznos upisan ručno</div>}</td>
                     <td className="f-mono" style={{ textAlign: "right" }}>{(v.rucno ? postotakAvansa(v) : Number(v.postotak) || 0).toLocaleString("hr-HR")} %</td>
@@ -20529,11 +20545,15 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
       }} />}
       {avansOtvoren && <AvansObracunaModal pocetno={avansOtvoren} obracun={podaci} onClose={() => setAvansOtvoren(null)} sprema={sprema} showToast={showToast} onSpremi={async (avans, { pdf } = {}) => {
         const ostali = (podaci.vorauszahlungen || []).filter((v) => v.id !== avans.id);
-        const rez = await spremi({ ...podaci, vorauszahlungen: [...ostali, avans] }, avans.racunBroj ? `Avans ${avans.racunBroj} je spremljen.` : "Avans je spremljen (nacrt — upišite broj kad se izda u Konplastu).");
+        const bio = (podaci.vorauszahlungen || []).find((v) => v.id === avans.id) || null;
+        const rez = await spremi({ ...podaci, vorauszahlungen: [...ostali, avans] }, avans.racunBroj ? `Avans ${avans.racunBroj} je spremljen.` : "Avans je spremljen (nacrt — bez broja avansnog računa).");
         if (!rez) return;
         setAvansOtvoren(null);
         const spremljen = (rez.podaci?.vorauszahlungen || []).find((v) => v.id === avans.id) || avans;
         await spremiAkontoPrilog(rez.podaci, spremljen);
+        // Na Z: (PREDUJAM) kad avans dobije broj ili mu se promijeni sadržaj PDF-a (izmjena = sljedeća revizija).
+        const nacinZ = nacinAkontoNaZ(bio, spremljen);
+        if (nacinZ) await spremiAkontoNaZ(rez.podaci, spremljen, nacinZ === "revizija");
         if (pdf) try { preuzmiDatoteku(new Blob([await pdfAkontoBajtovi(rez.podaci, spremljen)], { type: "application/pdf" }), nazivPdfAkonto(spremljen, projekt)); } catch (e) { showToast(`PDF nije izrađen: ${e.message || e}`); }
       }} />}
       {statusOtvoren && <StatusListaObracunaModal obracun={podaci} list={statusOtvoren} prilozi={prilozi.filter((p) => p.listId === statusOtvoren.id)} onClose={() => setStatusOtvoren(null)} sprema={sprema} showToast={showToast} onSpremi={async (list, { datoteka } = {}) => {
@@ -20797,7 +20817,8 @@ function StatusListaObracunaModal({ obracun, list, prilozi = [], onClose, onSpre
 }
 
 // Avans (A-Konto Rechnung) u obračunu: aplikacija predlaže iznos (postotak ugovorene vrijednosti, zadano 30 %), a može se upisati i ručno.
-// Broj avansnog računa upisuje se kad ga kolegica izda u Konplastu (npr. 9/1/3) — tek tada se avans odbija na obračunskim listovima i ide u XRechnung.
+// Broj avansnog računa (N/1/3) daje ERP: prijedlog = sljedeći slobodni u godini datuma (avansi u ERP-u, Konplast IP, mapa PREDUJAM — backend/akonto.js);
+// tek s brojem se avans odbija na obračunskim listovima i ide u XRechnung. Kolegica isti broj upisuje u Konplast.
 function AvansObracunaModal({ pocetno, obracun, onClose, onSpremi, sprema, showToast }) {
   // Vrijeme izdavanja (kao na avansnom računu u Konplastu); novi avans dobiva trenutno vrijeme, postojeći bez vremena ostaje prazan dok se ne upiše.
   const [v, setV] = useState({ ...pocetno, osnovica: pocetno.osnovica ?? ugovorenaVrijednost(obracun), vrijeme: pocetno.vrijeme ?? (pocetno.racunBroj ? "" : new Date().toTimeString().slice(0, 5)) });
@@ -20807,7 +20828,18 @@ function AvansObracunaModal({ pocetno, obracun, onClose, onSpremi, sprema, showT
     return n;
   });
   const naruceno = ugovorenaVrijednost(obracun);
+  // Prijedlog sljedećeg slobodnog broja za godinu datuma izdavanja (ne broji broj ovog avansa).
+  const [prijedlogBroja, setPrijedlogBroja] = useState(null);
+  const godinaBroja = /^\d{4}/.test(String(v.datum || "")) ? String(v.datum).slice(0, 4) : String(new Date().getFullYear());
+  useEffect(() => {
+    let vazi = true;
+    fetch(`${API_URL}/api/obracun/akonto/sljedeci?godina=${godinaBroja}&avans=${encodeURIComponent(pocetno.id || "")}`, { headers: { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } })
+      .then((r) => (r.ok ? r.json() : null)).then((j) => { if (vazi) setPrijedlogBroja(j); }).catch(() => { if (vazi) setPrijedlogBroja(null); });
+    return () => { vazi = false; };
+  }, [godinaBroja, pocetno.id]);
+  const brojOk = !String(v.racunBroj || "").trim() || /^\d{1,6}\s*[-/]\s*1\s*[-/]\s*3$/.test(String(v.racunBroj).trim());
   const greska = !(Number(v.iznos) > 0) ? "Iznos avansa mora biti veći od 0."
+    : !brojOk ? "Broj avansnog računa mora biti u obliku N/1/3 (npr. 10/1/3)."
     : Number(v.osnovica) > 0 && Number(v.iznos) > Number(v.osnovica) + 0.005 ? "Avans ne smije biti veći od ugovorene vrijednosti."
     : !v.datum ? "Upišite datum." : "";
   const spremiAvans = (pdf) => {
@@ -20827,7 +20859,7 @@ function AvansObracunaModal({ pocetno, obracun, onClose, onSpremi, sprema, showT
       <Field label="Bezeichnung (stavka na računu)"><input {...inp} value={v.opis} maxLength={200} onChange={(e) => postavi({ opis: e.target.value })} /></Field>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
         <Field label="Datum izdavanja"><input {...inp} type="date" value={v.datum || ""} onChange={(e) => postavi({ datum: e.target.value })} /></Field>
-        <Field label="Vrijeme izdavanja (kao u Konplastu)"><input {...inp} type="time" value={v.vrijeme || ""} onChange={(e) => postavi({ vrijeme: e.target.value })} /></Field>
+        <Field label="Vrijeme izdavanja"><input {...inp} type="time" value={v.vrijeme || ""} onChange={(e) => postavi({ vrijeme: e.target.value })} /></Field>
       </div>
       <div style={{ fontSize: 11.5, color: "var(--ink-faint)", margin: "-4px 0 10px" }}>Na računu piše „Datum und Uhrzeit”, a Zahlungsziel je isti kao datum izdavanja (kao dospijeće avansnog računa u Konplastu, pa i u XRechnungu).</div>
       <Field label={`Ugovorena vrijednost (E-Preis)${naruceno > 0 ? ` — po obračunu ${fmtCurDec(naruceno)}` : ""}`}>
@@ -20848,9 +20880,14 @@ function AvansObracunaModal({ pocetno, obracun, onClose, onSpremi, sprema, showT
           <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 4 }}>To je {postotakAvansa(v).toLocaleString("hr-HR")} % ugovorene vrijednosti (prijedlog {Number(v.postotak) || 30} % = {fmtCurDec(iznosAvansa(v.osnovica, Number(v.postotak) || 30))}).</div>
         </Field>
       )}
-      <Field label="Broj avansnog računa iz Konplasta (npr. 9/1/3)">
-        <input {...inp} className="input f-mono" value={v.racunBroj || ""} maxLength={40} placeholder="upišite kad se izda u Konplastu" onChange={(e) => postavi({ racunBroj: e.target.value })} />
-        <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Bez broja avans je nacrt (PDF s oznakom ENTWURF) i još se ne odbija. S brojem: A-Konto Rechnung se sprema uz obračun, avans se odbija razmjerno na listovima, a XRechnung radite u Financije → XRechnung (upišite isti broj računa).</div>
+      <Field label="Broj avansnog računa (N/1/3)">
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input {...inp} className="input f-mono" style={{ flex: 1 }} value={v.racunBroj || ""} maxLength={40} placeholder={prijedlogBroja?.prijedlog ? `sljedeći slobodni: ${prijedlogBroja.prijedlog}` : "npr. 10/1/3"} onChange={(e) => postavi({ racunBroj: e.target.value })} />
+          {prijedlogBroja?.prijedlog && String(v.racunBroj || "").trim() !== prijedlogBroja.prijedlog && <Btn size="sm" onClick={() => postavi({ racunBroj: prijedlogBroja.prijedlog })}>Upiši {prijedlogBroja.prijedlog}</Btn>}
+        </div>
+        {prijedlogBroja && <div style={{ fontSize: 11.5, color: "var(--ink-soft)", marginTop: 3 }}>Sljedeći slobodni broj za {prijedlogBroja.godina}.: <strong className="f-mono">{prijedlogBroja.prijedlog}</strong> (zadnji u ERP-u {prijedlogBroja.izvori?.erp || "—"}, u Konplastu {prijedlogBroja.izvori?.konplast ?? "nepoznato"}, u mapi PREDUJAM {prijedlogBroja.izvori?.z ?? "nepoznato"}{prijedlogBroja.mostAzurirano ? `; most javio ${new Date(prijedlogBroja.mostAzurirano).toLocaleString("hr-HR")}` : "; most još nije javio stanje Konplasta"}).</div>}
+        {String(v.racunBroj || "").trim() && String(v.racunBroj).replace(/\s*[-/]\s*/g, "/").trim() !== String(pocetno.racunBroj || "").replace(/\s*[-/]\s*/g, "/").trim() && prijedlogBroja?.zauzeti?.includes(Number(String(v.racunBroj).trim().split(/\s*[-/]\s*/)[0])) && <div style={{ fontSize: 12, color: "var(--rust)", marginTop: 3 }}><AlertTriangle size={12} style={{ verticalAlign: "-2px" }} /> Broj {String(v.racunBroj).trim()} je već zauzet (ERP, Konplast ili PREDUJAM) — provjerite.</div>}
+        <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Bez broja avans je nacrt (PDF s oznakom ENTWURF) i još se ne odbija. S brojem: A-Konto Rechnung se sprema uz obračun i u mapu PREDUJAM na Z:, avans se odbija razmjerno na listovima, a XRechnung se radi odmah (Financije → Fakture-IZVOZ). Isti broj, iznos i datum upišite u Konplast.</div>
       </Field>
       <Field label="Napomena na računu (neobavezno)"><textarea className="textarea" rows={2} maxLength={600} value={v.napomena || ""} onChange={(e) => postavi({ napomena: e.target.value })} /></Field>
     </Modal>
@@ -22489,7 +22526,7 @@ function FaktureIzvozTab({ db, update, showToast, mozeMijenjati, mojId }) {
   const [greska, setGreska] = useState("");
   const [sStarijima, setSStarijima] = useState(false);
   const [otvoren, setOtvoren] = useState(null); // { red, zamjena }
-  const [xr, setXr] = useState(null); // izrađeni Rechnung za XRechnung
+  const [xr, setXr] = useState(null); // izrađeni Rechnung (ili avans { avansId, projektId, broj }) za XRechnung
   const ucitaj = async () => {
     try {
       const r = await izvozApi("GET", "/api/izvoz/pregled");
@@ -22607,8 +22644,62 @@ function FaktureIzvozTab({ db, update, showToast, mozeMijenjati, mojId }) {
         )}
       </div>
 
+      <AkontoIzvozKartica pregled={pregled} db={db} mozeMijenjati={mozeMijenjati} zadnjiZadatak={zadnjiZadatak} onXRechnung={(a) => setXr(a)} />
+
       {otvoren && <RechnungIzvozModal red={otvoren.red} zamjena={otvoren.zamjena} pregled={pregled} db={db} mojId={mojId} showToast={showToast} onOsvjezi={ucitaj} onClose={() => setOtvoren(null)} onSpremljeno={() => { setOtvoren(null); ucitaj(); }} />}
       {xr && <XRechnungIzvozModal racun={xr} db={db} update={update} showToast={showToast} onClose={() => setXr(null)} onPoslano={() => { setXr(null); ucitaj(); }} />}
+    </div>
+  );
+}
+
+// A-Konto (avansni računi N/1/3) iz obračuna svih projekata: broj, Konplast (usporedba, backend/akonto.js) i XRechnung iz ERP-a (most ne čeka Konplast).
+function AkontoIzvozKartica({ pregled, db, mozeMijenjati, zadnjiZadatak, onXRechnung }) {
+  const [sviAvansi, setSviAvansi] = useState(false);
+  const usp = pregled.akontoKonplast || {};
+  const sljedeci = pregled.sljedeciAkonto;
+  const prilozi = pregled.prilozi || [];
+  const broj = (b) => String(b || "").trim().replace(/\s*[-/]\s*/g, "/");
+  const redovi = (pregled.obracuni || []).flatMap((o) => {
+    const projekt = db.projekti.find((p) => p.id === o.projektId);
+    if (!projekt) return [];
+    return (o.podaci?.vorauszahlungen || []).filter((v) => /^\d{1,6}\/1\/3$/.test(broj(v.racunBroj))).map((v) => ({ v, projekt, kupac: db.kupci.find((k) => k.id === projekt.kupacId) || null, pdf: prilozi.some((p) => p.projektId === o.projektId && p.listId === v.id && p.vrsta === "akonto") }));
+  }).sort((a, b) => String(b.v.datum || "").localeCompare(String(a.v.datum || "")) || (parseInt(broj(b.v.racunBroj), 10) - parseInt(broj(a.v.racunBroj), 10)));
+  const prikazani = sviAvansi ? redovi : redovi.slice(0, 15);
+  const BOJA = { slaze: "var(--green)", razlika: "var(--rust)", nema: "var(--warning)" };
+  const TEKST = { slaze: "slaže se ✓", razlika: "razlika", nema: "nije upisan", bezXml: "upisan (bez XML-a)", nepoznato: "čeka most" };
+  return (
+    <div className="card" style={{ padding: 14, marginTop: 14 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <strong>A-Konto — avansni računi ({redovi.length})</strong>
+        {sljedeci && <span style={{ fontSize: 12, color: "var(--ink-soft)" }}>Sljedeći slobodni broj: <strong className="f-mono">{sljedeci.prijedlog}</strong> (ERP {sljedeci.izvori?.erp || "—"} · Konplast {sljedeci.izvori?.konplast ?? "?"} · PREDUJAM {sljedeci.izvori?.z ?? "?"})</span>}
+        {redovi.length > 15 && <label style={{ marginLeft: "auto", fontSize: 12, display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={sviAvansi} onChange={(e) => setSviAvansi(e.target.checked)} /> Prikaži sve</label>}
+      </div>
+      <div style={{ fontSize: 12.5, color: "var(--ink-soft)", margin: "6px 0 8px" }}>Avans se radi u projektu (Obračun → Avans, „Spremi i PDF”): ERP daje broj, PDF ide u <span className="f-mono">PREDUJAM</span> na Z:. XRechnung se ovdje radi odmah iz podataka ERP-a. Isti broj, iznos i datum upišite u Konplast — stupac „Konplast” pokazuje slaže li se.</div>
+      {!redovi.length ? <EmptyState text="Još nema avansa s brojem računa." /> : (
+        <div style={{ overflowX: "auto" }}>
+          <table className="erp-table" style={{ width: "100%" }}>
+            <thead><tr><th>Broj</th><th>Projekt</th><th>Kupac</th><th>Datum</th><th style={{ textAlign: "right" }}>Iznos</th><th>Konplast</th><th>XRechnung</th><th></th></tr></thead>
+            <tbody>
+              {prikazani.map(({ v, projekt, kupac, pdf }) => {
+                const u = usp[v.id];
+                const zx = zadnjiZadatak((z) => z.vrsta === "xrechnung" && z.projektId === projekt.id && broj(z.racunBroj) === broj(v.racunBroj));
+                return (
+                  <tr key={`${projekt.id}:${v.id}`}>
+                    <td className="f-mono">{broj(v.racunBroj)}</td>
+                    <td><span className="f-mono">{projekt.sifra}</span> <span style={{ color: "var(--ink-soft)" }}>{projekt.naziv}</span></td>
+                    <td>{kupac?.naziv || "—"}</td>
+                    <td>{fmtDate(v.datum)}{v.vrijeme ? ` ${v.vrijeme}` : ""}</td>
+                    <td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(v.iznos)}</td>
+                    <td style={{ fontSize: 12 }}>{u ? <span style={{ color: BOJA[u.status] || "var(--ink-faint)" }} title={u.poruka}>{TEKST[u.status] || u.status}</span> : "—"}{u?.status === "razlika" && <div style={{ color: "var(--rust)", fontSize: 11 }}>{u.razlike.join("; ")}</div>}</td>
+                    <td style={{ fontSize: 12 }}>{zx ? <span style={{ color: ["Valjano"].includes(zx.status) ? "var(--green)" : ["Greška", "Nevaljano"].includes(zx.status) ? "var(--rust)" : "var(--ink-soft)" }} title={(zx.rezultat?.poruke || []).join("\n")}>{STATUS_ZADATKA_IZVOZA[zx.status] || zx.status}</span> : "—"}{zx?.status === "Greška" && <div style={{ color: "var(--rust)", fontSize: 11 }}>{(zx.rezultat?.poruke || []).slice(-1).join(" ")}</div>}</td>
+                    <td><Btn size="sm" variant="primary" icon={Receipt} disabled={!mozeMijenjati || !pdf} title={!pdf ? "Avans još nema A-Konto PDF — u projektu (Obračun → Avans) kliknite „Spremi i PDF”." : "Kreiraj XRechnung iz podataka ERP-a"} onClick={() => onXRechnung({ avansId: v.id, projektId: projekt.id, broj: broj(v.racunBroj) })}>XRechnung</Btn></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
@@ -22800,7 +22891,9 @@ function XRechnungIzvozModal({ racun, db, update, showToast, onClose, onPoslano 
     if (!EMAIL_RE.test(eAdresa.trim())) { showToast("Upišite ispravnu e-adresu kupca za račune."); return; }
     setSalje(true);
     try {
-      const r = await izvozApi("POST", "/api/izvoz/xrechnung", { izvozId: racun.id, eAdresa: eAdresa.trim(), referenca: referenca.trim() });
+      const r = racun.avansId
+        ? await izvozApi("POST", "/api/izvoz/akonto-xrechnung", { projektId: racun.projektId, avansId: racun.avansId, eAdresa: eAdresa.trim(), referenca: referenca.trim() })
+        : await izvozApi("POST", "/api/izvoz/xrechnung", { izvozId: racun.id, eAdresa: eAdresa.trim(), referenca: referenca.trim() });
       if (!r.ok) { showToast(r.podaci.error || "XRechnung zadatak nije poslan."); return; }
       if (postavke[racun.projektId]?.eAdresa !== eAdresa.trim() || (postavke[racun.projektId]?.referenca || "") !== referenca.trim()) update("xrechnungPostavke", { ...postavke, [racun.projektId]: { eAdresa: eAdresa.trim(), referenca: referenca.trim() } });
       showToast("XRechnung zadatak je poslan mostu — rezultat je u stupcu XRechnung i u kartici XRechnung projekta.");
@@ -22811,7 +22904,9 @@ function XRechnungIzvozModal({ racun, db, update, showToast, onClose, onPoslano 
     <Modal title={`XRechnung — račun ${racun.broj}${projekt ? ` (${projekt.sifra})` : ""}`} onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Receipt} disabled={salje} onClick={posalji}>{salje ? "Slanje…" : "Kreiraj XRechnung"}</Btn></>}>
       <Field label="E-adresa kupca za račune"><input className="input" value={eAdresa} onChange={(e) => setEAdresa(e.target.value)} placeholder="npr. rechnung@kupac.de" /></Field>
       <Field label="Referenca kupca (Käuferreferenz, neobavezno)"><input className="input" value={referenca} onChange={(e) => setReferenca(e.target.value)} placeholder="prazno = broj projekta s računa" /></Field>
-      <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>Most napravi XRechnung iz računa {racun.broj} u Konplastu, s kumulativom iz ERP obračuna{racun.podaci?.schluss ? " (Schlussrechnung)" : ""} i gotovim Rechnung PDF-om kao prilogom, službeno ga provjeri i spremi uz račune projekta. Kupcu se ne šalje automatski.</div>
+      <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>{racun.avansId
+        ? <>Most napravi XRechnung (A-Konto, Vorauszahlungsrechnung) avansnog računa {racun.broj} iz podataka ERP-a (avans, kupac, tvrtka) s A-Konto PDF-om kao prilogom — ne čeka Konplast. Ako je račun već upisan u Konplast, rezultat javlja slaže li se. Službeno ga provjeri i spremi uz račune projekta. Kupcu se ne šalje automatski.</>
+        : <>Most napravi XRechnung iz računa {racun.broj} u Konplastu, s kumulativom iz ERP obračuna{racun.podaci?.schluss ? " (Schlussrechnung)" : ""} i gotovim Rechnung PDF-om kao prilogom, službeno ga provjeri i spremi uz račune projekta. Kupcu se ne šalje automatski.</>}</div>
     </Modal>
   );
 }
@@ -23019,7 +23114,7 @@ function XRechnungTab({ db, update, showToast, mozeMijenjati }) {
           </Field>
           <Field label="Broj računa (neobavezno)">
             <input className="input f-mono" placeholder="npr. 133/1/8" value={racunBrojXr} onChange={(e) => setRacunBrojXr(e.target.value)} />
-            <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Broj kao u Konplastu (133/1/8; može i 133-1-8). Prazno = najnoviji račun u mapi računa. Ako XML računa nije u mapi računa projekta, most ga uzme iz Konplasta (obični i avansni računi). Za avansni račun (A-Konto) most priloži A-Konto Rechnung iz obračuna i upiše avans u kumulativ.</div>
+            <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Broj kao u Konplastu (133/1/8; može i 133-1-8). Prazno = najnoviji račun u mapi računa. Ako XML računa nije u mapi računa projekta, most ga uzme iz Konplasta (obični i avansni računi). Avansni račun (N/1/3) koji je upisan u Obračunu projekta most radi iz podataka ERP-a (ne čeka Konplast) s A-Konto Rechnungom iz obračuna.</div>
             <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Prilozi: skenove (otpremnice, CMR, potpisani Aufmaß) stavite u mapu <span className="f-mono">Anlagen 107-1-8</span> (broj računa s crticama) uz račune projekta — most ih ugradi u XRechnung redom po nazivu.</div>
           </Field>
         </div>

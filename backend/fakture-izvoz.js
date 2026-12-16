@@ -13,6 +13,7 @@
 const crypto = require("crypto");
 const OB = require("./obracun");
 const { rnIzTeksta } = require("./izlazni-racuni");
+const AK = require("./akonto");
 
 const greska = (status, poruka) => Object.assign(new Error(poruka), { httpStatus: status });
 const tekst = (v, max) => String(v ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").trim().slice(0, max);
@@ -126,6 +127,18 @@ function registrirajFaktureIzvoz(app, d) {
       pool.query("SELECT id, projekt_id, oznaka, mime, dodao, dodano FROM izvoz_skenovi ORDER BY dodano").then((r) => r.rows),
       pool.query("SELECT vrijednost FROM most_stanje WHERE kljuc = 'kontakt'").then((r) => r.rows[0]?.vrijednost || null).catch(() => null),
     ]);
+    // A-Konto (avansni računi N/1/3, akonto.js): usporedba s Konplastom po avansu i sljedeći slobodni broj.
+    const stanjeAk = await pool.query("SELECT vrijednost FROM most_stanje WHERE kljuc = $1", ["avansiKonplast"]).then((r) => r.rows[0]?.vrijednost || null).catch(() => null);
+    const [projektiAk, kupciAk] = await Promise.all([ucitajKljuc("projekti"), ucitajKljuc("kupci")]);
+    const danasAk = danasHr(), godinaAk = Number(danasAk.slice(0, 4));
+    const akontoKonplast = {};
+    for (const o of obracuni) {
+      if (!(o.podaci?.vorauszahlungen || []).some((v) => AK.redniBrojAkonta(v.racunBroj))) continue;
+      const p = (projektiAk || []).find((x) => x.id === o.projekt_id);
+      const kupac = p?.kupacId ? (kupciAk || []).find((k) => k.id === p.kupacId) || null : null;
+      Object.assign(akontoKonplast, AK.usporedbeObracuna(o.podaci, stanjeAk, { kupac, sifra: p?.sifra || "", godina: godinaAk, danas: danasAk }));
+    }
+    const sljedeciAkonto = AK.sljedeciBrojAkonta({ obracuni: obracuni.map((o) => ({ projektId: o.projekt_id, podaci: o.podaci })), stanje: stanjeAk, godina: godinaAk });
     let konplast = [];
     try {
       konplast = (await pool.query(`SELECT podaci FROM izlazni_racuni WHERE vrsta = 'racun' AND datum >= (now() - interval '400 days')::date ORDER BY datum DESC LIMIT 3000`)).rows
@@ -140,6 +153,7 @@ function registrirajFaktureIzvoz(app, d) {
       zadaci: zadaci.map((z) => ({ id: z.id, vrsta: z.vrsta, projektId: z.projekt_id, status: z.status, izvozId: z.podaci?.izvozId || "", racunBroj: z.podaci?.racunBroj || "", oznaka: z.podaci?.oznaka || "", kreiraoIme: z.kreirao_ime || "", kreirano: z.kreirano, zavrseno: z.zavrseno, rezultat: z.rezultat || null })),
       skenoviNaCekanju: skenovi.map((s) => ({ id: s.id, projektId: s.projekt_id, oznaka: s.oznaka, dodao: s.dodao, dodano: s.dodano })),
       most: { povezan: Number.isFinite(zadnjiPut) && Date.now() - zadnjiPut < MOST_ZIV_MIN * 60000, zadnjiPut: kontakt?.zadnjiPut || null },
+      akontoKonplast, sljedeciAkonto,
     });
   }));
 
@@ -224,6 +238,26 @@ function registrirajFaktureIzvoz(app, d) {
     const ime = await imeZaposlenika(req.zaposlenikId);
     const id = await dodajZadatak(pool, { vrsta: "xrechnung", projekt, ime, zaposlenikId: req.zaposlenikId,
       podaci: { eAdresa: email, referenca: tekst(req.body?.referenca, 100), racunBroj: r.broj, izvozId: req.body.izvozId, ...(r.podaci?.schluss ? { schluss: true } : {}) } });
+    res.json({ ok: true, zadatakId: id });
+  }));
+
+  // ---------- XRechnung A-Konto (avansni račun) iz ERP-a ----------
+  // body: { projektId, avansId, eAdresa, referenca } — zadatak mosta "xrechnung" za broj avansa; most račun 386 slaže iz podataka avansa
+  // (obracun.js → racunErp), s A-Konto PDF-om iz obračuna, ne čeka Konplast.
+  app.post("/api/izvoz/akonto-xrechnung", autentikacija, obradi(async (req, res) => {
+    await trebaIzmjene(req);
+    const projekt = await projektPoId(req.body?.projektId);
+    const ob = (await pool.query(OB.SQL_OBRACUNA.jedan, [projekt.id])).rows[0]?.podaci;
+    const avans = (ob?.vorauszahlungen || []).find((v) => v.id === String(req.body?.avansId || ""));
+    if (!avans) throw greska(404, "Avans nije pronađen u obračunu projekta.");
+    const broj = AK.normalizirajBrojAkonta(avans.racunBroj);
+    if (!AK.redniBrojAkonta(broj)) throw greska(400, "Avans nema broj avansnog računa (N/1/3) — upišite ga u Obračunu projekta.");
+    const prilog = (await pool.query(OB.SQL_OBRACUNA.priloziLista, [projekt.id, avans.id])).rows.some((x) => x.vrsta === "akonto");
+    if (!prilog) throw greska(409, "Avans još nema A-Konto PDF — u Obračunu projekta kliknite „Spremi i PDF”.");
+    const email = tekst(req.body?.eAdresa, 254);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw greska(400, "E-adresa kupca za račune nije ispravna.");
+    const ime = await imeZaposlenika(req.zaposlenikId);
+    const id = await dodajZadatak(pool, { vrsta: "xrechnung", projekt, ime, zaposlenikId: req.zaposlenikId, podaci: { eAdresa: email, referenca: tekst(req.body?.referenca, 100), racunBroj: broj } });
     res.json({ ok: true, zadatakId: id });
   }));
 

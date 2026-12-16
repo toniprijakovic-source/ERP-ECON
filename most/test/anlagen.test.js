@@ -56,7 +56,7 @@ try {
   provjeri(kA.avansOvajRacun === 9000, "Abschlag (bez Schluss): razmjerno 9.000");
   const sch = await izradi(racun, { ...ctx, schluss: true });
   provjeri(sch.xml.includes("Schlussrechnung") && !sch.xml.includes("Abschlagsrechnung</cbc:Note>") && !/\n1\. Abschlagsrechnung/.test(sch.xml), "Schlussrechnung umjesto N. Abschlagsrechnung u napomeni");
-  provjeri(sch.sazetak.zaPlatiti === 96636.47, `Schluss RN 170-288: 149.560 − cijeli avans 52.923,53 = 96.636,47 (${sch.sazetak.zaPlatiti})`);
+  provjeri(sch.sazetak.restZuZahlen === 96636.47 && sch.sazetak.zaPlatiti === 149560, `Schluss RN 170-288: Endbetrag 149.560; Rest zu zahlen 149.560 − cijeli avans 52.923,53 = 96.636,47 (${sch.sazetak.restZuZahlen})`);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

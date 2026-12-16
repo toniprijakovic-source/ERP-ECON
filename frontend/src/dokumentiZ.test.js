@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, blobUBase64 } from "./dokumentiZ.js";
+import { zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, blobUBase64, nacinAkontoNaZ } from "./dokumentiZ.js";
 
 test("HR/INO: odabrano na ponudi ima prednost, zatim država kupca, zatim zadnja ponuda istom kupcu", () => {
   assert.equal(zadanoTrziste({ trziste: "HR", kupacId: "k1" }, { drzava: "Njemačka" }, []), "HR");
@@ -56,4 +56,17 @@ test("PDF u base64", async () => {
   const sadrzaj = "%PDF-1.3\n" + "x".repeat(70000);
   assert.equal(await blobUBase64(new Blob([sadrzaj])), Buffer.from(sadrzaj, "latin1").toString("base64"));
   assert.equal(await blobUBase64(new Uint8Array(Buffer.from(sadrzaj, "latin1"))), Buffer.from(sadrzaj, "latin1").toString("base64"), "pdfmake vraća Uint8Array");
+});
+
+test("A-Konto u PREDUJAM: tek s brojem N/1/3; novi broj = novi, izmjena PDF-a = revizija, bez promjene ništa", () => {
+  const a = { id: "av1", racunBroj: "10/1/3", datum: "2026-12-11", vrijeme: "09:15", opis: "Vorauszahlung", osnovica: 100000, postotak: 25, iznos: 25000, rucno: false, napomena: "" };
+  assert.equal(nacinAkontoNaZ(null, { ...a, racunBroj: "" }), null, "nacrt bez broja");
+  assert.equal(nacinAkontoNaZ(null, { ...a, racunBroj: "9/1/8" }), null, "nije avansni broj");
+  assert.equal(nacinAkontoNaZ(null, a), "novi", "novi avans s brojem");
+  assert.equal(nacinAkontoNaZ({ ...a, racunBroj: "" }, a), "novi", "nacrt dobio broj");
+  assert.equal(nacinAkontoNaZ({ ...a, racunBroj: "11/1/3" }, a), "novi", "promijenjen broj");
+  assert.equal(nacinAkontoNaZ({ ...a, racunBroj: "10-1-3" }, a), null, "isti broj drukčije napisan, ništa promijenjeno");
+  assert.equal(nacinAkontoNaZ(a, { ...a, iznos: 26000 }), "revizija", "promijenjen iznos");
+  assert.equal(nacinAkontoNaZ(a, { ...a, vrijeme: "10:00" }), "revizija", "promijenjeno vrijeme");
+  assert.equal(nacinAkontoNaZ(a, { ...a }), null, "bez promjene");
 });

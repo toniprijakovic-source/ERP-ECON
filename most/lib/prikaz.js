@@ -10,7 +10,7 @@ const iznosDe = (v) => `${Number(v).toLocaleString("de-DE", { minimumFractionDig
 const kolicinaDe = (v) => Number(v).toLocaleString("de-DE", { maximumFractionDigits: 4 });
 const datumDe = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(iso || "") ? iso.split("-").reverse().join(".") : iso || "");
 const JEDINICE = { LS: "psch.", C62: "Stk.", H87: "Stk.", KGM: "kg", MTR: "m", MTK: "m²", HUR: "Std.", LTR: "l", TNE: "t", DAY: "Tag" };
-const VRSTE = { 380: "Rechnung", 384: "Korrekturrechnung", 381: "Gutschrift", 326: "Teilrechnung", 389: "Selbst ausgestellte Rechnung" };
+const VRSTE = { 380: "Rechnung", 386: "A-Konto-Rechnung", 384: "Korrekturrechnung", 381: "Gutschrift", 326: "Teilrechnung", 389: "Selbst ausgestellte Rechnung" };
 
 // Standardni PDF fontovi znaju samo WinAnsi: č, ć, đ i sl. se zamjenjuju osnovnim slovom, a nepoznati znakovi znakom "?".
 const DOPUSTENI = /[ -~ -ÿ€ŠšŽž–—‘’“”•…]/;
@@ -134,10 +134,17 @@ export async function napraviPrikazPdf(xmlTekst) {
   trebaMjesta(110);
   const red = (k, v, o = {}) => { pisi(k, 330, y, o); desno(v, R - 3, y, o); y -= o.size ? o.size + 5 : 14; };
   const iznosIz = (v) => iznosDe(Number(tekst(v) || 0));
-  red("Summe der Positionen", iznosIz(ukupno.LineExtensionAmount));
-  red(`Steuerbemessungsgrundlage (${tekst(porez.TaxCategory?.ID) || "-"}, ${tekst(porez.TaxCategory?.Percent) || "0"} %)`, iznosIz(porez.TaxableAmount));
-  red("Umsatzsteuer", iznosIz(Array.isArray(inv.TaxTotal) ? inv.TaxTotal[0]?.TaxAmount : inv.TaxTotal?.TaxAmount));
-  red("Gesamtbetrag (brutto)", iznosIz(ukupno.TaxInclusiveAmount), { bold: true });
+  // Abschlag/Schluss s ranijim računima (popust "bis jetzt abgerechnet"): kao Rechnung na papiru — Summe Netto, bis jetzt abgerechnet, Endbetrag.
+  const bisJetzt = Number(tekst(ukupno.AllowanceTotalAmount) || 0);
+  if (bisJetzt > 0) {
+    red("Summe Netto", iznosIz(ukupno.LineExtensionAmount), { bold: true });
+    red("bis jetzt abgerechnet", iznosIz(ukupno.AllowanceTotalAmount));
+  } else {
+    red("Summe der Positionen", iznosIz(ukupno.LineExtensionAmount));
+    red(`Steuerbemessungsgrundlage (${tekst(porez.TaxCategory?.ID) || "-"}, ${tekst(porez.TaxCategory?.Percent) || "0"} %)`, iznosIz(porez.TaxableAmount));
+    red("Umsatzsteuer", iznosIz(Array.isArray(inv.TaxTotal) ? inv.TaxTotal[0]?.TaxAmount : inv.TaxTotal?.TaxAmount));
+    red("Gesamtbetrag (brutto)", iznosIz(ukupno.TaxInclusiveAmount), { bold: true });
+  }
   if (Number(tekst(ukupno.PrepaidAmount) || 0) > 0) red("bis jetzt abgerechnet", `- ${iznosIz(ukupno.PrepaidAmount)}`);
   crta(y + 8, 1.2); y -= 4;
   red("Endbetrag", iznosIz(ukupno.PayableAmount), { bold: true, size: 12 });

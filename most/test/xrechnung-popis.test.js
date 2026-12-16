@@ -31,7 +31,7 @@ try {
 
   const p = await popisXRechnunga(z, okolina);
   const x = p.xrechnungi[0];
-  provjeri(p.xrechnungi.length === 1 && x.broj === "107/1/8" && x.valjan && x.zaPlatiti === 104692, `Popis: 1 XRechnung, 107/1/8, valjan, za platiti 104.692,00 (${p.xrechnungi.length})`);
+  provjeri(p.xrechnungi.length === 1 && x.broj === "107/1/8" && x.valjan && x.zaPlatiti === 149560, `Popis: 1 XRechnung, 107/1/8, valjan, Endbetrag 149.560,00 (${p.xrechnungi.length})`);
   provjeri(x.eAdresa === "platzhalter@example.com" && /B&O/.test(x.kupac), "Popis pokazuje kupca i e-adresu iz XML-a");
   provjeri(["XRechnung_107-1-8.xml", "XRechnung_107-1-8_Ansicht.pdf", "Zahlungsspezifikation_107-1-8.pdf", "Pruefbericht_107-1-8.html"].every((n) => x.datoteke.includes(n)) && !x.datoteke.includes("XRechnung_1107-1-8_Ansicht.pdf") && !x.datoteke.includes("moja-biljeska.txt"), `Datoteke računa: 4 vlastite, bez tuđih (${x.datoteke.join(", ")})`);
 
@@ -52,7 +52,7 @@ try {
 
   // Ponovna izrada nakon brisanja radi kao prvi put
   const nova = await obradi({ ...z, racunBroj: "" }, okolina);
-  provjeri(nova.status === "Valjano" && nova.sazetak.zaPlatiti === 104692, "Ponovna izrada nakon brisanja: Valjano, za platiti 104.692,00");
+  provjeri(nova.status === "Valjano" && nova.sazetak.restZuZahlen === 104692, "Ponovna izrada nakon brisanja: Valjano, Rest zu zahlen 104.692,00");
 
   // Račun koji nije zadnji u nizu ostaje u kumulativu
   const k2 = JSON.parse(fs.readFileSync(path.join(projekt, "kumulativ.json"), "utf8"));

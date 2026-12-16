@@ -23,9 +23,10 @@ provjeri(racun.kupac.posta === "83043" && racun.kupac.grad === "Bad Aibling", "�
 
 // 1) Abschlag s kumulativom
 const abschlag = await izradi(racun, { ...ctx, kumulativ: { ...cfg, racuni: cfg.racuni.filter((r) => r.broj !== "13/1/8") } });
-provjeri(abschlag.sazetak.zaPlatiti === 24165.31, "Abschlag: za platiti 24.165,31");
+provjeri(abschlag.sazetak.restZuZahlen === 24165.31 && abschlag.sazetak.zaPlatiti === 34204.05, "Abschlag: Endbetrag 34.204,05 (kao Rechnung), Rest zu zahlen 24.165,31 (Zahlungsspezifikation)");
 provjeri(abschlag.kontrole.every((k) => k.ok), "Abschlag: sve vlastite kontrole prolaze");
-provjeri(abschlag.xml.includes('<cbc:PayableAmount currencyID="EUR">24165.31</cbc:PayableAmount>') && abschlag.xml.includes("<cbc:PrepaidAmount currencyID=\"EUR\">10038.74"), "Abschlag: PayableAmount i PrepaidAmount u XML-u");
+provjeri(abschlag.xml.includes('<cbc:PayableAmount currencyID="EUR">34204.05</cbc:PayableAmount>') && !abschlag.xml.includes("PrepaidAmount"), "Abschlag: PayableAmount = Endbetrag, bez PrepaidAmount (avans je samo u Zahlungsspezifikationu)");
+provjeri(abschlag.sazetak.bisJetzt > 0 ? abschlag.xml.includes(`<cbc:AllowanceTotalAmount currencyID="EUR">${abschlag.sazetak.bisJetzt.toFixed(2)}</cbc:AllowanceTotalAmount>`) && abschlag.xml.includes("<cbc:AllowanceChargeReason>bis jetzt abgerechnet</cbc:AllowanceChargeReason>") && abschlag.xml.includes(`<cbc:LineExtensionAmount currencyID="EUR">${abschlag.sazetak.kumulativ.toFixed(2)}</cbc:LineExtensionAmount>`) : !abschlag.xml.includes("AllowanceCharge"), `Abschlag: stavka = kumulativ, bis jetzt abgerechnet = raniji računi (${abschlag.sazetak.bisJetzt})`);
 provjeri(abschlag.xml.includes("<cbc:ID>K</cbc:ID>") && !abschlag.xml.includes("HRDE814925276") && abschlag.xml.includes("DE814925276"), "PDV oznaka K i ispravan PDV broj kupca");
 
 // 1b) RN 170-288: 1. Abschlagsrechnung s A-Konto avansom (30 %); PDF koji je otišao kupcu ima za platiti 104.692,00
@@ -33,7 +34,8 @@ const racun288 = procitajKonplast(fs.readFileSync(path.join(mapa, "primjeri", "k
 const cfg288 = JSON.parse(fs.readFileSync(path.join(mapa, "primjeri", "kumulativ-RN-170-288.json"), "utf8"));
 const ctx288 = { ...ctx, referenca: "", sifra: "RN 170-288", kumulativ: cfg288 };
 const abschlag288 = await izradi(racun288, ctx288);
-provjeri(abschlag288.sazetak.zaPlatiti === 104692 && abschlag288.sazetak.avans === 44868, "RN 170-288: za platiti 104.692,00, odbijeni avans 44.868,00 (kao u PDF-u kupcu)");
+provjeri(abschlag288.sazetak.restZuZahlen === 104692 && abschlag288.sazetak.avans === 44868, "RN 170-288: Rest zu zahlen 104.692,00, odbijeni avans 44.868,00 (kao Zahlungsspezifikation kupcu)");
+provjeri(abschlag288.kumulativRacun.iznos === 104692, "RN 170-288: u kumulativ ide plaćeni iznos 104.692,00 (za odbitak avansa na sljedećim računima)");
 provjeri(abschlag288.xml.includes("<cbc:BuyerReference>10326001-308900-0001</cbc:BuyerReference>"), "RN 170-288: referenca kupca iz \"Auftragsnummer\"");
 
 // 1c) Čitljiv PDF prikaz XRechnunga

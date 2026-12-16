@@ -23,6 +23,7 @@ import { obradiIzlazneRacune } from "./lib/izlazni-racuni.js";
 import { obradiKupaonice } from "./lib/kupaonice.js";
 import { popisSkenova, spremiSken, izradiRechnung } from "./lib/izvoz.js";
 import { obradiKonplastDokumente } from "./lib/konplast-primke.js";
+import { obradiAvanseKonplasta } from "./lib/avansi-konplast.js";
 
 const mapaMosta = path.dirname(fileURLToPath(import.meta.url));
 try { process.loadEnvFile(path.join(mapaMosta, ".env")); } catch { /* .env nije obavezan ako su varijable već postavljene */ }
@@ -57,6 +58,8 @@ okolina.datotekaStanjaUlaznih = path.join(mapaMosta, "ulazni-racuni-stanje.json"
 okolina.datotekaStanjaIzlaznih = path.join(mapaMosta, "izlazni-racuni-stanje.json");
 // Konplastove primke (materijal po RN-u) i obavijesti o knjiženju (odobrenja kupcu) → ERP: što je već poslano (lib/konplast-primke.js).
 okolina.datotekaStanjaPrimki = path.join(mapaMosta, "konplast-primke-stanje.json");
+// Avansni računi (A-Konto N/1/3): što je u Konplastu (IP) i u mapi PREDUJAM → ERP (prijedlog broja, usporedba), lib/avansi-konplast.js.
+const datotekaStanjaAvansa = path.join(mapaMosta, "avansi-konplast-stanje.json");
 // Mapa sigurnosnih kopija (ista kao BACKUP_MAPA programa za kopije) — most iz nje samo čita stanje kopija za ERP (Stanje servera).
 const mapaKopija = process.env.MAPA_KOPIJA || okolina.postavke.mapaKopija || "";
 const pokrenut = new Date().toISOString();
@@ -109,7 +112,8 @@ async function dohvatiObracun(sifra, broj) {
   if (!r?.nadjeno) return null;
   const prilozi = [];
   for (const p of r.prilozi || []) prilozi.push({ ...p, bajtovi: await apiBajtovi(`/api/most/obracun/prilog/${encodeURIComponent(p.id)}`) });
-  return { auftragsNr: r.auftragsNr || "", list: r.list || {}, vorauszahlung: r.vorauszahlung || null, gesamtauftrag: Number(r.gesamtauftrag) || 0, prilozi, kumulativ: r.kumulativ || null };
+  // racunErp: avans s brojem N/1/3 iz ERP-a — XRechnung se slaže iz tih podataka (lib/akonto-erp.js), bez Konplastovog XML-a.
+  return { auftragsNr: r.auftragsNr || "", list: r.list || {}, vorauszahlung: r.vorauszahlung || null, gesamtauftrag: Number(r.gesamtauftrag) || 0, prilozi, kumulativ: r.kumulativ || null, racunErp: r.racunErp || null };
 }
 
 // Je li račun izrađen u Fakture-IZVOZ (ERP) — tada XRechnung prilaže gotov Rechnung PDF iz mape računa (lib/izvoz.js).
@@ -162,8 +166,8 @@ let greskaUtovaraPrijavljena = false;
 let greskaDokumenataZPrijavljena = false;
 // Izvještaj o serveru svake minute, traženje mapa projekata svakih 10 minuta, struktura mapa novih projekata svake minute i pregled
 // mapa aktivnih projekata svakih 5 minuta, uz premještanje mapa arhiviranih projekata u Arhivu (greška se u zapisnik upisuje jednom, do oporavka).
-let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0, zadnjiIzlazni = 0, zadnjeKupaonice = 0, zadnjePrimke = 0;
-let greskaUlaznih = false, greskaOvjerenih = false, greskaIzlaznih = false, greskaKupaonica = false, greskaPrimki = false;
+let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0, zadnjiIzlazni = 0, zadnjeKupaonice = 0, zadnjePrimke = 0, zadnjiAvansi = 0;
+let greskaUlaznih = false, greskaOvjerenih = false, greskaIzlaznih = false, greskaKupaonica = false, greskaPrimki = false, greskaAvansa = false;
 let greskaStanja = false, greskaMapa = false, greskaStrukture = false, greskaDokumenata = false, greskaArhive = false, greskaMapaPonuda = false;
 for (;;) {
   provjeriPogone();
@@ -224,6 +228,17 @@ for (;;) {
     } catch (e) {
       if (!greskaPrimki && !greskaPrijavljena) log("Primke / odobrenja iz Konplasta: nije uspjelo:", e.message);
       greskaPrimki = true;
+    }
+  }
+  // Avansni računi: Konplast IP + mapa PREDUJAM → ERP (prijedlog sljedećeg broja, usporedba s avansima), svake 2 minute; samo čitanje.
+  if (Date.now() - zadnjiAvansi >= 2 * 60_000) {
+    zadnjiAvansi = Date.now();
+    try {
+      await obradiAvanseKonplasta(api, okolina, log, { datotekaStanja: datotekaStanjaAvansa });
+      greskaAvansa = false;
+    } catch (e) {
+      if (!greskaAvansa && !greskaPrijavljena) log("Avansni računi (Konplast / PREDUJAM): nije uspjelo:", e.message);
+      greskaAvansa = true;
     }
   }
   // Plan proizvodnje kupaonica i Typenaufstellung → ERP, svake 2 minute (samo čitanje Z:); zasebno, da greška ne zaustavi ostalo.

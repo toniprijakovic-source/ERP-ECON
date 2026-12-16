@@ -195,7 +195,6 @@ export async function izradi(racun, ctx) {
     napomena = [
       racun.napomena.split("\n").map((s) => s.trim()).filter(Boolean).join("; "),
       ctx.schluss ? "Schlussrechnung" : `${cfg.racuni.filter((q) => q.vrsta === "racun").length + 1}. Abschlagsrechnung`,
-      `Leistungsstand kumuliert: ${iznosDe(k.kumulativ)}; bisher abgerechnet: ${iznosDe(k.prethodniKum)}`,
     ].join("\n");
   } else if (jeAkonto && (ctx.obracun?.prilozi || []).some((p) => p.vrsta === "akonto" && p.bajtovi?.length)) {
     // Njemački A-Konto Rechnung iz ERP-a umjesto Konplastovog hrvatskog ispisa.
@@ -225,7 +224,14 @@ export async function izradi(racun, ctx) {
   const priloziObracuna = (ob?.prilozi || []).filter((p) => p?.bajtovi?.length && MIME_PRILOGA.includes(p.mime) && p.vrsta !== "akonto");
   if (ob?.list?.potvrdio) napomena = [napomena, `Leistung mit der Bauleitung abgestimmt: ${ob.list.potvrdio}${ob.list.datumPotvrde ? ` am ${datumDe(ob.list.datumPotvrde)}` : ""}.`].filter(Boolean).join("\n");
   if (ob) poruke.push(`Iz obračuna ERP-a (${jeAkonto ? "A-Konto" : `list ${ob.list?.rb ?? "?"}`}): ${ob.auftragsNr ? `broj narudžbe kupca ${ob.auftragsNr}` : "bez broja narudžbe kupca (Auftrags-Nr. u zaglavlju obračuna)"}; prilozi: ${priloziObracuna.map((p) => opisPriloga[p.vrsta] || p.naziv).join(", ") || "nema"}${ob.list?.potvrdio || jeAkonto ? "" : "; potvrda Bauleitunga nije upisana"}.`);
-  const prepaid = abschlag ? k.avansOvajRacun : jeAkonto ? 0 : racun.unaprijedPlaceno;
+  // Abschlag/Schluss (16.12.2026., kao Rechnung na papiru): stavka = kumulativ (Summe Netto), "bis jetzt abgerechnet" = raniji računi (popust na
+  // razini računa, AllowanceCharge), Endbetrag = ovaj račun (razdoblje). Odbitak avansa i "Rest zu zahlen" su samo u prilogu Zahlungsspezifikation.
+  const prepaid = abschlag ? 0 : jeAkonto ? 0 : racun.unaprijedPlaceno;
+  const bisJetzt = abschlag ? r2(k.prethodniKum) : 0;
+  const linijeXmlIzvor = abschlag
+    ? [{ id: "1", kolicina: 1, jedinica: "LS", iznos: r2(k.kumulativ), naziv: racun.linije[0].naziv || "Leistung", opis: "", cijena: r2(k.kumulativ), osnovnaKolicina: 1 }]
+    : racun.linije;
+  const zbrojStavki = r2(linijeXmlIzvor.reduce((a, l) => a + l.iznos, 0));
   const zaPlatiti = r2(razdoblje - prepaid);
   if (!abschlag && !jeAkonto && racun.zaPlatitiKonplast != null && Math.abs(racun.zaPlatitiKonplast - zaPlatiti) > 0.005) poruke.push(`Iznos za platiti (${iznosDe(zaPlatiti)}) razlikuje se od Konplastovog (${iznosDe(racun.zaPlatitiKonplast)}).`);
 
@@ -267,14 +273,13 @@ export async function izradi(racun, ctx) {
   }).join("");
   const narudzbaXml = ob?.auftragsNr ? `
   <cac:OrderReference><cbc:ID>${x(ob.auftragsNr)}</cbc:ID></cac:OrderReference>` : "";
-  const linijeXml = racun.linije.map((l, i) => `
+  const linijeXml = linijeXmlIzvor.map((l, i) => `
   <cac:InvoiceLine>
     <cbc:ID>${x(l.id || i + 1)}</cbc:ID>
     <cbc:InvoicedQuantity unitCode="${abschlag ? "LS" : x(JEDINICE[l.jedinica] || l.jedinica)}">${kolicinaTekst(l.kolicina)}</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="EUR">${bez(l.iznos)}</cbc:LineExtensionAmount>
-    <cac:Item>${abschlag ? `
-      <cbc:Description>${x(`Leistung dieses Abrechnungszeitraums; Leistungsstand kumuliert ${iznosDe(k.kumulativ)} (siehe Anlage Zahlungsspezifikation)`)}</cbc:Description>` : (l.opis ? `
-      <cbc:Description>${x(l.opis)}</cbc:Description>` : "")}
+    <cac:Item>${l.opis ? `
+      <cbc:Description>${x(l.opis)}</cbc:Description>` : ""}
       <cbc:Name>${x(l.naziv || `Position ${l.id}`)}</cbc:Name>
       <cac:ClassifiedTaxCategory><cbc:ID>K</cbc:ID><cbc:Percent>0</cbc:Percent><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:ClassifiedTaxCategory>
     </cac:Item>
@@ -317,7 +322,8 @@ export async function izradi(racun, ctx) {
     <cbc:PaymentID>${x(racun.broj)}</cbc:PaymentID>
     <cac:PayeeFinancialAccount><cbc:ID>${x(racun.iban)}</cbc:ID><cbc:Name>${x(pr.naziv)}</cbc:Name>${ctx.prodavatelj.bic ? `<cac:FinancialInstitutionBranch><cbc:ID>${x(ctx.prodavatelj.bic)}</cbc:ID></cac:FinancialInstitutionBranch>` : ""}</cac:PayeeFinancialAccount>
   </cac:PaymentMeans>
-  <cac:PaymentTerms><cbc:Note>${x(racun.dospijece ? `Zahlungsziel: ${datumDe(racun.dospijece)}` : "Zahlbar nach Rechnungserhalt.")}</cbc:Note></cac:PaymentTerms>
+  <cac:PaymentTerms><cbc:Note>${x(racun.dospijece ? `Zahlungsziel: ${datumDe(racun.dospijece)}` : "Zahlbar nach Rechnungserhalt.")}</cbc:Note></cac:PaymentTerms>${bisJetzt > 0 ? `
+  <cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:AllowanceChargeReason>bis jetzt abgerechnet</cbc:AllowanceChargeReason><cbc:Amount currencyID="EUR">${bez(bisJetzt)}</cbc:Amount><cac:TaxCategory><cbc:ID>K</cbc:ID><cbc:Percent>0</cbc:Percent><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:AllowanceCharge>` : ""}
   <cac:TaxTotal>
     <cbc:TaxAmount currencyID="EUR">0.00</cbc:TaxAmount>
     <cac:TaxSubtotal>
@@ -327,9 +333,10 @@ export async function izradi(racun, ctx) {
     </cac:TaxSubtotal>
   </cac:TaxTotal>
   <cac:LegalMonetaryTotal>
-    <cbc:LineExtensionAmount currencyID="EUR">${bez(razdoblje)}</cbc:LineExtensionAmount>
+    <cbc:LineExtensionAmount currencyID="EUR">${bez(zbrojStavki)}</cbc:LineExtensionAmount>
     <cbc:TaxExclusiveAmount currencyID="EUR">${bez(razdoblje)}</cbc:TaxExclusiveAmount>
-    <cbc:TaxInclusiveAmount currencyID="EUR">${bez(razdoblje)}</cbc:TaxInclusiveAmount>${prepaid > 0 ? `
+    <cbc:TaxInclusiveAmount currencyID="EUR">${bez(razdoblje)}</cbc:TaxInclusiveAmount>${bisJetzt > 0 ? `
+    <cbc:AllowanceTotalAmount currencyID="EUR">${bez(bisJetzt)}</cbc:AllowanceTotalAmount>` : ""}${prepaid > 0 ? `
     <cbc:PrepaidAmount currencyID="EUR">${bez(prepaid)}</cbc:PrepaidAmount>` : ""}
     <cbc:PayableAmount currencyID="EUR">${bez(zaPlatiti)}</cbc:PayableAmount>
   </cac:LegalMonetaryTotal>${linijeXml}
@@ -338,14 +345,15 @@ export async function izradi(racun, ctx) {
 
   ok(XMLValidator.validate(xml) === true, "XML je ispravno oblikovan");
   ok(r2(zaPlatiti + prepaid) === razdoblje, "Iznos za platiti = zbroj stavki − već plaćeno (BR-CO-16)");
-  ok(!abschlag || r2(k.A - k.B) === zaPlatiti, "Tablica kumulativa: A − B jednako je iznosu za platiti u XML-u");
+  ok(!abschlag || r2(k.A - k.B) === k.zaPlatiti, "Zahlungsspezifikation: A − B = Rest zu zahlen (ovaj račun − odbitak avansa)");
+  ok(!abschlag || r2(zbrojStavki - bisJetzt) === razdoblje, "Kumulativ − bis jetzt abgerechnet = Endbetrag ovog računa");
   ok(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ctx.eAdresa), "E-adresa kupca ima ispravan oblik");
   ok(!!pdvKupac && !!racun.prodavatelj.pdvId, "PDV brojevi prodavatelja i kupca postoje (isporuka u EU)");
   ok(!!pdfBytes, abschlag ? "Tablica kumulativa je priložena (PDF)" : jeAkonto ? "A-Konto Rechnung je priložen (PDF)" : "PDF računa je priložen");
 
   const sazetak = {
     racun: racun.broj, datum: racun.datum, kupac: kup.naziv, nacin: abschlag ? "Abschlag (s kumulativom)" : jeAkonto ? "A-Konto (avansni račun)" : "Običan račun",
-    razdoblje, zaPlatiti, ...(abschlag ? { kumulativ: k.kumulativ, avans: k.avansOvajRacun, prijasnjihRacuna: cfg.racuni.length } : {}),
+    razdoblje, zaPlatiti, ...(abschlag ? { kumulativ: k.kumulativ, bisJetzt, avans: k.avansOvajRacun, restZuZahlen: k.zaPlatiti, prijasnjihRacuna: cfg.racuni.length } : {}),
   };
-  return { xml, pdfBytes, pdfNaziv, sazetak, kontrole, poruke, kumulativRacun: abschlag ? { broj: racun.broj, datum: racun.datum, iznos: zaPlatiti, kumulativ: k.kumulativ } : null, akonto: jeAkonto ? { broj: racun.broj, datum: racun.datum, iznos: razdoblje } : null };
+  return { xml, pdfBytes, pdfNaziv, sazetak, kontrole, poruke, kumulativRacun: abschlag ? { broj: racun.broj, datum: racun.datum, iznos: k.zaPlatiti, kumulativ: k.kumulativ } : null, akonto: jeAkonto ? { broj: racun.broj, datum: racun.datum, iznos: razdoblje } : null };
 }

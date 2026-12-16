@@ -23,14 +23,17 @@ test("A-Konto Rechnung: sadržaj kao u dosadašnjem dokumentu", () => {
   assert.equal(nazivPdfAkonto(podaci.avans, podaci.projekt), "RN 170-900 A-Konto Rechnung 9-1-3.pdf");
 });
 
-test("korekcija 16.12.: Datum und Uhrzeit, bez Lieferdatuma, Zahlungsziel = datum izdavanja, uputa za uplatu, oslobođenje na dnu", () => {
+test("korekcija 16.12.: Datum und Uhrzeit, bez Lieferdatuma, Zahlungsziel = datum izdavanja, uputa za uplatu pa oslobođenje ispod iznosa", () => {
   const d = definicijaPdfAkonto({ ...podaci, avans: { ...podaci.avans, zahlungsziel: "", vrijeme: "10:35" } });
   const c = tekstovi(d.content), f = tekstovi(d.footer(1, 1));
   assert.ok(c.includes("Datum und Uhrzeit:") && c.includes("11.12.2026. 10:35"));
   assert.ok(!c.includes("Lieferdatum"));
   assert.ok(/Zahlungsziel: \| 11\.12\.2026\./.test(c), "Zahlungsziel = datum izdavanja");
   assert.ok(c.includes("Bitte überweisen Sie den Betrag auf unser Konto:") && c.includes("IBAN: HR0000000000000000000") && c.includes("SWIFT: TESTHR2X"));
-  assert.ok(!c.includes("Steuerfreie") && f.includes("Steuerfreie innergemeinschaftliche Lieferung;"), "oslobođenje je u podnožju (dno stranice)");
+  assert.ok(c.includes("Steuerfreie innergemeinschaftliche Lieferung;") && !f.includes("Steuerfreie"), "oslobođenje je ispod iznosa, ne u podnožju");
+  assert.ok(c.indexOf("SWIFT: TESTHR2X") < c.indexOf("-Artikel: 1") && c.indexOf("Gesamt zu zahlen") < c.indexOf("Bitte überweisen"), "redoslijed: iznosi → uputa za uplatu → oslobođenje");
+  const blok = d.content.find((x) => x.stack?.some?.((y) => y.text === "Bitte überweisen Sie den Betrag auf unser Konto:"));
+  assert.ok(blok && blok.stack.every((y) => y.fontSize === undefined) && blok.stack.filter((y) => y.text === " ").length === 2, "ista veličina slova, dva prazna retka");
   assert.ok(!tekstovi(definicijaPdfAkonto({ ...podaci, avans: { ...podaci.avans, vrijeme: "99:99" } }).content).includes("99:99"), "neispravno vrijeme se ne ispisuje");
 });
 

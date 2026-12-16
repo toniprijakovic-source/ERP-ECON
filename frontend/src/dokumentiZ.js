@@ -38,6 +38,17 @@ export function trebaSpremitiNaZ(vrsta, stara, nova) {
   return false;
 }
 
+// A-Konto Rechnung (avans u obračunu projekta) → Z:\…\PREDUJAM: null = ne sprema se (nema broja ili se PDF nije promijenio),
+// "novi" = prvi put s tim brojem (avans je dobio broj ili mu je broj promijenjen), "revizija" = isti broj, promijenjen sadržaj PDF-a (_rev1, _rev2…).
+const POLJA_PDF_AKONTA = ["datum", "vrijeme", "opis", "osnovica", "postotak", "iznos", "rucno", "napomena", "zahlungsziel"];
+const brojAkonta = (b) => String(b || "").trim().replace(/\s*[-/]\s*/g, "/");
+export function nacinAkontoNaZ(stari, novi) {
+  const broj = brojAkonta(novi?.racunBroj);
+  if (!/^\d{1,6}\/1\/3$/.test(broj)) return null;
+  if (!stari || brojAkonta(stari.racunBroj) !== broj) return "novi";
+  return POLJA_PDF_AKONTA.some((k) => String(stari[k] ?? "") !== String(novi[k] ?? "")) ? "revizija" : null;
+}
+
 // Kratak opis stanja za prikaz uz dokument (s = stanje s poslužitelja, /api/dokumenti-z/stanje).
 export function opisStanjaZ(s) {
   if (!s) return null;

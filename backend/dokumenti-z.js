@@ -10,6 +10,7 @@
 //   narudžbenica        Econ_<god>_Nabava\Narudžba NAR-2026-076.pdf
 //   otpremnica          Econ_<god>_Podloge\Otpremnice\<god>\OTP-30-11-2_26.pdf
 //   CMR                 Econ_<god>_Podloge\CMR-ispunjeno\261130_CMR_RN_170-298.pdf   (više projekata: RN_170-317+RN_170-314)
+//   A-Konto Rechnung    Econ_<god>_Fakture\ECON_Fakture-RzP_<god>\PREDUJAM\Econ_10-1-3_170-330_2026_RzP.pdf   (kao dosadašnji Word; izmjena: _rev1)
 // Most dobiva samo oznaku mape (npr. "ponudeINO"), godinu i naziv datoteke — stvarne putanje zna samo most, pa ERP ne može narediti
 // pisanje bilo gdje drugdje. Postojeća datoteka se nikad ne prepisuje: automatsko spremanje je preskače ("postoji"), a ručno
 // "Spremi izmjenu na Z:" (narudžbenica, otpremnica, CMR) sprema sljedeću slobodnu reviziju _rev1, _rev2… Ponude imaju vlastite
@@ -32,14 +33,17 @@ const VRSTE = {
   cmr: { kljuc: "cmr", opis: "CMR" },
   // A3 "Plan proizvodnje – po datumima isporuke" (kupaonice-plan.js): zapis je plan u tablici kupaonice_datoteke, ne u app_data.
   planKupaonica: { kljuc: "projekti", opis: "Plan kupaonica", tablica: true },
+  // A-Konto Rechnung (avansni račun N/1/3, akonto.js): zapis je avans u obračunu projekta (tablica obracun_projekta), dokumentId = id avansa.
+  akonto: { kljuc: "projekti", opis: "A-Konto Rechnung", obracun: true },
 };
 // Oznake mapa (most ih prevodi u putanje) — za prikaz u aplikaciji.
 const OPIS_MAPE = {
   ponudeHR: "Ponude HR", ponudeINO: "Ponude INO", ponudeLaser: "Ponude LASER", upiti: "Upiti", upitiTransport: "Upiti\\Upiti za transport", nabava: "Nabava",
   otpremnice: "Podloge\\Otpremnice", cmr: "Podloge\\CMR-ispunjeno", planKupaonica: "Projekti\\RN 180 - termini isporuke",
+  predujam: "Fakture\\ECON_Fakture-RzP\\PREDUJAM",
 };
 // Vrste koje nemaju vlastite revizije u ERP-u — za njih ručno spremanje izmjene dobiva sljedeći slobodni _revN na Z:.
-const S_REVIZIJOM_NA_Z = new Set(["narudzbenica", "otpremnica", "cmr", "planKupaonica"]);
+const S_REVIZIJOM_NA_Z = new Set(["narudzbenica", "otpremnica", "cmr", "planKupaonica", "akonto"]);
 
 const greska = (status, poruka) => Object.assign(new Error(poruka), { httpStatus: status });
 const tekst = (v, max) => String(v ?? "").replace(/[\u0000-\u001F]/g, "").trim().slice(0, max);
@@ -96,6 +100,15 @@ function odrediDokument(vrsta, zapis, { projekti = [] } = {}) {
       const g = String(zapis?.putanja || "").match(/ECON_(\d{4})/i);
       return { naziv: `Plan_Proizvodnje_${m[3]}_${m[2]}_${m[1]}_A3.pdf`, mapa: "planKupaonica", godina: Number(g ? g[1] : m[1]) };
     }
+    case "akonto": {
+      // "10/1/3" → Econ_10-1-3_170-330_2026_RzP.pdf (šifra projekta bez "RN "), godina = godina datuma izdavanja avansa.
+      if (!(m = broj.replace(/\s*[-/]\s*/g, "/").match(/^(\d{1,6})\/1\/3$/))) throw greska(400, `A-Konto Rechnung nema ispravan broj avansnog računa (${broj || "prazno"}, treba N/1/3) — PDF se ne može spremiti na Z:.`);
+      const d = String(zapis?.datum || "").match(/^(\d{4})-\d{2}-\d{2}$/);
+      if (!d) throw greska(400, `A-Konto Rechnung ${broj} nema datum izdavanja — PDF se ne može spremiti na Z:.`);
+      const rn = String(zapis?.sifra || "").trim().replace(/^RN\s*/i, "").replace(/[^0-9A-Za-z-]/g, "");
+      if (!rn) throw greska(400, `A-Konto Rechnung ${broj}: projekt nema šifru — PDF se ne može spremiti na Z:.`);
+      return { naziv: `Econ_${m[1]}-1-3_${rn}_${d[1]}_RzP.pdf`, mapa: "predujam", godina: Number(d[1]) };
+    }
     default:
       throw greska(400, "Nepoznata vrsta dokumenta.");
   }
@@ -104,6 +117,7 @@ function odrediDokument(vrsta, zapis, { projekti = [] } = {}) {
 const SQL = {
   ukloniCekajuce: "DELETE FROM dokumenti_z WHERE vrsta = $1 AND dokument_id = $2 AND spremljeno_z IS NULL",
   planKupaonica: "SELECT id, naziv AS broj, datum, putanja FROM kupaonice_datoteke WHERE vrsta = 'plan' AND id = $1",
+  obracuni: "SELECT projekt_id, podaci, verzija FROM obracun_projekta",
   unos: "INSERT INTO dokumenti_z (id, vrsta, dokument_id, broj, naziv, mapa, godina, nacin, kreirao, kreirao_ime, velicina, pdf) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
   stanje: `SELECT DISTINCT ON (dokument_id) dokument_id, id, naziv, mapa, kreirano, kreirao_ime, spremljeno_z, z_putanja, z_greska, z_status, pokusaja
            FROM dokumenti_z WHERE vrsta = $1 AND kreirano > now() - interval '400 days' ORDER BY dokument_id, kreirano DESC`,
@@ -147,6 +161,14 @@ function registrirajDokumenteZ(app, d) {
     }
   };
   const dozvole = async (req) => izracunajDozvoljeneKljuceve(await ucitajPozicijuZaposlenika(req.zaposlenikId));
+  // Avans (A-Konto) po id-u u obračunima projekata → { broj, datum, sifra } za naziv datoteke.
+  const avansIzObracuna = async (avansId, projekti) => {
+    for (const r of (await pool.query(SQL.obracuni)).rows) {
+      const a = (r.podaci?.vorauszahlungen || []).find((x) => x?.id === avansId);
+      if (a) return { id: a.id, broj: a.racunBroj || "", datum: a.datum || "", sifra: ((projekti || []).find((p) => p.id === r.projekt_id) || {}).sifra || "" };
+    }
+    return null;
+  };
   const javniRed = (r) => ({
     id: r.id, naziv: r.naziv, mapa: OPIS_MAPE[r.mapa] || r.mapa, kreirano: r.kreirano, kreiraoIme: r.kreirao_ime || "",
     status: r.spremljeno_z ? (r.z_status || "spremljeno") : r.z_greska ? "greska" : "ceka", putanja: r.z_putanja || "", greska: r.z_greska || "",
@@ -163,9 +185,10 @@ function registrirajDokumenteZ(app, d) {
     if (!(await dozvole(req)).pisivo.has(v.kljuc)) throw greska(403, `Vaša pozicija nema ovlaštenje za ${v.opis.toLowerCase()}.`);
     const pdf = dekodirajPdf(b.pdf);
     if (!pdf) throw greska(400, "PDF nije ispravan ili je prevelik (najviše 3,5 MB).");
-    const [zapisi, projekti, zaposlenici] = await Promise.all([v.tablica ? null : ucitajKljuc(v.kljuc), b.vrsta === "cmr" ? ucitajKljuc("projekti") : null, ucitajKljuc("zaposlenici")]);
+    const [zapisi, projekti, zaposlenici] = await Promise.all([v.tablica || v.obracun ? null : ucitajKljuc(v.kljuc), b.vrsta === "cmr" || v.obracun ? ucitajKljuc("projekti") : null, ucitajKljuc("zaposlenici")]);
     const zapis = v.tablica
       ? (await pool.query(SQL.planKupaonica, [b.dokumentId])).rows[0]
+      : v.obracun ? await avansIzObracuna(b.dokumentId, projekti)
       : (Array.isArray(zapisi) ? zapisi : []).find((x) => x?.id === b.dokumentId);
     if (!zapis) throw greska(404, `${v.opis} nije pronađen(a) u bazi — spremite dokument pa pokušajte ponovno.`);
     const { naziv, mapa, godina } = odrediDokument(b.vrsta, zapis, { projekti: projekti || [] });
