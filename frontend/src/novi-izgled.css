@@ -1,4 +1,5 @@
 /* Novi izgled ERP-a — tokeni i stilovi iz dizajn sustava "Econ ERP" (tamna tema zadana, svijetla: data-theme="light" na <html>). */
+/* Fontovi u assets/fonts: Inter (Inter Project Authors) i IBM Plex Sans Condensed / IBM Plex Mono (IBM), SIL Open Font License 1.1, preko @fontsource. */
 :root, [data-theme="dark"] {
   --bg: #0e1013;
   --surface: #171a1f;
@@ -133,7 +134,7 @@
   --modal-xwide: 1140px;
   --breakpoint-mobile: 760px;
   --font-display: "IBM Plex Sans Condensed", "Arial Narrow", sans-serif;
-  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
 }
 .t-page-title { font-family: var(--font-display); font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: 0px; }
@@ -142,20 +143,21 @@
 .t-section-title { font-family: var(--font-body); font-size: 16px; line-height: 22px; font-weight: 600; }
 .t-body { font-family: var(--font-body); font-size: 14px; line-height: 20px; font-weight: 400; }
 .t-body-strong { font-family: var(--font-body); font-size: 14px; line-height: 20px; font-weight: 600; }
-.t-table { font-family: var(--font-body); font-size: 13px; line-height: 18px; font-weight: 400; }
+.t-table { font-family: var(--font-body); font-size: 14px; line-height: 20px; font-weight: 500; }
+.t-table-head { font-family: var(--font-body); font-size: 13px; line-height: 18px; font-weight: 600; }
 .t-label { font-family: var(--font-body); font-size: 12px; line-height: 16px; font-weight: 600; }
 .t-caption { font-family: var(--font-body); font-size: 12px; line-height: 16px; font-weight: 400; }
 .t-eyebrow { font-family: var(--font-body); font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.06em; }
 .t-doc-number { font-family: var(--font-mono); font-size: 13px; line-height: 18px; font-weight: 500; }
 .t-code { font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-weight: 400; }
-@font-face { font-family: "IBM Plex Sans"; src: url("./assets/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "IBM Plex Sans"; src: url("./assets/fonts/ibm-plex-sans-latin-ext-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "IBM Plex Sans"; src: url("./assets/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "IBM Plex Sans"; src: url("./assets/fonts/ibm-plex-sans-latin-ext-500-normal.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "IBM Plex Sans"; src: url("./assets/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "IBM Plex Sans"; src: url("./assets/fonts/ibm-plex-sans-latin-ext-600-normal.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "IBM Plex Sans"; src: url("./assets/fonts/ibm-plex-sans-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "IBM Plex Sans"; src: url("./assets/fonts/ibm-plex-sans-latin-ext-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Inter"; src: url("./assets/fonts/inter-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Inter"; src: url("./assets/fonts/inter-latin-ext-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Inter"; src: url("./assets/fonts/inter-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Inter"; src: url("./assets/fonts/inter-latin-ext-500-normal.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Inter"; src: url("./assets/fonts/inter-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Inter"; src: url("./assets/fonts/inter-latin-ext-600-normal.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Inter"; src: url("./assets/fonts/inter-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Inter"; src: url("./assets/fonts/inter-latin-ext-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 @font-face { font-family: "IBM Plex Sans Condensed"; src: url("./assets/fonts/ibm-plex-sans-condensed-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: "IBM Plex Sans Condensed"; src: url("./assets/fonts/ibm-plex-sans-condensed-latin-ext-600-normal.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 @font-face { font-family: "IBM Plex Sans Condensed"; src: url("./assets/fonts/ibm-plex-sans-condensed-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
@@ -287,9 +289,9 @@ table.erp-table .select { width: 100%; min-width: 8.5rem; }
 /* ---------- Tablica ---------- */
 .table-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: auto; box-shadow: var(--shadow-sm); }
 .card .table-wrap { border: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); box-shadow: none; }
-table.erp-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; line-height: 18px; }
-table.erp-table thead th { position: sticky; top: 0; z-index: 1; text-align: left; padding: 10px 12px; font: 600 12px/16px var(--font-body); color: var(--ink-soft); background: var(--surface-alt); border-bottom: 1px solid var(--line-strong); white-space: nowrap; }
-table.erp-table tbody td { padding: 11px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; color: var(--ink); }
+table.erp-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; line-height: 20px; }
+table.erp-table thead th { position: sticky; top: 0; z-index: 1; text-align: left; padding: 10px 12px; font: 600 13px/18px var(--font-body); color: var(--ink); background: var(--surface-alt); border-bottom: 1px solid var(--line-strong); white-space: nowrap; }
+table.erp-table tbody td { padding: 11px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; color: var(--ink); font-weight: 500; }
 table.erp-table tbody tr:last-child td { border-bottom: 0; }
 table.erp-table tbody tr:hover td { background: var(--surface-alt); }
 table.erp-table tbody tr.row-warn td { background: var(--warning-soft); }
@@ -297,6 +299,17 @@ table.erp-table tbody tr.is-selected td { background: var(--steel-soft); }
 table.erp-table tbody tr.is-clickable { cursor: pointer; }
 table.erp-table .num, table.erp-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 table.erp-table .muted { color: var(--ink-faint); }
+/* U tablici brojevi dokumenata, količine i iznosi pišu se istim fontom kao tekst (ne monospace); pločica šifre i polja za unos ostaju */
+table.erp-table td .f-mono:not(input):not(.sifra), table.erp-table td.f-mono { font-family: var(--font-body); font-variant-numeric: normal; white-space: nowrap; }
+/* Gumbi i statusi u redcima tablice iste visine (24 px), da red ostane nizak; na mobitelu ostaju veći za dodir */
+@media (min-width: 820px) {
+  table.erp-table tbody td .btn { height: 24px; padding: 0 8px; gap: 5px; font-size: 12.5px; }
+  table.erp-table tbody td .btn.btn-icon { width: 24px; padding: 0; }
+  table.erp-table tbody td .btn svg { width: 13px; height: 13px; }
+  table.erp-table tbody td .badge { height: 24px; font-size: 12.5px; }
+  table.erp-table tbody td .input, table.erp-table tbody td .select { height: 28px; padding-left: 8px; font-size: 13px; }
+  table.erp-table tbody td .select { padding-right: 24px !important; background-position: calc(100% - 13px) 50%, calc(100% - 8px) 50%; }
+}
 
 /* ---------- Šifra projekta ---------- */
 /* Šifra projekta (RN 60-106) kao svijetla pločica s tamnim slovima — čitljiva i u tamnoj temi */
