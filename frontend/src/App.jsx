@@ -3811,7 +3811,7 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
                   return (
                     <tr key={r.projekt.id} style={{ cursor: "pointer" }} onClick={() => otvoriProjekt(r.projekt.id)} title="Otvori projekt">
                       <td style={td}>
-                        <span className="f-mono" style={{ fontWeight: 600 }}>{r.projekt.sifra}</span> {r.projekt.naziv}
+                        <span className="sifra">{r.projekt.sifra}</span> {r.projekt.naziv}
                         <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{[r.kupac, r.status, r.voditelj ? `voditelj ${r.voditelj}` : ""].filter(Boolean).join(" · ")}</div>
                       </td>
                       <td style={{ ...td, textAlign: "right" }} className="f-mono">{r.vrijednost > 0 ? fmtCur(r.vrijednost) : <span style={{ color: "var(--ink-faint)" }} title="Vrijednost nije upisana">—</span>}</td>
@@ -10413,7 +10413,7 @@ function PlanPoProjektu({ plan, db, patchProjekt, mozeMijenjati, otvoriProjekt }
                       <div style={{ display: "flex", minHeight: 58 }}>
                         <GumbRetka k={r.k}>
                           <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                            <span className="f-mono" style={{ fontSize: 12.5, fontWeight: 600 }}>{p.projekt.sifra}</span>
+                            <span className="sifra" style={{ fontSize: 12.5 }}>{p.projekt.sifra}</span>
                             {p.hitno && <PlanChip ton="kasni">hitno</PlanChip>}
                             <PlanChip ton={statusPosla(p.rezervaDana)}>{tekstRezerve(p.rezervaDana)}</PlanChip>
                           </span>
@@ -10447,7 +10447,7 @@ function PlanPoProjektu({ plan, db, patchProjekt, mozeMijenjati, otvoriProjekt }
                     <div style={{ display: "flex", minHeight: 58 }}>
                       <GumbRetka k={r.k}>
                         <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                          <span className="f-mono" style={{ fontSize: 12.5, fontWeight: 600 }}>{r.projekt.sifra}</span>
+                          <span className="sifra" style={{ fontSize: 12.5 }}>{r.projekt.sifra}</span>
                           <PlanChip ton="kup">kupaonice</PlanChip>
                           {r.projekt.planStatus === "hitno" && <PlanChip ton="kasni">hitno</PlanChip>}
                           <PlanChip ton={statusPosla(najgora)}>{kas.length ? `kasni ${kas.length}/${ss.length}` : "na vrijeme"}</PlanChip>
@@ -10506,7 +10506,7 @@ function PlanPoProjektu({ plan, db, patchProjekt, mozeMijenjati, otvoriProjekt }
           <div className="label" style={{ marginBottom: 8 }}>Na čekanju — nisu u planu ({plan.naCekanju.length})</div>
           {plan.naCekanju.map((p) => (
             <div key={p.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "6px 0", borderBottom: "1px solid var(--line)", fontSize: 13 }}>
-              <span><span className="f-mono" style={{ fontWeight: 600 }}>{p.sifra}</span> — {p.naziv}{p.rokZavrsetka ? <span style={{ color: "var(--ink-soft)" }}> · isporuka {fmtDate(p.rokZavrsetka)}</span> : null}</span>
+              <span><span className="sifra">{p.sifra}</span> — {p.naziv}{p.rokZavrsetka ? <span style={{ color: "var(--ink-soft)" }}> · isporuka {fmtDate(p.rokZavrsetka)}</span> : null}</span>
               {mozeMijenjati && <Btn size="sm" onClick={() => patchProjekt(p.id, { planStatus: null })}>Vrati u plan</Btn>}
             </div>
           ))}
@@ -10833,7 +10833,7 @@ function PlanDanasUnos({ plan, db, update, patchProjekt, showToast, mozeMijenjat
                       <div style={{ fontFamily: "var(--font-body)", fontSize: 11, color: "var(--ink-soft)" }}>{fazaNaloga(r.n)}{r.n.status === "U tijeku" ? " · u tijeku" : ""}</div>
                       {dodatakNaloga(r.n, db.projekti) && <div style={{ fontFamily: "var(--font-body)", fontSize: 11, color: "var(--steel)", fontWeight: 600 }}>Dodatak: {dodatakNaloga(r.n, db.projekti)}</div>}
                     </td>
-                    <td><span className="f-mono" style={{ fontSize: 12, fontWeight: 600 }}>{r.projekt?.sifra}</span><div style={{ fontSize: 11.5, color: "var(--ink-soft)", maxWidth: 260, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{r.projekt?.naziv}</div></td>
+                    <td><span className="sifra" style={{ fontSize: 12 }}>{r.projekt?.sifra}</span><div style={{ fontSize: 11.5, color: "var(--ink-soft)", maxWidth: 260, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{r.projekt?.naziv}</div></td>
                     <td className="f-mono" style={{ textAlign: "right" }}>{fmtSati(r.plan)} h</td>
                     <td className="f-mono" style={{ textAlign: "right" }}>{fmtSati(r.dosad)} h{r.radnika > 0 && <div style={{ fontFamily: "var(--font-body)", fontSize: 10.5, color: "var(--ink-soft)" }}>od toga po radnicima {fmtSati(r.radnika)} h</div>}</td>
                     <td className="f-mono" style={{ textAlign: "right", color: "var(--ink-soft)" }}>{r.poPlanu ? `${fmtSati(r.poPlanu.sati)} h` : "—"}{r.poPlanu && <div style={{ fontFamily: "var(--font-body)", fontSize: 10.5 }}>{r.poPlanu.ljudi} {r.poPlanu.ljudi === 1 ? "osoba" : "osobe"}</div>}</td>
@@ -11002,7 +11002,7 @@ function PlanBezFaza({ plan, db, update, patchProjekt, showToast, mozeMijenjati 
             <tbody>
               {sortirani.map((p) => (
                 <tr key={p.id}>
-                  <td style={{ maxWidth: 220 }}><span className="f-mono" style={{ fontSize: 12, fontWeight: 600 }}>{p.sifra}</span><div style={{ fontSize: 11.5, color: "var(--ink-soft)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.naziv}</div></td>
+                  <td style={{ maxWidth: 220 }}><span className="sifra" style={{ fontSize: 12 }}>{p.sifra}</span><div style={{ fontSize: 11.5, color: "var(--ink-soft)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.naziv}</div></td>
                   <td className="f-mono" style={{ fontSize: 12, whiteSpace: "nowrap", color: p.rokZavrsetka && p.rokZavrsetka < plan.danas ? "var(--rust)" : "inherit" }}>{p.rokZavrsetka ? kratkiDatum(p.rokZavrsetka) : "—"}{p.rokZavrsetka && p.rokZavrsetka < plan.danas && <div style={{ fontFamily: "var(--font-body)", fontSize: 10.5 }}>prošao</div>}</td>
                   {PLAN_FAZE_UNOSA.map((f) => <td key={f} style={{ padding: "6px 4px" }}><input className="input f-mono" inputMode="decimal" aria-label={`${nazivFaze(f)} sati za ${p.sifra}`} placeholder="—" disabled={!mozeMijenjati} style={{ width: 56, padding: "5px 6px", textAlign: "right" }} value={red(p.id)[f] || ""} onChange={(e) => postavi(p.id, f, e.target.value)} /></td>)}
                   <td><select className="select" aria-label={`Završna obrada za ${p.sifra}`} disabled={!mozeMijenjati} style={{ padding: "5px 6px", minWidth: 150 }} value={red(p.id).zavrsna || p.zavrsnaObrada || "bez"} onChange={(e) => postavi(p.id, "zavrsna", e.target.value)}>{ZAVRSNE_OBRADE.map((z) => <option key={z.key} value={z.key}>{z.naziv}</option>)}</select></td>
@@ -16741,7 +16741,7 @@ function KalendarIsporukaTab({ db, otvoriProjekt }) {
   const Redak = ({ r }) => (
     <tr onClick={() => otvoriProjekt(r.projektId)} style={{ cursor: "pointer", background: r.status === "kasni" ? "var(--danger-soft)" : undefined }} title="Otvori projekt">
       <td style={td} className="f-mono">{datumSDanom(r.datum)}</td>
-      <td style={td}><span className="f-mono" style={{ fontWeight: 600 }}>{r.sifra}</span> {r.naziv}<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{kupac(r.kupacId)}{voditelj(r.voditeljId) ? ` · ${voditelj(r.voditeljId)}` : ""}</div></td>
+      <td style={td}><span className="sifra">{r.sifra}</span> {r.naziv}<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{kupac(r.kupacId)}{voditelj(r.voditeljId) ? ` · ${voditelj(r.voditeljId)}` : ""}</div></td>
       <td style={td}>{r.nazivTermina}{r.ukupno > 1 && <span style={{ fontSize: 11, color: "var(--ink-faint)" }}> {r.redni}/{r.ukupno}</span>}{IZVOR[r.izvor] && <div style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>{IZVOR[r.izvor]}</div>}</td>
       <td style={{ ...td, maxWidth: 320 }}><span style={{ fontSize: 12 }}>{r.opis || <span style={{ color: "var(--ink-faint)" }}>—</span>}</span></td>
       <td style={td} className="f-mono">{r.planirano > 0 ? `${r.isporuceno}/${r.planirano}` : "—"}{r.masa > 0 && <div style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>{(r.masa / 1000).toLocaleString("hr-HR", { maximumFractionDigits: 1 })} t</div>}</td>
@@ -16806,7 +16806,7 @@ function RokoviIStatusiKartica({ analiza, db, mozeMijenjati, mojId, promijeniSta
   const ukupno = kasne.length + bezRoka.length + cekaObracun.length;
   if (!ukupno) return null;
   const imeZ = (id) => { const z = db.zaposlenici.find((x) => x.id === id); return z ? `${z.ime} ${z.prezime}` : ""; };
-  const naslovProjekta = (p) => <><span className="f-mono" style={{ fontWeight: 600 }}>{p.sifra}</span> <span>{p.naziv}</span></>;
+  const naslovProjekta = (p) => <><span className="sifra">{p.sifra}</span> <span>{p.naziv}</span></>;
   const kupac = (p) => db.kupci.find((k) => k.id === p.kupacId)?.naziv || "";
   const oznaciZavrsen = (red) => {
     const otvoreni = red.nalozi.ukupno - red.nalozi.zavrseno;
@@ -20138,7 +20138,7 @@ function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
                 {prikazani.map((r) => (
                   <tr key={r.projekt.id} style={{ cursor: "pointer" }} onClick={() => otvoriProjekt(r.projekt.id)} title="Otvori projekt">
                     <td style={td}>
-                      <span className="f-mono" style={{ fontWeight: 600 }}>{r.projekt.sifra}</span> {r.projekt.naziv}
+                      <span className="sifra">{r.projekt.sifra}</span> {r.projekt.naziv}
                       <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{[r.kupac, r.projekt.status].filter(Boolean).join(" · ")}</div>
                     </td>
                     <td style={tdD} className="f-mono">{r.vrijednost > 0 ? fmtCur(r.vrijednost) : "—"}</td>

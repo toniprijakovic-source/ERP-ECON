@@ -19,6 +19,8 @@
   --steel-soft: #1c2233;
   --steel-fill: #34406e;
   --on-steel: #ffffff;
+  --sifra-bg: #dde1e7;
+  --sifra-ink: #15181d;
   --success: #8fbfa2;
   --success-soft: #16211b;
   --success-line: #2c4535;
@@ -70,6 +72,8 @@
   --steel-soft: #e7e9f0;
   --steel-fill: #323b63;
   --on-steel: #ffffff;
+  --sifra-bg: #e9ecf0;
+  --sifra-ink: #15181d;
   --success: #2f5d45;
   --success-soft: #e8efea;
   --success-line: #bcd0c3;
@@ -160,6 +164,10 @@
 @font-face { font-family: "IBM Plex Mono"; src: url("./assets/fonts/ibm-plex-mono-latin-ext-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 @font-face { font-family: "IBM Plex Mono"; src: url("./assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: "IBM Plex Mono"; src: url("./assets/fonts/ibm-plex-mono-latin-ext-500-normal.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Mono"; src: url("./assets/fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "IBM Plex Mono"; src: url("./assets/fonts/ibm-plex-mono-latin-ext-600-normal.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Mono"; src: url("./assets/fonts/ibm-plex-mono-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "IBM Plex Mono"; src: url("./assets/fonts/ibm-plex-mono-latin-ext-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 /* Dokumenti za ispis (.print-doc) i okvir u kojem ispisPdf ispisuje dokument (<body class="erp-root">) uvijek su svijetli */
 .print-doc, body.erp-root {
   --bg: #eef0f3;
@@ -181,6 +189,8 @@
   --steel-soft: #e7e9f0;
   --steel-fill: #323b63;
   --on-steel: #ffffff;
+  --sifra-bg: #e9ecf0;
+  --sifra-ink: #15181d;
   --success: #2f5d45;
   --success-soft: #e8efea;
   --success-line: #bcd0c3;
@@ -287,6 +297,10 @@ table.erp-table tbody tr.is-selected td { background: var(--steel-soft); }
 table.erp-table tbody tr.is-clickable { cursor: pointer; }
 table.erp-table .num, table.erp-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 table.erp-table .muted { color: var(--ink-faint); }
+
+/* ---------- Šifra projekta ---------- */
+/* Šifra projekta (RN 60-106) kao svijetla pločica s tamnim slovima — čitljiva i u tamnoj temi */
+.sifra { display: inline-block; padding: 0 6px; font-family: var(--font-mono); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.5; color: var(--sifra-ink); background: var(--sifra-bg); border-radius: var(--radius-sm); white-space: nowrap; }
 
 /* ---------- Oznake statusa ---------- */
 .badge { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; font: 600 12px/16px var(--font-body); letter-spacing: 0; text-transform: none; border: 1px solid; border-radius: var(--radius-sm); white-space: nowrap; }
