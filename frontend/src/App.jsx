@@ -4,7 +4,7 @@ import {
   Plus, Pencil, Trash2, X, Search, AlertTriangle, CheckCircle2, ArrowRight,
   Clock, ChevronRight, Save, PackageCheck, PackageMinus, Settings, Layers,
   ChevronDown, ChevronUp, ChevronLeft, FolderInput, Eye, UserCog, CalendarRange,
-  Database, Download, Upload, AlertCircle, Copy, GripVertical, FileText, Scissors, Printer, Bell, Menu, Inbox, ShieldCheck, Container, Mail, HistoryIcon, HardHat, Lightbulb, Gauge, Camera
+  Database, Download, Upload, AlertCircle, Copy, GripVertical, FileText, Scissors, Printer, Bell, Menu, Inbox, Sun, Moon, ShieldCheck, Container, Mail, HistoryIcon, HardHat, Lightbulb, Gauge, Camera
 } from "lucide-react";
 import logoEcon from "./assets/logo-econ.jpg";
 import QRCode from "qrcode";
@@ -2267,6 +2267,15 @@ function ModuliIzbornik({ nav, aktivnaStranica, aktivnaKartica, mojaPozicija, on
   });
 }
 
+// Tema sučelja: tamna (zadano) ili svijetla. Izbor se pamti u ovom pregledniku (localStorage "erp_tema"); index.html je
+// primijeni prije prvog prikaza, da stranica ne bljesne u krivoj temi. Ispis dokumenata je uvijek svijetao.
+const procitajTemu = () => { try { return localStorage.getItem("erp_tema") === "light" ? "light" : "dark"; } catch { return "dark"; } };
+const postaviTemu = (tema) => {
+  if (tema === "light") document.documentElement.setAttribute("data-theme", "light");
+  else document.documentElement.removeAttribute("data-theme");
+  try { localStorage.setItem("erp_tema", tema); } catch { /* privatni način preglednika — tema vrijedi dok je stranica otvorena */ }
+};
+
 /* ============================== APP ============================== */
 // Moduli po grupama bočne trake (redoslijed grupa: Prodaja → Proizvodnja → Logistika → Skladište → Financije → Ljudski resursi → Zaštita na radu).
 // "fakturiranje" je ključ modula Financije (zadržan zbog postojećih pozicija).
@@ -2891,6 +2900,8 @@ function BackupModal({ db, update, showToast, onClose }) {
 export default function App() {
   const [db, setDb] = useState(null);
   const [page, setPage] = useState("dashboard");
+  const [tema, setTema] = useState(procitajTemu);
+  const promijeniTemu = () => { const nova = tema === "light" ? "dark" : "light"; postaviTemu(nova); setTema(nova); };
   const [aktivnaKartica, setAktivnaKartica] = useState(null); // { modul, kartica } — javlja je stranica modula (useKarticaIzIzbornika)
   useEffect(() => { javiAktivnuKarticu = setAktivnaKartica; return () => { javiAktivnuKarticu = null; }; }, []);
   const [transportiTab, setTransportiTab] = useState(null); // kartica Transporta koja se otvara iz nadzorne ploče
@@ -3455,6 +3466,10 @@ export default function App() {
               <div style={{ fontSize: 12.5, fontWeight: 600 }}>{zaposlenik?.ime} {zaposlenik?.prezime}</div>
               <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{mojaPozicija?.naziv || "—"}</div>
             </div>
+            <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={promijeniTemu}
+              aria-label={tema === "light" ? "Prebaci na tamnu temu" : "Prebaci na svijetlu temu"} title={tema === "light" ? "Tamna tema" : "Svijetla tema"}>
+              {tema === "light" ? <Moon size={15} /> : <Sun size={15} />}
+            </button>
             <div style={{ position: "relative" }}>
               <button type="button" className="btn btn-ghost btn-sm" aria-label={`Obavijesti o zadacima (${obavijesti.length})`} title="Obavijesti o zadacima" onClick={() => setZvonceOtvoreno((o) => !o)} style={{ position: "relative" }}>
                 <Bell size={15} />
@@ -12554,11 +12569,11 @@ function OtpremnicaPrintModal({ otpremnica, db, onClose, showToast }) {
 
         <table className="doc-table" style={{ marginBottom: 20 }}>
           <thead>
-            <tr style={{ background: "var(--steel)" }}>
-              <th style={{ width: 50, background: "var(--steel)", color: "#fff" }}>Red.br. / RmNr</th>
-              <th style={{ background: "var(--steel)", color: "#fff" }}>Naziv / Name</th>
-              <th style={{ width: 90, background: "var(--steel)", color: "#fff" }}>Jed. Mjere / Maße</th>
-              <th style={{ width: 80, background: "var(--steel)", color: "#fff" }}>Količina / Menge</th>
+            <tr style={{ background: "#f0f0f0" }}>
+              <th style={{ width: 50, background: "#f0f0f0", color: "#111" }}>Red.br. / RmNr</th>
+              <th style={{ background: "#f0f0f0", color: "#111" }}>Naziv / Name</th>
+              <th style={{ width: 90, background: "#f0f0f0", color: "#111" }}>Jed. Mjere / Maße</th>
+              <th style={{ width: 80, background: "#f0f0f0", color: "#111" }}>Količina / Menge</th>
             </tr>
           </thead>
           <tbody>
