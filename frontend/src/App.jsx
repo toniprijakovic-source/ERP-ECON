@@ -27625,7 +27625,7 @@ function LijecnickiPreglediTab({ db, update, spremi, showToast, mozeMijenjati })
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>
         <select className="select" style={{ width: 110 }} aria-label="Godina" value={filtar.godina} onChange={(e) => setFiltar({ ...filtar, godina: e.target.value })}><option value="">Sve godine</option>{godineUputnica.map((g) => <option key={g} value={g}>{g}.</option>)}</select>
         <select className="select" style={{ width: 130 }} aria-label="Vrsta pregleda" value={filtar.vrsta} onChange={(e) => setFiltar({ ...filtar, vrsta: e.target.value })}><option value="">Sve vrste</option>{VRSTE_PREGLEDA.map((v) => <option key={v.key} value={v.key}>{v.naziv}</option>)}</select>
-        <select className="select" style={{ width: 150 }} aria-label="Status" value={filtar.status} onChange={(e) => setFiltar({ ...filtar, status: e.target.value })}><option value="">Svi statusi</option>{["Čeka rezultat", "Obavljeno", "Poništena"].map((s) => <option key={s}>{s}</option>)}</select>
+        <select className="select" style={{ width: 150 }} aria-label="Status" value={filtar.status} onChange={(e) => setFiltar({ ...filtar, status: e.target.value })}><option value="">Svi statusi</option>{["Čeka rezultat", "Obavljeno"].map((s) => <option key={s}>{s}</option>)}</select>
         <Btn variant="primary" size="sm" icon={Plus} disabled={!mozeMijenjati} style={{ marginLeft: "auto" }} onClick={() => setModal({ tip: "uputnica" })}>Nova uputnica</Btn>
       </div>
       {filtrirane.length === 0 ? <EmptyState text="Nema uputnica." /> : (
@@ -27642,7 +27642,7 @@ function LijecnickiPreglediTab({ db, update, spremi, showToast, mozeMijenjati })
                     <Btn size="sm" icon={Printer} onClick={() => ispisi(u)}>PDF</Btn>
                     {u.status !== "Poništena" && <Btn size="sm" disabled={!mozeMijenjati} onClick={() => setModal({ tip: "rezultat", uputnica: u, pregled: pg })}>{u.status === "Obavljeno" ? "Rezultat" : "Upiši rezultat"}</Btn>}
                     {u.kandidat && u.status !== "Poništena" && <Btn size="sm" disabled={!mozeMijenjati} onClick={() => setModal({ tip: "povezi", uputnica: u })}>Poveži s radnikom</Btn>}
-                    {u.status !== "Poništena" && <Btn size="sm" variant="ghost" disabled={!mozeMijenjati} onClick={() => setModal({ tip: "ponisti", uputnica: u })}>Poništi</Btn>}
+                    {u.status === "Čeka rezultat" && !pg && <Btn size="sm" variant="ghost" disabled={!mozeMijenjati} onClick={() => setModal({ tip: "ponisti", uputnica: u })}>Obriši</Btn>}
                   </td>
                 </tr>
               );
@@ -28109,19 +28109,23 @@ function PoveziUputnicuModal({ uputnica, radnici, hrPo, pregledi, spremi, showTo
   );
 }
 
+// Poništavanje uputnice = brisanje (odluka 16.12.2026.): uputnica nestaje iz popisa, a njezin broj se ne broji — ako je bila zadnja izdana,
+// sljedeća nova dobiva isti broj. Briše se samo uputnica koja čeka rezultat (poslužitelj to provjerava).
 function PonistiUputnicuModal({ uputnica, imeRadnika, spremi, showToast, onClose }) {
-  const [razlog, setRazlog] = useState("");
   const [greska, setGreska] = useState("");
+  const [radi, setRadi] = useState(false);
   const ponisti = async () => {
-    const r = await spremi("uputnice", [{ id: uputnica.id, status: "Poništena", ponistenaRazlog: razlog.trim() }]);
+    if (radi) return;
+    setRadi(true);
+    const r = await spremi("uputnice", [], [uputnica.id]);
+    setRadi(false);
     if (!r.ok) { setGreska(r.greska); return; }
-    showToast(`Uputnica ${uputnica.broj} je poništena.`); onClose();
+    showToast(`Uputnica ${uputnica.broj} je obrisana.`); onClose();
   };
   return (
-    <Modal title={`Poništi uputnicu ${uputnica.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="danger" onClick={ponisti}>Poništi uputnicu</Btn></>}>
-      <p style={{ fontSize: 13.5, color: "var(--ink-soft)", marginTop: 0 }}>Uputnica <strong style={{ color: "var(--ink)" }}>{uputnica.broj}</strong> ({imeRadnika(uputnica.zaposlenikId)}, {nazivVrste(uputnica.vrsta)}) ostaje u popisu kao poništena, a njezin broj se više neće koristiti. Poništenje se ne može poništiti.</p>
+    <Modal title={`Obriši uputnicu ${uputnica.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="danger" disabled={radi} onClick={ponisti}>Obriši uputnicu</Btn></>}>
+      <p style={{ fontSize: 13.5, color: "var(--ink-soft)", marginTop: 0 }}>Uputnica <strong style={{ color: "var(--ink)" }}>{uputnica.broj}</strong> ({imeRadnika(uputnica.zaposlenikId)}, {nazivVrste(uputnica.vrsta)}) bit će obrisana i neće se brojati — ako je zadnja izdana, sljedeća nova uputnica dobiva njezin broj. Ako je uputnica već isprintana, uništite papir.</p>
       <ZnrGreska tekst={greska} />
-      <Field label="Razlog (neobavezno)"><input className="input" value={razlog} onChange={(e) => setRazlog(e.target.value)} placeholder="npr. pogrešan radnik" /></Field>
     </Modal>
   );
 }

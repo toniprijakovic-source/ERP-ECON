@@ -143,8 +143,6 @@ const kratko = (r) => `HTTP ${r.s} ${r.j?.error || ""}`;
   r = await up(T.adm, [tuđa]);
   const u1n = r.j?.uputnice?.find((x) => x.id === "u1");
   provjeri("izdana uputnica se ne mijenja (polja, broj, datum, radnik, vrsta ostaju)", r.s === 200 && u1n.polja.ime === u1.polja.ime && u1n.polja.oib === u1.polja.oib && u1n.broj === "66/2026" && u1n.datum === "2026-10-29" && u1n.zaposlenikId === "e1" && u1n.vrsta === "prethodni");
-  r = await up(T.adm, [], ["u1"]);
-  provjeri("brisanje uputnice nije dopušteno (400)", r.s === 400, kratko(r));
   await odobri(["0101"]);
   r = await up(T.adm, [uput("u4", "e1", "periodicki", "2026-10-30", { radnoMjestoId: rm("0101").id })]);
   provjeri("posao izvan F.6 bez izričitog zahtjeva → 400", r.s === 400 && /izričit zahtjev/.test(r.j?.error || ""), kratko(r));
@@ -170,16 +168,21 @@ const kratko = (r) => `HTTP ${r.s} ${r.j?.error || ""}`;
   // statusi
   r = await up(T.adm, [{ id: "u1", status: "Obavljeno", pregledId: "pg1" }]);
   provjeri("rezultat stigao: Čeka rezultat → Obavljeno (veza na pregled)", r.s === 200 && r.j.uputnice.find((x) => x.id === "u1").status === "Obavljeno" && r.j.uputnice.find((x) => x.id === "u1").pregledId === "pg1", kratko(r));
+  r = await up(T.adm, [], ["u1"]);
+  provjeri("  obavljena uputnica (upisan rezultat) se ne briše → 400", r.s === 400 && /rezultat/.test(r.j?.error || ""), kratko(r));
   r = await up(T.adm, [{ id: "u1", status: "Čeka rezultat" }]);
   provjeri("  vraćanje na Čeka rezultat (npr. pogrešan unos)", r.j.uputnice.find((x) => x.id === "u1").status === "Čeka rezultat");
   r = await up(T.adm, [{ id: "u3", status: "Poništena", ponistenaRazlog: "Pogrešan radnik" }]);
-  const u3 = r.j?.uputnice?.find((x) => x.id === "u3");
-  provjeri("poništavanje: status, razlog, datum i tko je poništio", u3?.status === "Poništena" && u3.ponistenaRazlog === "Pogrešan radnik" && u3.ponistioId === "adm" && !!u3.ponistenaDatum, kratko(r));
-  r = await up(T.adm, [{ id: "u3", status: "Čeka rezultat" }]);
-  provjeri("  poništena uputnica je konačna", r.j.uputnice.find((x) => x.id === "u3").status === "Poništena");
+  provjeri("poništavanje statusom (stari prozor) → 400 s uputom za F5", r.s === 400 && /osvježite stranicu/.test(r.j?.error || ""), kratko(r));
+  r = await up(T.adm, [], ["u3"]);
+  provjeri("poništavanje = brisanje: uputnica koja čeka rezultat se briše", r.s === 200 && !r.j.uputnice.some((x) => x.id === "u3"), kratko(r));
   r = await up(T.adm, [uput("u13", "e1", "periodicki", "2026-10-31")]);
+  const n13 = r.j?.uputnice?.find((x) => x.id === "u13")?.redniBroj;
+  r = await up(T.adm, [], ["u13"]);
+  r = await up(T.adm, [uput("u14", "e1", "periodicki", "2026-10-31")]);
+  provjeri("  broj obrisane zadnje uputnice se ne broji — sljedeća dobiva isti broj", r.s === 200 && r.j.uputnice.find((x) => x.id === "u14")?.redniBroj === n13 && !r.j.uputnice.some((x) => x.id === "u13"), kratko(r) + " " + n13);
   const brojevi2026 = r.j.uputnice.filter((x) => x.godina === 2026).map((x) => x.redniBroj).sort((a, b) => a - b);
-  provjeri("brojevi 2026. idu redom bez rupa i ponavljanja, poništena se broji (nema ponovne upotrebe broja)", JSON.stringify(brojevi2026) === JSON.stringify([66, 67, 68, 69, 70, 71]) || (new Set(brojevi2026).size === brojevi2026.length && brojevi2026.every((b, i) => i === 0 || b === brojevi2026[i - 1] + 1)), JSON.stringify(brojevi2026));
+  provjeri("brojevi 2026. bez ponavljanja (obrisana uputnica ostavlja rupu samo ako nije bila zadnja)", new Set(brojevi2026).size === brojevi2026.length && brojevi2026[0] === 66, JSON.stringify(brojevi2026));
 
   // osoba koja još nije zaposlena: samo prethodni pregled, podaci se upisuju ručno, uputnica nema zaposlenika dok se ne poveže
   const OIB_NOVI = oibIz("4567890123");

@@ -2526,13 +2526,25 @@ const promijeniUputnicu = (staro, u, zaposlenikId, sada) => {
   if (staro.status === "Poništena") return staro;
   if (u.status === "Obavljeno" && staro.status === "Čeka rezultat") return { ...staro, status: "Obavljeno", pregledId: znrTekst(u.pregledId, 60) || null };
   if (u.status === "Čeka rezultat" && staro.status === "Obavljeno") return { ...staro, status: "Čeka rezultat", pregledId: null };
-  if (u.status === "Poništena") return { ...staro, status: "Poništena", ponistenaRazlog: znrTekst(u.ponistenaRazlog, 300), ponistenaDatum: sada, ponistioId: zaposlenikId };
+  // stari prozor aplikacije (prije 16.12.2026.) još šalje status "Poništena" — poništena uputnica se sada briše, treba osvježiti stranicu
+  if (u.status === "Poništena") throw greskaZahtjeva(400, "Uputnica se više ne poništava nego briše (gumb Obriši) — osvježite stranicu (F5) i pokušajte ponovno.");
   return staro;
 };
 // Nova uputnica: provjere, pa broj = (najveći broj te godine ili početni broj iz postavki) + 1. Povratni pokušaj istog id-a ne stvara drugu uputnicu.
+// Poništavanje = BRISANJE (odluka 16.12.2026.): poništena uputnica se ne čuva i njezin broj se ne broji — ako je bila zadnja, sljedeća dobiva isti broj.
+// Briše se samo uputnica koja čeka rezultat (ili stara, već poništena); obavljena ili ona na koju je upisan rezultat pregleda ne briše se.
 const prilagodiUputnice = (req) => async (upsert, trenutno, client) => {
-  if (Array.isArray(req.body.remove) && req.body.remove.length) throw greskaZahtjeva(400, "Izdana uputnica se ne briše — poništi je (broj se ne smije ponoviti).");
+  const zaBrisanje = Array.isArray(req.body.remove) ? req.body.remove.map((id) => znrTekst(id, 60)).filter(Boolean) : [];
+  if (zaBrisanje.length) {
+    const pregledi = (await ucitajKljucKlijent(client, "pregledi")) || [];
+    for (const id of zaBrisanje) {
+      const u = trenutno.find((x) => x.id === id);
+      if (!u) continue;
+      if (u.status === "Obavljeno" || u.pregledId || pregledi.some((p) => p.uputnicaId === id)) throw greskaZahtjeva(400, `Uputnica ${u.broj} ima upisan rezultat pregleda — ne može se obrisati.`);
+    }
+  }
   const sada = new Date().toISOString();
+  trenutno = trenutno.filter((u) => !zaBrisanje.includes(u.id)); // brojevi obrisanih se ne broje
   const stara = new Map(trenutno.map((u) => [u.id, u]));
   let kontekst = null;
   const brojaci = new Map();
