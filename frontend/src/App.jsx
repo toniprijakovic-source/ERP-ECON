@@ -12,6 +12,7 @@ import { napraviPdfUpitaMaterijala, napraviPdfDokumentaNabave, napraviPdfPonude,
 import { napraviPdfPonudeLasera, PRIJEVODI_PONUDE_LASERA } from "./pdfPonudeLasera";
 import { statistikaIsporuka, statistikaGodine, tezinaOtpremnice as tezinaOtpremniceLogika, tezinaStavkeOtpremnice, isporucenoPoStavkama } from "./statistikaIsporuka";
 import { satiPoRadnicimaIOperacijama, projektiSaSatima } from "./satiPoProjektu";
+import { provjeriPodjelu, napraviPodjelu, atestIsteSarze } from "./podjelaMaticnog";
 import { trosakKooperanataPoProjektima } from "./kooperantiTrosak";
 import { razlikaProgramaRezanja } from "./programiRezanjaPatch";
 import { cjenikZaPonudu, prilagodjeneSatnice, postotakPopustaPonude, primijeniPopust, tekstPostotka } from "./ponudaCijena";
@@ -3530,7 +3531,7 @@ export default function App() {
           {aktivnaStranica === "dashboard" && <Dashboard db={db} update={update} showToast={showToast} setPage={setPage} otvoriProjekt={(id) => { if (dopusteniKljucevi.includes("projekti")) setOtvoriProjektId(id); setPage("projekti"); }} mojId={zaposlenik?.id} mojaPozicija={mojaPozicija} patchZadatakIzvrseno={patchZadatakIzvrseno} patchZadatakNapomena={patchZadatakNapomena} dodajZadatakNaProjekt={dodajZadatakNaProjekt} potvrdiObavijesti={potvrdiObavijesti} otvoriTransporte={() => { setTransportiTab("narudzbe"); setPage("transporti"); }} otvoriUskladenost={(grupa) => { setEvidencijaSatiPocetak({ tab: "satinalozi", prikaz: "uskladenost", grupa: grupa || "radiona" }); setPage("evidencijasati"); }} refetchKljuc={refetchKljuc} osvjeziTroskoveRacuna={osvjeziTroskoveRacuna} />}
           {aktivnaStranica === "direktor" && <DirektorskiPregledPage db={db} mojId={zaposlenik?.id} showToast={showToast} mojaPozicija={mojaPozicija} otvoriProjekt={(id) => { if (dopusteniKljucevi.includes("projekti")) { setOtvoriProjektId(id); setPage("projekti"); } else showToast("Nemate pristup modulu Projekti."); }} />}
           {aktivnaStranica === "skladiste" && <SkladistePage db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} dodajMaticne={dodajMaticne} refetchKljuc={refetchKljuc} mojId={zaposlenik?.id} />}
-          {aktivnaStranica === "kontrola" && <KontrolaKvalitetePage db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} projektId={kkProjektId} ocistiProjekt={() => setKkProjektId(null)} />}
+          {aktivnaStranica === "kontrola" && <KontrolaKvalitetePage db={db} update={update} showToast={showToast} dodajMaticne={dodajMaticne} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} projektId={kkProjektId} ocistiProjekt={() => setKkProjektId(null)} />}
           {aktivnaStranica === "transporti" && <TransportiPage db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} pocetniTab={transportiTab} ocistiTab={() => setTransportiTab(null)} />}
           {aktivnaStranica === "nabava" && <NabavaPage db={db} update={update} patchUpiti={patchUpiti} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} dodajMaticne={dodajMaticne} refetchKljuc={refetchKljuc} osvjeziTroskoveRacuna={osvjeziTroskoveRacuna} />}
           {aktivnaStranica === "proizvodnja" && <ProizvodnjaPage refetchKljuc={refetchKljuc} spremiCiljano={spremiCiljano} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} otvoriProjekt={dopusteniKljucevi.includes("projekti") ? (id) => { setOtvoriProjektId(id); setPage("projekti"); } : undefined} />}
@@ -6536,7 +6537,7 @@ function ZaprimanjeModal({ narudzbenica, db, onPotvrdi, onClose }) {
 
 /* ============================== KONTROLA KVALITETE ============================== */
 // Matična knjiga materijala (jedan zapis po isporuci/šarži) i lista ugrađenog materijala po projektu.
-function KontrolaKvalitetePage({ db, update, showToast, mojaPozicija, mojId, projektId, ocistiProjekt }) {
+function KontrolaKvalitetePage({ db, update, showToast, dodajMaticne, mojaPozicija, mojId, projektId, ocistiProjekt }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "kontrola");
   const [tab, setTab] = useState(() => (projektId && dozvKartice.some((k) => k.key === "ugradeni") ? "ugradeni" : (dozvKartice[0]?.key || "maticna")));
   useKarticaIzIzbornika("kontrola", tab, setTab, dozvKartice);
@@ -6550,18 +6551,21 @@ function KontrolaKvalitetePage({ db, update, showToast, mojaPozicija, mojId, pro
         {dozvKartice.some((k) => k.key === "ugradeni") && <div className={`nav-tab ${tab === "ugradeni" ? "active" : ""}`} onClick={() => setTab("ugradeni")}>Ugrađeni materijal</div>}
         {dozvKartice.some((k) => k.key === "nesukladnosti") && <div className={`nav-tab ${tab === "nesukladnosti" ? "active" : ""}`} onClick={() => setTab("nesukladnosti")}>Nesukladnosti</div>}
       </div>
-      {tab === "maticna" && <MaticnaKnjigaTab db={db} update={update} showToast={showToast} mozeMijenjati={dozvolaZaKarticu(mojaPozicija, "kontrola", "maticna").izmjene} />}
+      {tab === "maticna" && <MaticnaKnjigaTab db={db} update={update} showToast={showToast} dodajMaticne={dodajMaticne} mozeMijenjati={dozvolaZaKarticu(mojaPozicija, "kontrola", "maticna").izmjene} />}
       {tab === "ugradeni" && <UgradeniMaterijalTab db={db} showToast={showToast} pocetniProjektId={projektId} />}
       {tab === "nesukladnosti" && <NesukladnostiTab db={db} showToast={showToast} mojId={mojId} />}
     </div>
   );
 }
 
-function MaticnaKnjigaTab({ db, update, showToast, mozeMijenjati }) {
+function MaticnaKnjigaTab({ db, update, showToast, dodajMaticne, mozeMijenjati }) {
   const knjiga = db.maticnaKnjiga || [];
   const potrosnja = useMemo(() => potrosnjaPoMaticnim(db.izdatnice), [db.izdatnice]);
   const [filtar, setFiltar] = useState("svi");
   const [forma, setForma] = useState(null);
+  // Podjela po šaržama: nove šarže [{ kolicina, sarza }] koje dobivaju svoje matične brojeve (podjelaMaticnog.js)
+  const [podjela, setPodjela] = useState([]);
+  const [spremam, setSpremam] = useState(false);
   const [naljepnicaZa, setNaljepnicaZa] = useState(null);
   const dobavljacNaziv = (id) => (db.dobavljaci || []).find((d) => d.id === id)?.naziv || "";
   const redovi = useMemo(() => [...knjiga]
@@ -6571,8 +6575,9 @@ function MaticnaKnjigaTab({ db, update, showToast, mozeMijenjati }) {
   const bezAtesta = knjiga.filter((z) => !z.atestBroj || !z.atestVrsta).length;
   const prazno = () => ({ id: null, materijalId: "", kvaliteta: "", sarza: "", atestBroj: "", atestVrsta: "", datum: todayISO(), kolicinaPrimljeno: "", otpremnicaDobavljaca: "", dimenzije: "", napomena: "" });
   // redak popisa već nosi dimenzije (spremljene ili pronađene na narudžbenici) — kod spremanja se upisuju na zapis
-  const uredi = (z) => setForma({ ...z, kolicinaPrimljeno: String(z.kolicinaPrimljeno ?? ""), otpremnicaDobavljaca: z.otpremnicaDobavljaca || "", dimenzije: z.dimenzije || "", napomena: z.napomena || "" });
+  const uredi = (z) => { setPodjela([]); setForma({ ...z, kolicinaPrimljeno: String(z.kolicinaPrimljeno ?? ""), otpremnicaDobavljaca: z.otpremnicaDobavljaca || "", dimenzije: z.dimenzije || "", napomena: z.napomena || "" }); };
   const postavi = (patch) => setForma((f) => ({ ...f, ...patch }));
+  const postaviDio = (k, patch) => setPodjela((d) => d.map((x, j) => (j === k ? { ...x, ...patch } : x)));
   const odaberiMaterijal = (id) => { const m = db.materijali.find((x) => x.id === id); postavi({ materijalId: id, kvaliteta: m?.kvaliteta || "" }); };
   const sarzaGotova = () => {
     // Ista šarža i kvaliteta već ima atest — ponudi ga umjesto ponovnog upisa.
@@ -6580,12 +6585,30 @@ function MaticnaKnjigaTab({ db, update, showToast, mozeMijenjati }) {
     const slican = knjiga.find((z) => z.id !== forma.id && z.sarza === forma.sarza.trim() && (z.kvaliteta || "") === (forma.kvaliteta || "") && z.atestBroj);
     if (slican) postavi({ atestBroj: slican.atestBroj, atestVrsta: slican.atestVrsta || forma.atestVrsta });
   };
-  const spremi = () => {
+  const spremi = async () => {
+    if (spremam) return;
     const kol = Number(String(forma.kolicinaPrimljeno).replace(",", "."));
     if (!forma.id && !forma.materijalId) { showToast("Odaberi materijal."); return; }
     if (!(kol > 0)) { showToast("Upiši primljenu količinu."); return; }
     if (forma.id && kol < (potrosnja.get(forma.id) || 0) - 0.0005) { showToast(`Primljena količina ne može biti manja od već izdane (${zaokruziKolicinu(potrosnja.get(forma.id))}).`); return; }
     const polja = { kvaliteta: forma.kvaliteta || "", sarza: forma.sarza.trim(), atestBroj: forma.atestBroj.trim(), atestVrsta: forma.atestVrsta || "", datum: forma.datum || todayISO(), otpremnicaDobavljaca: (forma.otpremnicaDobavljaca || "").trim(), dimenzije: (forma.dimenzije || "").trim(), napomena: forma.napomena || "", kolicinaPrimljeno: zaokruziKolicinu(kol) };
+    if (forma.id && podjela.length) {
+      // Podjela po šaržama: izvorni broj (s izmjenama iz obrasca) i novi brojevi idu u jednom slanju; brojeve dodjeljuje poslužitelj.
+      const p = provjeriPodjelu({ ukupno: kol, izdano: potrosnja.get(forma.id) || 0, sarzaIzvornog: polja.sarza, dijelovi: podjela });
+      if (p.greska) { showToast(p.greska); return; }
+      const izvorniZapis = knjiga.find((z) => z.id === forma.id);
+      if (!izvorniZapis || !dodajMaticne) { showToast("Matični broj nije pronađen — osvježi stranicu i pokušaj ponovno."); return; }
+      const { izvorni, novi } = napraviPodjelu({ izvorni: izvorniZapis, polja, ukupno: kol, dijelovi: podjela, knjiga, noviId: () => uid("mb") });
+      setSpremam(true);
+      const spremljeni = await dodajMaticne([izvorni, ...novi]);
+      setSpremam(false);
+      const brojPoId = new Map(spremljeni.map((z) => [z.id, z.broj]));
+      if (!novi.some((n) => brojPoId.has(n.id))) return; // greška je već javljena, obrazac ostaje otvoren
+      showToast(`Matični broj ${izvorniZapis.broj} podijeljen — ${novi.map((n) => `šarža ${n.sarza}: ${brojPoId.get(n.id) ?? "?"}`).join(", ")}. Naljepnice ispiši gumbom Naljepnica u retku.`, 9000);
+      setPodjela([]);
+      setForma(null);
+      return;
+    }
     if (forma.id) {
       update("maticnaKnjiga", knjiga.map((z) => (z.id === forma.id ? { ...z, ...polja } : z)));
       showToast("Matični broj spremljen.");
@@ -6612,7 +6635,7 @@ function MaticnaKnjigaTab({ db, update, showToast, mozeMijenjati }) {
         {bezAtesta > 0 && <span style={{ fontSize: 12.5, color: "var(--rust)" }}>Atest nedostaje za {bezAtesta} {bezAtesta === 1 ? "matični broj" : "matičnih brojeva"}.</span>}
       </div>
       <EntityPage
-        title="" data={redovi} onAdd={() => setForma(prazno())} onEdit={uredi} onDelete={brisi}
+        title="" data={redovi} onAdd={() => { setPodjela([]); setForma(prazno()); }} onEdit={uredi} onDelete={brisi}
         addLabel="Novi zapis" searchKeys={["broj", "naziv", "sifra", "dimenzije", "kvaliteta", "sarza", "atestBroj", "narudzbenicaBroj", "otpremnicaDobavljaca"]} readOnly={!mozeMijenjati}
         rowClass={(r) => (r.bezAtesta ? "row-warn" : "")}
         columns={[
@@ -6628,7 +6651,7 @@ function MaticnaKnjigaTab({ db, update, showToast, mozeMijenjati }) {
         ]}
       />
       {forma && (
-        <Modal title={forma.id ? `Matični broj ${forma.broj}` : "Novi zapis u matičnoj knjizi"} onClose={() => setForma(null)} footer={<><Btn onClick={() => setForma(null)}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={spremi}>Spremi</Btn></>}>
+        <Modal title={forma.id ? `Matični broj ${forma.broj}` : "Novi zapis u matičnoj knjizi"} onClose={() => setForma(null)} footer={<><Btn onClick={() => setForma(null)}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={spremi} disabled={spremam}>{spremam ? "Spremam…" : "Spremi"}</Btn></>}>
           {forma.id ? (
             <p style={{ fontSize: 13, marginBottom: 10 }}><b>{forma.naziv}</b> <span className="f-mono" style={{ color: "var(--ink-faint)" }}>{formatSifre(forma.sifra)}</span></p>
           ) : (
@@ -6641,7 +6664,12 @@ function MaticnaKnjigaTab({ db, update, showToast, mozeMijenjati }) {
           )}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <Field label="Kvaliteta materijala"><KvalitetaOznakaSelect kvalitete={db.kvaliteteMaterijala} value={forma.kvaliteta} onChange={(v) => postavi({ kvaliteta: v })} /></Field>
-            <Field label="Šarža"><input className="input f-mono" value={forma.sarza || ""} onChange={(e) => postavi({ sarza: e.target.value })} onBlur={sarzaGotova} /></Field>
+            <Field label="Šarža">
+              <input className="input f-mono" value={forma.sarza || ""} onChange={(e) => postavi({ sarza: e.target.value })} onBlur={sarzaGotova} />
+              {forma.id && mozeMijenjati && dodajMaticne && !podjela.length && (
+                <button type="button" onClick={() => setPodjela([{ kolicina: "", sarza: "" }])} style={{ ...STIL_LINK_GUMBA, marginTop: 4 }}>+ podijeli na više šarži</button>
+              )}
+            </Field>
             <Field label="Atest materijala (broj)"><input className="input f-mono" value={forma.atestBroj || ""} onChange={(e) => postavi({ atestBroj: e.target.value })} /></Field>
             <Field label="Vrsta atesta">
               <select className="select" value={forma.atestVrsta || ""} onChange={(e) => postavi({ atestVrsta: e.target.value })}>
@@ -6654,6 +6682,42 @@ function MaticnaKnjigaTab({ db, update, showToast, mozeMijenjati }) {
             <Field label="Otpremnica dobavljača (broj)"><input className="input f-mono" value={forma.otpremnicaDobavljaca || ""} onChange={(e) => postavi({ otpremnicaDobavljaca: e.target.value })} /></Field>
             <Field label="Dimenzije (s narudžbenice)"><input className="input f-mono" placeholder="npr. 6000 mm ili 3000 × 1500 mm" value={forma.dimenzije || ""} onChange={(e) => postavi({ dimenzije: e.target.value })} /></Field>
           </div>
+          {forma.id && podjela.length > 0 && (() => {
+            const izdano = potrosnja.get(forma.id) || 0;
+            const jm = forma.jm || "";
+            const p = provjeriPodjelu({ ukupno: Number(String(forma.kolicinaPrimljeno).replace(",", ".")), izdano, sarzaIzvornog: forma.sarza, dijelovi: podjela });
+            const upisano = podjela.every((d) => String(d.kolicina).trim() !== "" && String(d.sarza).trim() !== "");
+            return (
+              <div className="card" style={{ padding: 12, marginBottom: 14, background: "var(--surface-alt)" }}>
+                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Podjela po šaržama</div>
+                <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 8 }}>
+                  Na stanju {p.naStanju} {jm}{izdano > 0.0005 ? ` — izdano ${zaokruziKolicinu(izdano)} ${jm} ostaje na ovom broju` : ""}. Svaka nova šarža dobiva svoj matični broj s istim materijalom, dobavljačem, narudžbenicom, otpremnicom i dimenzijama. Atest se prenosi samo ako ista šarža već ima atest; inače ga upiši na novom broju.
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "baseline", fontSize: 12.5, padding: "6px 0", borderBottom: "1px solid var(--line)" }}>
+                  <span className="f-mono" style={{ fontWeight: 700 }}>{forma.broj}</span>
+                  <span style={{ color: "var(--ink-soft)" }}>šarža {forma.sarza || "—"}</span>
+                  <span style={{ marginLeft: "auto" }}>ostaje <strong className="f-mono">{Number.isFinite(p.ostaje) ? p.ostaje : "—"} {jm}</strong>{izdano > 0.0005 && Number.isFinite(p.ostaje) ? <span style={{ color: "var(--ink-soft)" }}> (izdano {zaokruziKolicinu(izdano)}, na stanju {Math.max(0, zaokruziKolicinu(p.ostaje - izdano))})</span> : null}</span>
+                </div>
+                {podjela.map((d, k) => {
+                  const atest = atestIsteSarze(knjiga.filter((z) => z.id !== forma.id), d.sarza, forma.kvaliteta);
+                  return (
+                    <div key={k} style={{ marginTop: 8 }}>
+                      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                        <input className="input f-mono" style={{ width: 84, flexShrink: 0, textAlign: "right" }} inputMode="decimal" placeholder="količina" aria-label={`Količina ${k + 1}. nove šarže`} value={d.kolicina} onChange={(e) => postaviDio(k, { kolicina: e.target.value })} />
+                        <span style={{ fontSize: 11.5, color: "var(--ink-soft)", minWidth: 22 }}>{jm}</span>
+                        <input className="input f-mono" style={{ flex: 1, minWidth: 0 }} placeholder="šarža (novi matični broj)" aria-label={`Šarža ${k + 1}. nove šarže`} value={d.sarza} onChange={(e) => postaviDio(k, { sarza: e.target.value })} />
+                        <button type="button" className="btn btn-icon btn-ghost" aria-label={`Ukloni ${k + 1}. novu šaržu`} onClick={() => setPodjela((x) => x.filter((_, j) => j !== k))}><X size={14} /></button>
+                      </div>
+                      {atest && <div style={{ fontSize: 10.5, color: "var(--ink-soft)", marginTop: 2 }}>atest {atest.atestBroj}{atest.atestVrsta ? ` (${atest.atestVrsta})` : ""} prenosi se s matičnog broja {atest.broj}</div>}
+                    </div>
+                  );
+                })}
+                <button type="button" onClick={() => setPodjela((d) => [...d, { kolicina: "", sarza: "" }])} style={{ ...STIL_LINK_GUMBA, marginTop: 8 }}>+ još jedna šarža</button>
+                {upisano && p.greska && <div style={{ fontSize: 12, color: "var(--rust)", marginTop: 8 }}>{p.greska}</div>}
+                {upisano && !p.greska && <div style={{ fontSize: 11.5, color: "var(--ink-soft)", marginTop: 8 }}>Kod spremanja {podjela.length === 1 ? "nastaje 1 novi matični broj" : podjela.length < 5 ? `nastaju ${podjela.length} nova matična broja` : `nastaje ${podjela.length} novih matičnih brojeva`}; izdatnice ostaju na {forma.broj}.</div>}
+              </div>
+            );
+          })()}
           {zahtijevanaVrstaAtesta(forma.kvaliteta) && <p style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 8 }}>Za kvalitetu {forma.kvaliteta} traži se atest {zahtijevanaVrstaAtesta(forma.kvaliteta)}{zahtijevanaVrstaAtesta(forma.kvaliteta) === "2.2" ? " ili viši" : ""}.</p>}
           <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 8 }}>PDF atesta spremi na Z: u mapu Econ_{GODINA_MAPA}_Kontrola kvalitete\Atesti materijala ERP pod imenom {forma.broj ? `${forma.broj}.pdf` : "matičnog broja (npr. 3706.pdf)"}, dodatne stranice {forma.broj ? `${forma.broj}.1.pdf` : "3706.1.pdf"}. Kad je atest spremljen pod drugim matičnim brojem (ista šarža), u broj atesta upiši taj broj.</p>
           <Field label="Napomena"><textarea className="textarea" rows={2} value={forma.napomena} onChange={(e) => postavi({ napomena: e.target.value })} /></Field>
