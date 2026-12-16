@@ -3012,6 +3012,13 @@ export default function App() {
   // nova verzija — ako jest, pokaže se traka s gumbom "Osvježi", a aplikacija se sama ponovno učita
   // čim je sigurno: nije otvoren nijedan prozor (obrazac) i nitko ništa nije radio 10 minuta.
   const [novaVerzija, setNovaVerzija] = useState(false);
+  // Pomoćnik za 2027. (prosinac 2026.): stari pomoćnici (instalirani prije 19.11.2026.) otvaraju samo mape ECON_2026, pa se na svakom
+  // Windows računalu jednom pokaže traka "Instalirajte novog pomoćnika". Preglednik ne može provjeriti što je instalirano, zato se
+  // potvrda pamti po pregledniku (pomoćnik se i instalira po računalu i Windows korisniku); "Kasnije" sakriva traku do zatvaranja preglednika.
+  const [trebaPomocnik, setTrebaPomocnik] = useState(() => {
+    try { return /Windows/.test(navigator.userAgent) && (Number(localStorage.getItem(KLJUC_POMOCNIKA)) || 0) < VERZIJA_POMOCNIKA && sessionStorage.getItem("econ_pomocnik_kasnije") !== "1"; } catch { return false; }
+  });
+  const potvrdiPomocnika = () => { try { localStorage.setItem(KLJUC_POMOCNIKA, String(VERZIJA_POMOCNIKA)); } catch { /* privatni način */ } setTrebaPomocnik(false); };
   const [izbornikOtvoren, setIzbornikOtvoren] = useState(false); // izbornik modula na mobitelu (☰)
   const [cekaBrisanje, setCekaBrisanje] = useState(null); // { akcija, naziv } — brisanje koje čeka potvrdu
   useEffect(() => { potvrdaBrisanjaHost = setCekaBrisanje; return () => { potvrdaBrisanjaHost = null; }; }, []);
@@ -3525,6 +3532,16 @@ export default function App() {
             <Btn variant="primary" size="sm" onClick={() => window.location.reload()}>Osvježi</Btn>
           </div>
         )}
+        {trebaPomocnik && (
+          <div role="status" style={{ padding: "8px 24px", background: "var(--info-soft)", borderBottom: "1px solid var(--line)", color: "var(--ink)", fontSize: 13, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <span><strong>Instalirajte novog pomoćnika za 2027.</strong> Bez njega se od 1.1.2027. na ovom računalu ne otvaraju mape projekata i atesti s diska Z:. Preuzmite datoteku, pokrenite je (dvoklik) i kliknite „Instalirao sam”. Ako ste pomoćnika instalirali nakon 19.11.2026., samo kliknite „Instalirao sam”.</span>
+            <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <a className="btn btn-primary btn-sm" href={`${URL_POMOCNIKA}?v=${VERZIJA_POMOCNIKA}`} download="econ-pomocnik-instalacija.cmd">Preuzmi pomoćnika</a>
+              <Btn size="sm" onClick={() => { potvrdiPomocnika(); showToast("Hvala — pomoćnik je označen kao instaliran na ovom računalu."); }}>Instalirao sam</Btn>
+              <Btn size="sm" variant="ghost" onClick={() => { try { sessionStorage.setItem("econ_pomocnik_kasnije", "1"); } catch { /* */ } setTrebaPomocnik(false); }}>Kasnije</Btn>
+            </span>
+          </div>
+        )}
 
         <div className="erp-sadrzaj" style={{ padding: 24, flex: 1, overflowY: "auto", minWidth: 0, minHeight: 0 }}>
           <PracenjeAktivnosti modul={aktivnaStranica} />
@@ -3604,6 +3621,9 @@ const STIL_LINK_GUMBA = { background: "none", border: "none", padding: 0, cursor
 const izvuciPutanjuMape = (tekst) => { const m = String(tekst || "").match(/([A-Za-z]:\\[^)\n]+|\\\\[^\s)\\]+\\[^)\n]+)/); return m ? m[1].trim() : ""; };
 const urlOtvoriMapu = (putanja) => `econ-mapa:${encodeURIComponent(putanja).replace(/'/g, "%27")}`;
 const URL_POMOCNIKA = "/econ-pomocnik-instalacija.cmd";
+// Verzija pomoćnika koju traka "Instalirajte novog pomoćnika" traži (2 = radi za svaku godinu, od 19.11.2026.); povećati kad se .cmd bitno promijeni.
+const VERZIJA_POMOCNIKA = 2;
+const KLJUC_POMOCNIKA = "econ_pomocnik_verzija";
 const GODINA_MAPA = new Date().getFullYear(); // godina u nazivima mapa na Z: (Econ_<godina>_Projekti …), samo za tekstove uputa
 // Mapa projekta: ručno upisana putanja (polje "Mapa projekta") ili automatski econ-projekt:<šifra> — pomoćnik otvara
 // mapu u Z:\ECON_<godina>\ECON_<godina>\Econ_<godina>_Projekti (tekuća godina, pa dvije prethodne) čije ime počinje šifrom (npr. "RN 01-33_Regal za limove").
