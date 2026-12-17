@@ -579,7 +579,7 @@ const VRSTE_DANA = [
   { key: "detasman", label: "Detašman" },
   { key: "detasmanGodisnji", label: "Detašman - Godišnji" },
   { key: "placeniDopust", label: "Plaćeni dopust" },
-  { key: "neplaceniDopust", label: "Neplaćeni dopust" },
+  { key: "neplaceniDopust", label: "Neopravdani izostanak" },
   { key: "sluzbeniPut", label: "Službeni put" },
   { key: "montazaHR", label: "Montaža HR" },
 ];
@@ -592,8 +592,10 @@ const OZNAKA_VRSTE_DANA = {
   detasman: { kratica: "DE", boja: "#4A6A21", bg: "#EEF3E6", naziv: "Detašman" },
   detasmanGodisnji: { kratica: "DG", boja: "#2F5D50", bg: "#E4F0EC", naziv: "Detašman - godišnji" },
   placeniDopust: { kratica: "PD", boja: "#6B3FA0", bg: "#F1EAF7", naziv: "Plaćeni dopust" },
-  // NEPLAĆENI DOPUST (odluka 8.12.2026.): u evidenciji se za taj dan vidi norma (8 h), ali ne ulazi u obračun — ispod obračuna ide napomena.
-  neplaceniDopust: { kratica: "ND", boja: "#6B4F3A", bg: "#F3ECE5", naziv: "Neplaćeni dopust" },
+  // NEOPRAVDANI IZOSTANAK (NI; do 17.12.2026. zvao se "neplaćeni dopust" ND — knjigovodstvo: neplaćeni dopust ide samo na pisani zahtjev).
+  // Interni ključ ostaje "neplaceniDopust" (postojeći zapisi u bazi). U evidenciji se za taj dan vidi norma (8 h), ali ne ulazi u obračun —
+  // ispod obračuna ide napomena s razdobljem.
+  neplaceniDopust: { kratica: "NI", boja: "#6B4F3A", bg: "#F3ECE5", naziv: "Neopravdani izostanak" },
   sluzbeniPut: { kratica: "SP", boja: "#1B6B78", bg: "#E5F2F3", naziv: "Službeni put" },
   montazaHR: { kratica: "MH", boja: "#3D4A8A", bg: "#E8EAF6", naziv: "Montaža HR" },
 };
@@ -662,7 +664,7 @@ const uEvidencijiMjeseca = (z, mjesec) => !!z && (z.status === "Aktivan" || !!z.
 // dana — bolovanje (isto i očinski i roditeljski) samo se evidentira, detašman se ne isplaćuje u plaći. Vrijedi kad je ta vrsta upisana na sam praznik
 // (vidi obracunDana) i kad praznik bez zapisa pada usred nje: zadnji radni dan prije i prvi radni dan poslije praznika (vikendi i drugi praznici se
 // preskaču) imaju vrstu iz iste skupine. Godišnji, plaćeni dopust i službeni put ne mijenjaju praznik (praznik se plaća kao i dosad).
-// Neplaćeni dopust (8.12.2026.) ima svoju skupinu: praznik usred neplaćenog dopusta također se ne plaća (vodi se kao ND).
+// Neopravdani izostanak (NI, ključ neplaceniDopust) ima svoju skupinu: praznik usred neopravdanog izostanka također se ne plaća (vodi se kao NI).
 const SKUPINA_PREKO_PRAZNIKA = { bolovanje: "bolovanje", ocinski: "bolovanje", roditeljski: "bolovanje", detasman: "detasman", detasmanGodisnji: "detasman", neplaceniDopust: "neplaceniDopust" };
 const vrsteDanaCache = new WeakMap();
 // "zaposlenikId|datum" -> Set vrsta zapisa tog dana
@@ -25515,7 +25517,7 @@ const sazetakDanaEvidencije = (zapisi, postavkePlaca, skinuto = 0, zaposlenik = 
   if (!zapisi.length) return null;
   const posebna = zapisi.find((z) => z.vrsta !== "rad");
   if (posebna?.vrsta === "neplaceniDopust") {
-    // Neplaćeni dopust: u ćeliji se vidi norma dana (8 h, pola radnog vremena 4 h), ali ti sati ne ulaze u zbrojeve ni u obračun.
+    // Neopravdani izostanak (NI): u ćeliji se vidi norma dana (8 h, pola radnog vremena 4 h), ali ti sati ne ulaze u zbrojeve ni u obračun.
     const norma = Number(postavkePlaca?.normaSatiDan) || 8;
     return { posebna: posebna.vrsta, sati: zaposlenik?.radnoVrijeme === "pola" ? norma / 2 : norma, satiPrisutnosti: 0, skinuto: 0, samoEvidencija: true };
   }
@@ -25541,7 +25543,7 @@ const sazetakDanaEvidencije = (zapisi, postavkePlaca, skinuto = 0, zaposlenik = 
 };
 
 // Mjesečni zbrojevi uz mrežu evidencije — isti izračun kao u obračunu plaće (pa se brojke slažu):
-// "Ukupno sati" = redovni + prekovremeni + plaćeni izostanci (praznik, godišnji, dopust, detašman) + neplaćeni dopust
+// "Ukupno sati" = redovni + prekovremeni + plaćeni izostanci (praznik, godišnji, dopust, detašman) + neopravdani izostanak (NI)
 // (kao i detašman: vidi se u evidenciji, ali ne ulazi u obračun); bolovanje/očinski/roditeljski se ne zbrajaju u sate nego se prikazuju kao broj dana.
 const zbrojeviEvidencije = (zaposlenik, mjesec, db) => {
   const r = obracunMjeseca(zaposlenik, mjesec, db);
@@ -26105,7 +26107,7 @@ function EvidencijaTab({ db, patchEvidencija, showToast, mozeMijenjati = true, d
           {urediCeliju.vrsta !== "rad" && (
             <Field label="Napomena (neobavezno)">
               <input className="input" value={urediCeliju.napomena || ""} placeholder="npr. darivanje krvi" onChange={(e) => setUrediCeliju({ ...urediCeliju, napomena: e.target.value })} />
-              <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>{urediCeliju.vrsta === "neplaceniDopust" ? "Neplaćeni dopust: u evidenciji se vidi 8 h, ali ne ulazi u obračun — ispod obračuna plaće ispisuje se napomena (s ovim tekstom)." : "Ispisuje se ispod obračuna plaće uz plaćeni dopust."}</div>
+              <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>{urediCeliju.vrsta === "neplaceniDopust" ? "Neopravdani izostanak: u evidenciji se vidi 8 h, ali ne ulazi u obračun — ispod obračuna plaće ispisuje se napomena s razdobljem (i ovim tekstom)." : "Ispisuje se ispod obračuna plaće uz plaćeni dopust."}</div>
             </Field>
           )}
           {urediCeliju.vrsta === "montazaHR" && (() => {
@@ -26661,7 +26663,7 @@ function ObracunPlacaTab({ db, update, showToast, mozeMijenjati = true, mojId })
             {detaljZaposlenik.jeUred && (
               <div style={{ marginTop: 6, color: "var(--ink-soft)" }}>
                 <strong>Ured — fiksna neto plaća:</strong> {detaljZaposlenik.bodovi} bodova × {db.postavkePlaca?.vrijednostBoda} €{detaljZaposlenik.polaFiksnaPolovica && <> × 0,5 (pola radnog vremena)</>} = <strong className="f-mono">{fmtCurDec(detaljZaposlenik.fiksnaPlacaPuna)}</strong> za cijeli mjesečni fond ({detaljZaposlenik.mjesecniFond} h)
-                {detaljZaposlenik.neplaceniDaniUred > 0 && <> · umanjeno za <strong className="f-mono">{detaljZaposlenik.neplaceniDaniUred}</strong> neplaćenih radnih dana (bolovanje/očinski/roditeljski/neplaćeni dopust/prije zaposlenja)</>}
+                {detaljZaposlenik.neplaceniDaniUred > 0 && <> · umanjeno za <strong className="f-mono">{detaljZaposlenik.neplaceniDaniUred}</strong> neplaćenih radnih dana (bolovanje/očinski/roditeljski/neopravdani izostanak/prije zaposlenja)</>}
                 {detaljZaposlenik.manjakUredSati > 0.0001 && <> · umanjeno za manjak od <strong className="f-mono">{detaljZaposlenik.manjakUredSati.toFixed(1)} h</strong> (radni dan s manje sati od norme, nakon prebijanja s prekovremenima; na obračunskom listu prikazan je puni fond)</>}
                 {(detaljZaposlenik.neplaceniDaniUred > 0 || detaljZaposlenik.manjakUredSati > 0.0001) && <> = <strong className="f-mono">{fmtCurDec(detaljZaposlenik.fiksnaPlaca)}</strong></>}
                 . Prekovremeni se računaju po satnici ({detaljZaposlenik.satnica.toFixed(3)} €/h × 1,5).
@@ -26695,7 +26697,7 @@ function ObracunPlacaTab({ db, update, showToast, mozeMijenjati = true, mojId })
               {detaljZaposlenik.manjakPreostalo > 0 && <><span style={{ color: "var(--ink-faint)", fontSize: 11 }}>— manjak sati koji nema čime namiriti: {detaljZaposlenik.manjakPreostalo.toFixed(1)} h{detaljZaposlenik.jeUred ? " (fiksna plaća je razmjerno umanjena, na obračunskom listu prikazuje se puni fond)" : detaljZaposlenik.manjakPreostalo <= 1.0001 && " (na obračunskom listu prikazuje se puni fond)"}</span><span></span></>}
               <span>Godišnji / praznici / plaćeni dopust ({detaljZaposlenik.placeniNerad.toFixed(1)} h)</span><span className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(detaljZaposlenik.iznosNerad)}</span>
               {detaljZaposlenik.detasmanSati > 0 && <><span style={{ color: "var(--ink-faint)", fontSize: 11 }}>Detašman: {detaljZaposlenik.detasmanSati.toFixed(1)} h — ne isplaćuje se u plaći (samo napomena na obračunskom listu)</span><span></span></>}
-              {detaljZaposlenik.neplaceniDopustSati > 0 && <><span style={{ color: "var(--ink-faint)", fontSize: 11 }}>Neplaćeni dopust: {detaljZaposlenik.neplaceniDopustSati.toFixed(1)} h — ne ulazi u obračun (samo napomena na obračunskom listu)</span><span></span></>}
+              {detaljZaposlenik.neplaceniDopustSati > 0 && <><span style={{ color: "var(--ink-faint)", fontSize: 11 }}>Neopravdani izostanak (NI): {detaljZaposlenik.neplaceniDopustSati.toFixed(1)} h — ne ulazi u obračun (samo napomena na obračunskom listu)</span><span></span></>}
               <span>Dodatak na staž ({detaljZaposlenik.staz} god. × {detaljZaposlenik.daniStaza} dana)</span><span className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(detaljZaposlenik.dodatakStaz)}</span>
               <span>Putni troškovi{Number(detaljZaposlenik.zaposlenik.udaljenostKm) > 0 && <span style={{ color: "var(--ink-faint)" }}> (do posla {String(Number(detaljZaposlenik.zaposlenik.udaljenostKm)).replace(".", ",")} km, jedan smjer)</span>}</span><span className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(detaljZaposlenik.putni)}</span>
               <span>Topli obrok</span><span className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(detaljZaposlenik.topliObrok)}</span>
@@ -26954,7 +26956,7 @@ function ObracunPlacaPrintModal({ redovi, naslovGrupe, mjesec, db, onClose, nasl
 
   const radniSati = (r) => r.redovniPrikaz ?? r.redovni; // manjak do 1 h bez čega ga namiriti i skinuti sati prikazuju se kao puni fond
   const boSati = (r) => r.bolovanjeSati + r.ocinskiSati + r.roditeljskiSati;
-  // Neplaćeni dopust ulazi u "Ukupno sati" da se fond popuni (Sara, 8.12.2026.), ali se ne plaća; stupac "ND sati" vidi se samo kad ga netko ima.
+  // Neopravdani izostanak (NI) ulazi u "Ukupno sati" da se fond popuni (Sara, 8.12.2026.), ali se ne plaća; stupac "NI sati" vidi se samo kad ga netko ima.
   const ndSati = (r) => Number(r.neplaceniDopustSati) || 0;
   const imaNd = redovi.some((r) => ndSati(r) > 0);
   const ukupnoSati = (r) => radniSati(r) + r.prekovremeni + r.praznikSati + r.dopustSati + r.godisnjiSati + boSati(r) + ndSati(r);
@@ -26981,7 +26983,7 @@ function ObracunPlacaPrintModal({ redovi, naslovGrupe, mjesec, db, onClose, nasl
     { naslov: "Plaćeni dopust", v: (r) => r.dopustSati.toFixed(0) },
     { naslov: "GO sati", v: (r) => r.godisnjiSati.toFixed(0) },
     { naslov: "BO sati", v: (r) => boSati(r).toFixed(0) },
-    { naslov: "ND sati (neplaćeno)", v: (r) => ndSati(r).toFixed(0), uvjet: imaNd },
+    { naslov: "NI sati (neopravdano)", v: (r) => ndSati(r).toFixed(0), uvjet: imaNd },
     { naslov: "Ukupno sati", v: (r) => sat(ukupnoSati(r)), podebljano: true },
     { naslov: "Stimulacija €", v: (r) => eur(r.stimulacija) },
     { naslov: "Dodatak na staž €", v: (r) => eur(r.dodatakStaz) },
@@ -27009,7 +27011,7 @@ function ObracunPlacaPrintModal({ redovi, naslovGrupe, mjesec, db, onClose, nasl
   const roditeljski = useMemo(() => rasponi("roditeljski"), [db.evidencijaRada, db.zaposlenici, db.praznici, mjesec, uSkupini]);
   const placeniDopusti = useMemo(() => rasponi("placeniDopust"), [db.evidencijaRada, db.zaposlenici, db.praznici, mjesec, uSkupini]);
   const neplaceniDopusti = useMemo(() => rasponi("neplaceniDopust"), [db.evidencijaRada, db.zaposlenici, db.praznici, mjesec, uSkupini]);
-  // sati neplaćenog dopusta u rasponu: dani zapisa u mjesecu × norma (pola radnog vremena: pola norme)
+  // sati neopravdanog izostanka (NI) u rasponu: dani zapisa u mjesecu × norma (pola radnog vremena: pola norme)
   const satiNeplacenog = (d) => { const norma = Number(db.postavkePlaca?.normaSatiDan) || 8; return d.dani.length * (d.radnoVrijeme === "pola" ? norma / 2 : norma); };
   const detasmani = useMemo(() => rasponi("detasman"), [db.evidencijaRada, db.zaposlenici, db.praznici, mjesec, uSkupini]);
   const detasmaniGodisnji = useMemo(() => rasponi("detasmanGodisnji"), [db.evidencijaRada, db.zaposlenici, db.praznici, mjesec, uSkupini]);
@@ -27114,9 +27116,9 @@ function ObracunPlacaPrintModal({ redovi, naslovGrupe, mjesec, db, onClose, nasl
 
         {neplaceniDopusti.length > 0 && (
           <div style={{ marginTop: 18, fontSize: 10.5 }}>
-            <div style={{ fontWeight: 700, textDecoration: "underline", marginBottom: 4 }}>Neplaćeni dopust (ne ulazi u obračun):</div>
+            <div style={{ fontWeight: 700, textDecoration: "underline", marginBottom: 4 }}>Neopravdani izostanak (ne ulazi u obračun):</div>
             {neplaceniDopusti.map((d, i) => (
-              <div key={i}><strong>{d.ime}:</strong> neplaćeni dopust {d.od === d.do ? `${fmtDate(d.od)}` : `od ${fmtDate(d.od)} do ${fmtDate(d.do)}`} ({String(satiNeplacenog(d)).replace(".", ",")} h neplaćeno){d.napomena ? ` — ${d.napomena}` : ""}</div>
+              <div key={i}><strong>{d.ime}:</strong> neopravdani izostanak {d.od === d.do ? `${fmtDate(d.od)}` : `od ${fmtDate(d.od)} do ${fmtDate(d.do)}`} ({String(satiNeplacenog(d)).replace(".", ",")} h){d.napomena ? ` — ${d.napomena}` : ""}</div>
             ))}
           </div>
         )}
