@@ -47,6 +47,7 @@ import { jeAvans, vrijednostNarudzbe, stanjeAvansaProjekta, prijedlogOdbitka, op
 import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, napraviExcelRazduzenja, rokZakljucavanja, MJESECI as MJESECI_RAZDUZENJA } from "./razduzenje";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
+import { kontaktiPartnera, webPartnera, imaStareKontakte, glavniKontakt, prezimeOsobe, kontaktiZaSpremanje } from "./kontakti";
 import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna, dostupniStatusi, ugovorenaVrijednost, noviAvans, iznosAvansa, postotakAvansa, zbrojAvansa, odbitakAvansa, prijasnjiAvansi, zahlungsspezifikacija, zaglavljeSProjektom } from "./obracunSituacija";
 import { napraviPdfAkonto, nazivPdfAkonto } from "./pdfAkonto";
 import { napraviPdfObracuna, nazivDatotekePdfObracuna, zaglavljeLista } from "./pdfObracuna";
@@ -12485,7 +12486,7 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
   const [form, setForm] = useState(() => ({
     broj: sljedeciBrojPotvrde(db.narudzbe, t, todayISO()),
     datum: todayISO(),
-    kontakt: projekt.kontaktOsoba || kupac?.kontaktOsoba || "",
+    kontakt: projekt.kontaktOsoba || glavniKontakt(kupac)?.ime || "",
     titula: "herr",
     kontakt2: "",
     // BV se upisuje u narudžbi (mjesto isporuke ide u Lieferanschrift — ne ponavlja se u BV).
@@ -14767,7 +14768,11 @@ function ProjektPoljaOsnovno({ forma, setForma, db, termini = [], disabled = fal
     <>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
         <Field label="Šifra projekta"><input className="input" disabled={disabled} value={forma.sifra} onChange={(e) => postavi({ sifra: e.target.value })} /></Field>
-        <Field label="Kupac"><select className="select" disabled={disabled} value={forma.kupacId} onChange={(e) => postavi({ kupacId: e.target.value })}>{db.kupci.map((k) => <option key={k.id} value={k.id}>{k.naziv}</option>)}</select></Field>
+        <Field label="Kupac"><select className="select" disabled={disabled} value={forma.kupacId} onChange={(e) => {
+          // osoba prethodnog kupca (iz njegovog popisa) ne prelazi na novog kupca
+          const bila = kontaktiPartnera(db.kupci.find((k) => k.id === forma.kupacId)).find((o) => o.ime && o.ime === String(forma.kontaktOsoba || "").trim());
+          postavi({ kupacId: e.target.value, ...(bila ? { kontaktOsoba: "", kontaktEmail: bila.email && bila.email === forma.kontaktEmail ? "" : forma.kontaktEmail, kontaktTelefon: bila.telefon && bila.telefon === forma.kontaktTelefon ? "" : forma.kontaktTelefon } : {}) });
+        }}>{db.kupci.map((k) => <option key={k.id} value={k.id}>{k.naziv}</option>)}</select></Field>
       </div>
       <Field label="Naziv projekta"><input className="input" disabled={disabled} value={forma.naziv} onChange={(e) => postavi({ naziv: e.target.value })} /></Field>
       <Field label="Voditelj projekta">
@@ -14777,6 +14782,26 @@ function ProjektPoljaOsnovno({ forma, setForma, db, termini = [], disabled = fal
         </select>
       </Field>
       <div className="label" style={{ marginTop: 6 }}>Kontakt i isporuka</div>
+      {(() => {
+        // Osobe kupca iz Kupci i dobavljači: odabir upisuje ime, e-mail i telefon u projekt (i dalje se mogu ručno promijeniti).
+        const osobe = kontaktiPartnera(db.kupci.find((k) => k.id === forma.kupacId)).filter((k) => k.ime);
+        if (!osobe.length) return null;
+        const odabrana = osobe.find((k) => k.ime === String(forma.kontaktOsoba || "").trim());
+        return (
+          <Field label="Kontakt osoba kupca">
+            <select className="select" disabled={disabled} value={odabrana?.id || ""} onChange={(e) => {
+              const k = osobe.find((x) => x.id === e.target.value);
+              if (!k) return;
+              // osoba bez e-maila/telefona: briše se samo podatak druge osobe kupca, ručno upisan (npr. opći e-mail gradilišta) ostaje
+              const tudje = (polje, v) => !!v && osobe.some((o) => o[polje] && o[polje] === v);
+              postavi({ kontaktOsoba: k.ime, kontaktEmail: k.email || (tudje("email", forma.kontaktEmail) ? "" : forma.kontaktEmail || ""), kontaktTelefon: k.telefon || (tudje("telefon", forma.kontaktTelefon) ? "" : forma.kontaktTelefon || "") });
+            }}>
+              <option value="">{String(forma.kontaktOsoba || "").trim() ? "— upisano ručno —" : "— odaberite osobu —"}</option>
+              {osobe.map((k) => <option key={k.id} value={k.id}>{k.ime}{k.uloga ? ` — ${k.uloga}` : ""}</option>)}
+            </select>
+          </Field>
+        );
+      })()}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
         <Field label="Kontakt osoba"><input className="input" disabled={disabled} value={forma.kontaktOsoba || ""} onChange={(e) => postavi({ kontaktOsoba: e.target.value })} /></Field>
         <Field label="E-mail"><input className="input" type="email" disabled={disabled} value={forma.kontaktEmail || ""} onChange={(e) => postavi({ kontaktEmail: e.target.value })} /></Field>
@@ -17196,7 +17221,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   const emptyProj = () => ({ sifra: "", naziv: "", kupacId: db.kupci[0]?.id || "", status: "Ponuda", vrijednost: 0, rokPocetka: todayISO(), rokZavrsetka: todayISO(), opis: "", voditeljId: "", kontaktOsoba: "", kontaktEmail: "", kontaktTelefon: "", mjestoIsporuke: "", zadaci: noviZadaciIzStandarda(), faze: praznaFazaSati() });
   const [projForm, setProjForm] = useState(emptyProj());
 
-  const emptyPon = () => ({ id: null, broj: sljedeciBroj(db.ponude, "broj", prefiksGodine("PON")), naziv: "", kupacId: db.kupci[0]?.id || "", kontaktOsoba: db.kupci[0]?.kontaktOsoba || "", kontaktOsobaTitula: "herr", datum: todayISO(), status: "U izradi", napomena: "", projektId: null, izradioId: mojId || "", pozicije: [], sirovineStavke: [], satnicaMontaza: 0, satniceRada: {}, otpadLimPoTipu: {}, postotakMarze: 0, postotakPopusta: 0, napomenaNjemacki: NJEMACKI_UVJETI_ZADANO, trziste: zadanoTrziste({ kupacId: db.kupci[0]?.id }, db.kupci[0], db.ponude) });
+  const emptyPon = () => ({ id: null, broj: sljedeciBroj(db.ponude, "broj", prefiksGodine("PON")), naziv: "", kupacId: db.kupci[0]?.id || "", kontaktOsoba: prezimeOsobe(glavniKontakt(db.kupci[0])?.ime), kontaktOsobaTitula: "herr", datum: todayISO(), status: "U izradi", napomena: "", projektId: null, izradioId: mojId || "", pozicije: [], sirovineStavke: [], satnicaMontaza: 0, satniceRada: {}, otpadLimPoTipu: {}, postotakMarze: 0, postotakPopusta: 0, napomenaNjemacki: NJEMACKI_UVJETI_ZADANO, trziste: zadanoTrziste({ kupacId: db.kupci[0]?.id }, db.kupci[0], db.ponude) });
   const [ponForm, setPonForm] = useState(emptyPon());
   const [cjenikOpen, setCjenikOpen] = useState(false);
   const [cjenikLaseraOpen, setCjenikLaseraOpen] = useState(false);
@@ -17361,7 +17386,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
       ...emptyPon(), ...JSON.parse(JSON.stringify(row)), pozicije: row.pozicije || [],
       // Stare ponude (prije ovih polja) nemaju kontakt osobu ni njemačke uvjete spremljene —
       // nadopuni ih razumnim zadanim vrijednostima umjesto emptyPon()-ovog zadanog kupca[0].
-      kontaktOsoba: row.kontaktOsoba || db.kupci.find((k) => k.id === row.kupacId)?.kontaktOsoba || "",
+      kontaktOsoba: row.kontaktOsoba || prezimeOsobe(glavniKontakt(db.kupci.find((k) => k.id === row.kupacId))?.ime),
       napomenaNjemacki: row.napomenaNjemacki || NJEMACKI_UVJETI_ZADANO,
       trziste: zadanoTrziste(row, db.kupci.find((k) => k.id === row.kupacId), db.ponude),
     });
@@ -17809,7 +17834,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
                   className="select" value={ponForm.kupacId}
                   onChange={(e) => {
                     const noviKupac = db.kupci.find((k) => k.id === e.target.value);
-                    setPonForm({ ...ponForm, kupacId: e.target.value, kontaktOsoba: noviKupac?.kontaktOsoba || ponForm.kontaktOsoba, trziste: zadanoTrziste({ ...ponForm, trziste: "", kupacId: e.target.value }, noviKupac, db.ponude) });
+                    setPonForm({ ...ponForm, kupacId: e.target.value, kontaktOsoba: prezimeOsobe(glavniKontakt(noviKupac)?.ime) || ponForm.kontaktOsoba, trziste: zadanoTrziste({ ...ponForm, trziste: "", kupacId: e.target.value }, noviKupac, db.ponude) });
                   }}
                 >{db.kupci.map((k) => <option key={k.id} value={k.id}>{k.naziv}</option>)}</select>
               </Field>
@@ -17836,7 +17861,8 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
                     <option value="herr">Herr</option>
                     <option value="frau">Frau</option>
                   </select>
-                  <input className="input" placeholder="Prezime osobe koja je poslala upit" value={ponForm.kontaktOsoba || ""} onChange={(e) => setPonForm({ ...ponForm, kontaktOsoba: e.target.value })} />
+                  <input className="input" list="pon-kontakti-kupca" placeholder="Prezime osobe koja je poslala upit" value={ponForm.kontaktOsoba || ""} onChange={(e) => setPonForm({ ...ponForm, kontaktOsoba: e.target.value })} />
+                  <datalist id="pon-kontakti-kupca">{kontaktiPartnera(db.kupci.find((k) => k.id === ponForm.kupacId)).filter((k) => k.ime).map((k) => <option key={k.id} value={prezimeOsobe(k.ime)}>{k.ime}{k.uloga ? ` — ${k.uloga}` : ""}</option>)}</datalist>
                 </div>
               </Field>
             </div>
@@ -19559,7 +19585,12 @@ const podaciProjektaZaTransport = (db, projektId) => {
   return {
     istovarTvrtka: kupac?.naziv || "",
     istovarMjesto: String(p.mjestoIsporuke || kupac?.adresa || "").split(/\n+/).map((x) => x.trim()).filter(Boolean).join(", "),
-    kontaktOsoba: p.kontaktOsoba || kupac?.kontaktOsoba || "", kontaktEmail: p.kontaktEmail || kupac?.email || "", kontaktTelefon: p.kontaktTelefon || kupac?.telefon || "",
+    // kontakt projekta; ako ga nema, prva osoba kupca (Kupci i dobavljači), pa opći telefon/e-mail kupca
+    ...(String(p.kontaktOsoba || "").trim()
+      ? { kontaktOsoba: p.kontaktOsoba, kontaktEmail: p.kontaktEmail || kupac?.email || "", kontaktTelefon: p.kontaktTelefon || kupac?.telefon || "" }
+      : p.kontaktEmail || p.kontaktTelefon
+        ? { kontaktOsoba: "", kontaktEmail: p.kontaktEmail || "", kontaktTelefon: p.kontaktTelefon || "" }
+        : { kontaktOsoba: glavniKontakt(kupac)?.ime || "", kontaktEmail: glavniKontakt(kupac)?.email || kupac?.email || "", kontaktTelefon: glavniKontakt(kupac)?.telefon || kupac?.telefon || "" }),
   };
 };
 const kratkoMjestoTransporta = (n) => String(n.istovarMjesto || "").split(",").map((x) => x.trim()).filter(Boolean).slice(-2).join(", ");
@@ -23941,8 +23972,9 @@ function PartneriPage({ db, update, showToast, mojaPozicija }) {
   const [modal, setModal] = useState(null);
   const [del, setDel] = useState(null);
   const [filtarVrsta, setFiltarVrsta] = useState("");
-  const emptyKupac = { naziv: "", oib: "", kontaktOsoba: "", telefon: "", email: "", adresa: "" };
-  const emptyDobav = { naziv: "", oib: "", kontaktOsoba: "", telefon: "", email: "", adresa: "", prijevoznik: false, vrsta: "", dodatakIznos: 0, dodatakNapomena: "" };
+  const novaOsoba = () => ({ id: uid("kon"), ime: "", uloga: "", telefon: "", email: "" });
+  const emptyKupac = { naziv: "", oib: "", kontaktOsoba: "", kontakti: [], web: "", telefon: "", email: "", adresa: "" };
+  const emptyDobav = { naziv: "", oib: "", kontaktOsoba: "", kontakti: [], web: "", telefon: "", email: "", adresa: "", prijevoznik: false, vrsta: "", dodatakIznos: 0, dodatakNapomena: "" };
   const [form, setForm] = useState(emptyKupac);
 
   const key = tab === "kupci" ? "kupci" : "dobavljaci";
@@ -23965,8 +23997,10 @@ function PartneriPage({ db, update, showToast, mojaPozicija }) {
     return filtarVrsta ? lista.filter((d) => (d.vrsta || "") === filtarVrsta) : lista;
   }, [tab, db, key, filtarVrsta]);
 
-  const openAdd = () => { setForm(empty); setModal("add"); };
-  const openEdit = (row) => { setForm(row); setModal("edit"); };
+  const openAdd = () => { setForm({ ...empty, kontakti: [novaOsoba()] }); setModal("add"); };
+  // Stari zapis (sve osobe u jednom tekstu) razdvaja se na osobe pri otvaranju; sprema se tek kad korisnik klikne Spremi.
+  const openEdit = (row) => { setForm({ ...row, kontakti: kontaktiPartnera(row), web: webPartnera(row), _stariKontakt: imaStareKontakte(row) ? row.kontaktOsoba : "" }); setModal("edit"); };
+  const postaviOsobu = (i, patch) => setForm((f) => ({ ...f, kontakti: f.kontakti.map((k, j) => (j === i ? { ...k, ...patch } : k)) }));
   const save = () => {
     if (!form.naziv.trim()) return;
     // Kupac: OIB (ili PDV ID stranog kupca) obavezan za novog kupca; kod izmjene se provjerava samo ako je promijenjen.
@@ -23981,23 +24015,41 @@ function PartneriPage({ db, update, showToast, mojaPozicija }) {
         if (v && (/[\\/:*?"<>|]/.test(v) || /[. ]$/.test(v) || /^\.+$/.test(v) || v.length > 100)) { showToast(`${opis}: upišite samo ime mape kupca (npr. B&O), bez \\ / : * ? " < > | i bez točke na kraju.`, 7000); return; }
       }
     }
-    if (modal === "add") update(key, [...db[key], { ...form, id: uid(tab === "kupci" ? "kup" : "dob") }]);
-    else update(key, db[key].map((r) => (r.id === form.id ? form : r)));
+    const { _stariKontakt, ...ostalo } = form;
+    const zapis = { ...ostalo, ...kontaktiZaSpremanje(form.kontakti, form.web) };
+    if (modal === "add") update(key, [...db[key], { ...zapis, id: uid(tab === "kupci" ? "kup" : "dob") }]);
+    else update(key, db[key].map((r) => (r.id === zapis.id ? zapis : r)));
     setModal(null);
     showToast("Partner spremljen.");
   };
 
+  // Svaka osoba u svom retku: ime i uloga, ispod telefon i e-mail; web ispod naziva tvrtke.
+  const stupacNaziv = { key: "naziv", label: "Naziv", render: (r) => <div>{r.naziv}{webPartnera(r) && <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>{webPartnera(r)}</div>}</div> };
+  const stupacOsobe = { key: "kontaktOsoba", label: "Kontakt osobe", render: (r) => {
+    const osobe = kontaktiPartnera(r);
+    if (!osobe.length) return <span style={{ color: "var(--ink-faint)" }}>—</span>;
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+        {osobe.map((o) => (
+          <div key={o.id} style={{ lineHeight: 1.35 }}>
+            <div><span style={{ fontWeight: 600 }}>{o.ime || "(bez imena)"}</span>{o.uloga && <span style={{ color: "var(--ink-soft)", fontSize: 12 }}> · {o.uloga}</span>}</div>
+            {(o.telefon || o.email) && <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>{[o.telefon, o.email].filter(Boolean).join(" · ")}</div>}
+          </div>
+        ))}
+      </div>
+    );
+  } };
   const cols = tab === "kupci" ? [
-    { key: "naziv", label: "Naziv" },
+    stupacNaziv,
     { key: "oib", label: "OIB", render: (r) => <span className="f-mono">{r.oib}</span> },
-    { key: "kontaktOsoba", label: "Kontakt osoba" },
+    stupacOsobe,
     { key: "telefon", label: "Telefon" },
     { key: "email", label: "E-mail" },
   ] : [
-    { key: "naziv", label: "Naziv" },
+    stupacNaziv,
     { key: "vrsta", label: "Vrsta robe", render: (r) => r.vrsta || <span style={{ color: "var(--ink-faint)" }}>—</span> },
     { key: "oib", label: "OIB", render: (r) => <span className="f-mono">{r.oib}</span> },
-    { key: "kontaktOsoba", label: "Kontakt osoba" },
+    stupacOsobe,
     { key: "telefon", label: "Telefon" },
     { key: "email", label: "E-mail" },
   ];
@@ -24024,7 +24076,7 @@ function PartneriPage({ db, update, showToast, mojaPozicija }) {
         columns={cols} readOnly={!mozeMijenjatiTab}
       />
       {modal && (
-        <Modal title={modal === "add" ? "Novi partner" : "Uredi partnera"} onClose={() => setModal(null)} footer={<><Btn onClick={() => setModal(null)}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={save}>Spremi</Btn></>}>
+        <Modal wide title={modal === "add" ? "Novi partner" : "Uredi partnera"} onClose={() => setModal(null)} footer={<><Btn onClick={() => setModal(null)}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={save}>Spremi</Btn></>}>
           <Field label="Naziv tvrtke"><input className="input" value={form.naziv} onChange={(e) => setForm({ ...form, naziv: e.target.value })} /></Field>
           {tab === "dobavljaci" && (
             <Field label="Vrsta robe">
@@ -24046,10 +24098,23 @@ function PartneriPage({ db, update, showToast, mojaPozicija }) {
           )}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <Field label={tab === "kupci" ? "OIB / PDV ID (strani kupac)" : "OIB"}><input className="input f-mono" placeholder={tab === "kupci" ? "11 znamenki ili npr. DE123456789" : ""} value={form.oib} onChange={(e) => setForm({ ...form, oib: e.target.value })} /></Field>
-            <Field label="Kontakt osoba"><input className="input" value={form.kontaktOsoba} onChange={(e) => setForm({ ...form, kontaktOsoba: e.target.value })} /></Field>
-            <Field label="Telefon"><input className="input" value={form.telefon} onChange={(e) => setForm({ ...form, telefon: e.target.value })} /></Field>
-            <Field label="E-mail"><input className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
+            <Field label="Web stranica"><input className="input" placeholder="npr. www.primjer.hr" value={form.web || ""} onChange={(e) => setForm({ ...form, web: e.target.value })} /></Field>
+            <Field label="Telefon tvrtke (opći)"><input className="input" value={form.telefon} onChange={(e) => setForm({ ...form, telefon: e.target.value })} /></Field>
+            <Field label="E-mail tvrtke (opći)"><input className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
           </div>
+          <div className="label" style={{ marginTop: 4, marginBottom: 6 }}>Kontakt osobe</div>
+          {form._stariKontakt && <div style={{ fontSize: 11.5, color: "var(--ink-soft)", marginBottom: 8 }}>Osobe su razdvojene iz dosadašnjeg zapisa u jednom retku — provjerite ih i kliknite Spremi. Dosadašnji zapis: <span style={{ color: "var(--ink-faint)" }}>{form._stariKontakt}</span></div>}
+          {(form.kontakti || []).map((k, i) => (
+            <div key={k.id} style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6, alignItems: "center" }}>
+              <input className="input" style={{ flex: "1.3 1 160px" }} aria-label="Ime i prezime" placeholder="Ime i prezime" value={k.ime} onChange={(e) => postaviOsobu(i, { ime: e.target.value })} />
+              <input className="input" style={{ flex: "1.2 1 150px" }} aria-label="Uloga" placeholder="Uloga (npr. Nabava, Projektleitung)" value={k.uloga} onChange={(e) => postaviOsobu(i, { uloga: e.target.value })} />
+              <input className="input" style={{ flex: "1 1 130px" }} aria-label="Mobitel / telefon" placeholder="Mobitel / telefon" value={k.telefon} onChange={(e) => postaviOsobu(i, { telefon: e.target.value })} />
+              <input className="input" style={{ flex: "1.4 1 170px" }} aria-label="E-mail" placeholder="E-mail" value={k.email} onChange={(e) => postaviOsobu(i, { email: e.target.value })} />
+              <button type="button" className="btn btn-icon btn-ghost" aria-label="Ukloni osobu" title="Ukloni osobu" onClick={() => setForm((f) => ({ ...f, kontakti: f.kontakti.filter((_, j) => j !== i) }))}><X size={13} /></button>
+            </div>
+          ))}
+          <Btn size="sm" icon={Plus} onClick={() => setForm((f) => ({ ...f, kontakti: [...(f.kontakti || []), novaOsoba()] }))}>Dodaj osobu</Btn>
+          <div style={{ height: 12 }} />
           <Field label="Adresa"><input className="input" value={form.adresa || ""} onChange={(e) => setForm({ ...form, adresa: e.target.value })} /></Field>
           {tab === "kupci" && (
             <Field label="Država (neobavezno)">
