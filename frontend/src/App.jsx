@@ -11980,6 +11980,8 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
     return { bv: "", ...kopija, lieferanschrift: String(kopija.lieferanschrift || "").trim() ? kopija.lieferanschrift : mjestoIsporukeProjekta };
   });
 
+  // Stavke kojima je kliknuto „+ opis” (polje opisa vidljivo i dok je još prazno).
+  const [otvoreniOpisi, setOtvoreniOpisi] = useState(() => new Set());
   const dodajStavku = () => setForm({ ...form, stavke: [...form.stavke, { id: uid("nst"), sifra: "", naziv: "", jm: "Stk", kolicina: 0, masaJed: 0, nacinCijene: "rucno", cijenaKg: 0, cijena: 0 }] });
   // Cijena se ili upisuje ručno po komadu, ili se izvodi iz mase × €/kg (isti princip kao normativ) —
   // u drugom slučaju cijena se drži uvijek sinkroniziranom da otpremnica/podloga za fakturu rade nepromijenjeno.
@@ -11999,7 +12001,12 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
     // Masa je obavezna (otpremnice, CMR i statistika isporuka računaju težinu iz nje); usluge i transport označe se "bez mase".
     const bezMase = stavkeBezMase(form.stavke);
     if (bezMase.length) { showToast(`Upiši masu (kg/kom) za ${bezMase.length === 1 ? "stavku" : "stavke"} ${bezMase.join(", ")} — ili označi „bez mase” ako je usluga ili transport.`, 7000); return; }
-    const payload = { ...form, stavke: form.stavke.map((s) => ({ ...s, cijena: Number(s.cijena) || 0, cijenaKg: Number(s.cijenaKg) || 0 })) };
+    const payload = { ...form, stavke: form.stavke.map((s) => {
+      // Prazan opis se ne sprema (stavka ostaje kao prije); suvišni prazni redovi na kraju se odrežu.
+      const { opis, ...ostalo } = s;
+      const opisCist = String(opis || "").replace(/\s+$/, "");
+      return { ...ostalo, ...(opisCist.trim() ? { opis: opisCist } : {}), cijena: Number(s.cijena) || 0, cijenaKg: Number(s.cijenaKg) || 0 };
+    }) };
     if (form.id) update("narudzbe", db.narudzbe.map((n) => (n.id === form.id ? payload : n)));
     else update("narudzbe", [...db.narudzbe, { ...payload, id: uid("nar") }]);
     showToast("Narudžba spremljena.");
@@ -12057,7 +12064,13 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
             return (
               <tr key={s.id}>
                 <td><input className="input f-mono" style={{ padding: "5px 8px" }} value={s.sifra} onChange={(e) => azurirajStavku(i, { sifra: e.target.value })} /></td>
-                <td><input className="input" style={{ padding: "5px 8px" }} value={s.naziv} onChange={(e) => azurirajStavku(i, { naziv: e.target.value })} /></td>
+                <td>
+                  <input className="input" style={{ padding: "5px 8px" }} value={s.naziv} onChange={(e) => azurirajStavku(i, { naziv: e.target.value })} />
+                  {/* Opis stavke (nije obavezan) — više redaka ispod naziva; ispisuje se i na potvrdi narudžbe (AB). */}
+                  {String(s.opis || "").length > 0 || otvoreniOpisi.has(s.id)
+                    ? <textarea className="textarea" autoFocus={!String(s.opis || "").length} rows={Math.min(6, Math.max(2, String(s.opis || "").split("\n").length))} style={{ padding: "4px 8px", marginTop: 4, fontSize: 12, minHeight: 0, resize: "vertical" }} placeholder="opis stavke — ispisuje se ispod naziva na potvrdi narudžbe" value={s.opis || ""} onChange={(e) => azurirajStavku(i, { opis: e.target.value })} />
+                    : <button type="button" onClick={() => setOtvoreniOpisi((o) => new Set(o).add(s.id))} style={{ display: "block", marginTop: 2, background: "none", border: "none", padding: 0, color: "var(--steel)", cursor: "pointer", fontSize: 11 }}>+ opis</button>}
+                </td>
                 <td><input className="input" style={{ padding: "5px 8px" }} value={s.jm} onChange={(e) => azurirajStavku(i, { jm: e.target.value })} /></td>
                 <td><input className="input f-mono" type="number" step="1" style={{ padding: "5px 8px" }} value={s.kolicina || 0} onChange={(e) => azurirajStavku(i, { kolicina: e.target.value })} /></td>
                 <td>
@@ -12532,7 +12545,7 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
             {stavke.map((st) => (
               <tr key={st.id || st.rb}>
                 <td>{st.rb}.</td>
-                <td>{st.naziv}</td>
+                <td>{st.naziv}{String(st.opis || "").trim() && <div style={{ whiteSpace: "pre-line", fontSize: 10, color: "#444", marginTop: 2 }}>{String(st.opis).trim()}</div>}</td>
                 <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{st.kolicina.toLocaleString("de-DE")} {st.jm}</td>
                 <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{fmtCurDec(st.cijena)}{st.jm ? `/${st.jm}` : ""}</td>
                 <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{fmtCurDec(st.iznos)}</td>
