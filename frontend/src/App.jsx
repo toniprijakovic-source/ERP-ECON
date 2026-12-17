@@ -9624,24 +9624,7 @@ function NabavaPage({ db, update, patchUpiti, showToast, mojaPozicija, mojId, do
     setTimeout(() => osvjeziStanjeZ(vrsta), 15000);
   };
   const spremiNarudzbenicuNaZ = (row, revizija = false) => spremiDokumentNabaveNaZ("narudzbenica", podaciIspisaNarudzbenice(row), revizija);
-  const podaciIspisaNarudzbenice = (row) => {
-    const stavke = row.stavkeUpita && row.stavkeUpita.length
-      ? row.stavkeUpita
-      : row.stavke.map((s) => {
-        // Ručno unesena narudžbenica: materijal je iz skladišta (materijalId) ili još samo iz kataloga
-        // (katalogId, nastaje na skladištu tek kod zaprimanja); "Kom" i dimenzije ovise o načinu unosa.
-        const m = db.materijali.find((x) => x.id === s.materijalId);
-        const kat = (db.katalogProfila || []).find((k) => k.id === s.katalogId);
-        const projekt = db.projekti.find((pr) => pr.id === s.projektId);
-        const mm = (v) => Math.round((Number(v) || 0) * 1000);
-        const zaokruzi = (v) => Math.round((Number(v) || 0) * 100) / 100;
-        const nacin = s.nacinUnosa || "kolicina";
-        const kom = nacin === "kolicina" ? `${zaokruzi(s.kolicina)} ${m?.jm || s.jm || "kg"}` : zaokruzi(s.komada);
-        const dim = nacin === "duzina" ? String(mm(s.duzinaM)) : nacin === "lim" ? `${mm(s.duzinaM)}×${mm(s.sirinaM)}` : "";
-        return { kolicina: kom, dimenzijaMM: dim, vrstaStavke: "", vrstaMaterijala: m ? m.naziv : kat ? katalogOznakaPuna(kat) : (s.rucniNaziv || "—"), kvaliteta: s.kvaliteta || m?.kvaliteta || "", normaIsporuke: "", dodatniZahtjevi: projekt ? `Za projekt ${projekt.sifra}` : "" };
-      });
-    return { tip: "Narudžba", dokumentId: row.id, brojDokumenta: row.broj, datum: row.datum, izradioIme: zaposlenikIme(row.izradioId), dobavljacIme: db.dobavljaci.find((d) => d.id === row.dobavljacId)?.naziv || "", stavke, napomena: /^Generirano iz upita \S+$/.test(String(row.napomena || "").trim()) ? "" : String(row.napomena || "").trim() };
-  };
+  const podaciIspisaNarudzbenice = (row) => podaciIspisaNarudzbeniceDb(row, db);
 
   return (
     <div>
@@ -11948,6 +11931,82 @@ function PodijeliProgramModal({ program, materijali, programi, onPodijeli, onClo
         </>
       )}
     </Modal>
+  );
+}
+
+// Podaci za ispis/PDF narudžbenice dobavljaču (Nabava i kartica Dokumenti u projektu) — isti izgled kao ispis u Nabavi.
+const podaciIspisaNarudzbeniceDb = (row, db) => {
+  const zaposlenikIme = (id) => { const z = db.zaposlenici.find((zz) => zz.id === id); return z ? `${z.ime} ${z.prezime}` : "—"; };
+  const stavke = row.stavkeUpita && row.stavkeUpita.length
+    ? row.stavkeUpita
+    : row.stavke.map((s) => {
+      // Ručno unesena narudžbenica: materijal je iz skladišta (materijalId) ili još samo iz kataloga
+      // (katalogId, nastaje na skladištu tek kod zaprimanja); "Kom" i dimenzije ovise o načinu unosa.
+      const m = db.materijali.find((x) => x.id === s.materijalId);
+      const kat = (db.katalogProfila || []).find((k) => k.id === s.katalogId);
+      const projekt = db.projekti.find((pr) => pr.id === s.projektId);
+      const mm = (v) => Math.round((Number(v) || 0) * 1000);
+      const zaokruzi = (v) => Math.round((Number(v) || 0) * 100) / 100;
+      const nacin = s.nacinUnosa || "kolicina";
+      const kom = nacin === "kolicina" ? `${zaokruzi(s.kolicina)} ${m?.jm || s.jm || "kg"}` : zaokruzi(s.komada);
+      const dim = nacin === "duzina" ? String(mm(s.duzinaM)) : nacin === "lim" ? `${mm(s.duzinaM)}×${mm(s.sirinaM)}` : "";
+      return { kolicina: kom, dimenzijaMM: dim, vrstaStavke: "", vrstaMaterijala: m ? m.naziv : kat ? katalogOznakaPuna(kat) : (s.rucniNaziv || "—"), kvaliteta: s.kvaliteta || m?.kvaliteta || "", normaIsporuke: "", dodatniZahtjevi: projekt ? `Za projekt ${projekt.sifra}` : "" };
+    });
+  return { tip: "Narudžba", dokumentId: row.id, brojDokumenta: row.broj, datum: row.datum, izradioIme: zaposlenikIme(row.izradioId), dobavljacIme: db.dobavljaci.find((d) => d.id === row.dobavljacId)?.naziv || "", stavke, napomena: /^Generirano iz upita \S+$/.test(String(row.napomena || "").trim()) ? "" : String(row.napomena || "").trim() };
+};
+
+// Dokumenti nabave i transporta projekta (kartica Dokumenti): upiti za materijal i narudžbenice, upiti i narudžbe za transport. Gumb izrađuje PDF
+// iz podataka u ERP-u (isti izgled kao u Nabavi i Transportima) i otvara ga u novoj kartici preglednika. Prikazuje se samo ono što korisnik smije vidjeti.
+function DokumentiNabaveProjekta({ projekt, db, showToast }) {
+  const imaProjekt = (x) => (x.stavke || []).some((s) => s.projektId === projekt.id);
+  const poDatumu = (a, b) => String(b.datum || "").localeCompare(String(a.datum || "")) || String(b.broj || "").localeCompare(String(a.broj || ""), "hr", { numeric: true });
+  const upitiMat = (db.upitiNabave || []).filter((u) => u.izvorProjektaId === projekt.id || imaProjekt(u)).sort(poDatumu);
+  const narudzbenice = (db.narudzbenice || []).filter(imaProjekt).sort(poDatumu);
+  const upitiTr = (db.upitiTransporta || []).filter((u) => u.projektId === projekt.id).sort(poDatumu);
+  const narudzbeTr = (db.narudzbeTransporta || []).filter((n) => n.projektId === projekt.id).sort(poDatumu);
+  const ime = (id) => { const z = (db.zaposlenici || []).find((x) => x.id === id); return z ? `${z.ime} ${z.prezime}` : ""; };
+  const dobavljac = (id) => (db.dobavljaci || []).find((d) => d.id === id)?.naziv || "";
+  // Prozor se otvara odmah (na klik), a PDF se u njega učita kad je izrađen — inače bi preglednik blokirao skočni prozor.
+  const otvori = async (naslov, izradi) => {
+    const prozor = window.open("", "_blank");
+    if (prozor) { prozor.document.title = naslov; prozor.document.body.style.fontFamily = "sans-serif"; prozor.document.body.textContent = `Izrađujem PDF — ${naslov}…`; }
+    try {
+      const blob = new Blob([await izradi()], { type: "application/pdf" });
+      // preglednik je blokirao novu karticu (ili ju je korisnik zatvorio) → PDF se preuzme
+      if (!prozor || prozor.closed) { preuzmiDatoteku(blob, `${naslov}.pdf`.replace(/[\\/:*?"<>|]+/g, "_")); showToast("Preglednik nije dopustio novu karticu — PDF je preuzet."); return; }
+      const url = URL.createObjectURL(blob);
+      prozor.location.replace(url);
+      setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
+    } catch (e) {
+      console.error(e);
+      if (prozor && !prozor.closed) prozor.close();
+      showToast(`PDF ${naslov} nije izrađen.`);
+    }
+  };
+  const t = db.postavkeTvrtke;
+  const pdfUpitaMat = (u) => otvori(`Upit ${u.broj}`, () => napraviPdfUpitaMaterijala({ broj: u.broj, datum: u.datum, izradioIme: ime(u.izradioId), stavke: u.stavke || [], tvrtka: t, formatDimenzije: formatDimenzijaStavke, fmtDatum: fmtDate }));
+  const pdfNarudzbenice = (n) => otvori(`Narudžbenica ${n.broj}`, () => { const p = podaciIspisaNarudzbeniceDb(n, db); return napraviPdfDokumentaNabave({ tip: p.tip, broj: p.brojDokumenta, datum: p.datum, izradioIme: p.izradioIme, dobavljacIme: p.dobavljacIme, stavke: p.stavke, napomena: p.napomena, tvrtka: t, formatDimenzije: formatDimenzijaStavke, fmtDatum: fmtDate }); });
+  const pdfTransporta = (d, tip) => otvori(`${tip === "Narudžba" ? "Narudžba" : "Upit"} za transport ${d.broj}`, () => napraviPdfUpitaTransporta({ d, tvrtka: t, izradioIme: ime(d.izradioId), fmtDatum: fmtDate, tip, prijevoznikIme: dobavljac(d.prijevoznikId), fmtIznos: fmtCurDec }));
+  const gumb = (x, opis, klik) => <Btn key={x.id} size="sm" icon={FileText} title={opis} onClick={() => klik(x)}>{x.broj || "(bez broja)"}</Btn>;
+  const grupa = (naslov, popis, gumbi) => (
+    <div style={{ minWidth: 0 }}>
+      <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 4 }}>{naslov} ({popis.length})</div>
+      {popis.length === 0 ? <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>—</span> : <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{popis.map(gumbi)}</div>}
+    </div>
+  );
+  return (
+    <>
+      <div className="label" style={{ marginBottom: 0, marginTop: 8 }}>Nabava i transport</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "10px 28px", alignSelf: "stretch" }}>
+        {grupa("Upiti za materijal", upitiMat, (u) => gumb(u, `${fmtDate(u.datum)} · ${u.status || ""}`, pdfUpitaMat))}
+        {grupa("Narudžbenice", narudzbenice, (n) => gumb(n, `${fmtDate(n.datum)} · ${dobavljac(n.dobavljacId)} · ${n.status || ""}`, pdfNarudzbenice))}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "10px 28px", alignSelf: "stretch" }}>
+        {grupa("Upiti za transport", upitiTr, (u) => gumb(u, `${fmtDate(u.datum)} · ${u.status || "Priprema"}`, (x) => pdfTransporta(x, "Upit")))}
+        {grupa("Narudžbe za transport", narudzbeTr, (n) => gumb(n, `${fmtDate(n.datum)} · ${dobavljac(n.prijevoznikId)} · ${n.status || ""}`, (x) => pdfTransporta(x, "Narudžba")))}
+      </div>
+      <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>Klik na broj otvara PDF dokumenta u novoj kartici.</div>
+    </>
   );
 }
 
@@ -15731,6 +15790,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
         <Btn variant="ghost" icon={Truck} onClick={() => setOtpremniceModal(true)}>Otpremnice{brojOtpremnica > 0 ? ` (${brojOtpremnica})` : ""}</Btn>
         <Btn variant="ghost" icon={Receipt} onClick={() => setVanjskiModal(true)}>Vanjski troškovi{vanjskiSvi.length > 0 ? ` (${fmtCur(vanjskiSvi.reduce((s, v) => s + (Number(v.iznos) || 0), 0))})` : ""}</Btn>
         </div>
+        <DokumentiNabaveProjekta projekt={projekt} db={db} showToast={showToast} />
         {(ponudaIzvor || (projekt.pridruzenePonude || []).length > 0) && (
           <>
             <div className="label" style={{ marginBottom: 0, marginTop: 8 }}>Ponude</div>
@@ -27738,7 +27798,7 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
 // Modul Zaštita na radu. Kartica Liječnički pregledi: uputnice RA-1 (Uputnica za utvrđivanje zdravstvene sposobnosti radnika) — radnici i njihovi
 // kadrovski podaci, radna mjesta (predlošci iz Procjene rizika), izdane uputnice i rezultati pregleda. Kasnije kartica Zaštitna oprema.
 // Sve se sprema ciljano preko spremi(ključ, upsert, remove): poslužitelj dodjeljuje broj uputnice (bez rupa i ponavljanja), provjerava OIB i odobrenje
-// predloška i ne dopušta izmjenu izdane uputnice. Logika je u zastitaNaRadu.js, izgled obrasca u pdfUputnica.js.
+// predloška; izdana uputnica se smije urediti (gumb Uredi) samo dok čeka rezultat. Logika je u zastitaNaRadu.js, izgled obrasca u pdfUputnica.js.
 const znrRadnici = (db) => (db.zaposlenici || [])
   .filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danasMjesno()) && grupaEvidencije(z, db.pozicijeZaposlenika) !== "kooperant" && !jeVanjskiSuradnik(z, db.pozicijeZaposlenika))
   .sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr"));
@@ -27876,7 +27936,7 @@ function LijecnickiPreglediTab({ db, update, spremi, showToast, mozeMijenjati })
               {cekaju.map((u) => (
                 <tr key={u.id}>
                   <td className="f-mono"><strong>{u.broj}</strong></td><td>{fmtDate(u.datum)}</td><td>{radnikUputnice(u)}</td><td>{nazivVrste(u.vrsta)}</td>
-                  <td style={{ display: "flex", gap: 6 }}><Btn size="sm" variant="primary" disabled={!mozeMijenjati} onClick={() => setModal({ tip: "rezultat", uputnica: u })}>Upiši rezultat</Btn><Btn size="sm" icon={Printer} onClick={() => ispisi(u)}>PDF</Btn>{u.kandidat && <Btn size="sm" disabled={!mozeMijenjati} onClick={() => setModal({ tip: "povezi", uputnica: u })}>Poveži s radnikom</Btn>}</td>
+                  <td style={{ display: "flex", gap: 6 }}><Btn size="sm" variant="primary" disabled={!mozeMijenjati} onClick={() => setModal({ tip: "rezultat", uputnica: u })}>Upiši rezultat</Btn><Btn size="sm" icon={Printer} onClick={() => ispisi(u)}>PDF</Btn>{!u.pregledId && !pregledi.some((p) => p.uputnicaId === u.id) && <Btn size="sm" icon={Pencil} disabled={!mozeMijenjati} onClick={() => setModal({ tip: "uredi", uputnica: u })}>Uredi</Btn>}{u.kandidat && <Btn size="sm" disabled={!mozeMijenjati} onClick={() => setModal({ tip: "povezi", uputnica: u })}>Poveži s radnikom</Btn>}</td>
                 </tr>
               ))}
             </tbody>
@@ -27911,6 +27971,7 @@ function LijecnickiPreglediTab({ db, update, spremi, showToast, mozeMijenjati })
                   <td><Badge status={u.status} />{pg && <span style={{ fontSize: 11.5, color: "var(--ink-soft)", marginLeft: 6 }}>pregled {fmtDate(pg.datumPregleda)}</span>}{u.status === "Poništena" && u.ponistenaRazlog && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{u.ponistenaRazlog}</div>}</td>
                   <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     <Btn size="sm" icon={Printer} onClick={() => ispisi(u)}>PDF</Btn>
+                    {u.status === "Čeka rezultat" && !pg && !pregledi.some((p) => p.uputnicaId === u.id) && <Btn size="sm" icon={Pencil} disabled={!mozeMijenjati} onClick={() => setModal({ tip: "uredi", uputnica: u })}>Uredi</Btn>}
                     {u.status !== "Poništena" && <Btn size="sm" disabled={!mozeMijenjati} onClick={() => setModal({ tip: "rezultat", uputnica: u, pregled: pg })}>{u.status === "Obavljeno" ? "Rezultat" : "Upiši rezultat"}</Btn>}
                     {u.kandidat && u.status !== "Poništena" && <Btn size="sm" disabled={!mozeMijenjati} onClick={() => setModal({ tip: "povezi", uputnica: u })}>Poveži s radnikom</Btn>}
                     {u.status === "Čeka rezultat" && !pg && <Btn size="sm" variant="ghost" disabled={!mozeMijenjati} onClick={() => setModal({ tip: "ponisti", uputnica: u })}>Obriši</Btn>}
@@ -27994,6 +28055,7 @@ function LijecnickiPreglediTab({ db, update, spremi, showToast, mozeMijenjati })
       {modal?.tip === "uputnica" && <NovaUputnicaModal db={db} radnici={radnici} hrPo={hrPo} mjestoPo={mjestoPo} postavke={postavke} preselect={modal} spremi={spremi} showToast={showToast} onClose={() => setModal(null)} />}
       {modal?.tip === "skupna" && <SkupnaIzradaModal db={db} ids={modal.ids} hrPo={hrPo} mjestoPo={mjestoPo} postavke={postavke} spremi={spremi} showToast={showToast} onClose={(gotovo) => { setModal(null); if (gotovo) setOdabrani([]); }} />}
       {modal?.tip === "rezultat" && <RezultatPregledaModal uputnica={modal.uputnica} pregled={modal.pregled} zaposlenikId={modal.uputnica?.zaposlenikId || modal.zaposlenikId} imeRadnika={(id) => (modal.uputnica?.kandidat ? imeUputnice(modal.uputnica) : imeRadnika(id))} pregledi={pregledi} spremi={spremi} showToast={showToast} onClose={() => setModal(null)} />}
+      {modal?.tip === "uredi" && <UrediUputnicuModal uputnica={modal.uputnica} imeRadnika={() => imeUputnice(modal.uputnica)} spremi={spremi} showToast={showToast} onClose={() => setModal(null)} />}
       {modal?.tip === "ponisti" && <PonistiUputnicuModal uputnica={modal.uputnica} imeRadnika={() => imeUputnice(modal.uputnica)} spremi={spremi} showToast={showToast} onClose={() => setModal(null)} />}
       {modal?.tip === "povezi" && <PoveziUputnicuModal uputnica={modal.uputnica} radnici={radnici} hrPo={hrPo} pregledi={pregledi} spremi={spremi} showToast={showToast} onClose={() => setModal(null)} />}
       {modal?.tip === "radnik" && <RadnikZnrModal db={db} zaposlenik={modal.zaposlenik} hr={hrPo.get(modal.zaposlenik.id)} mjesta={mjesta} pregledi={pregledi} uputnice={uputnice} mozeMijenjati={mozeMijenjati} spremi={spremi} showToast={showToast} onDodajPregled={() => setModal({ tip: "rezultat", zaposlenikId: modal.zaposlenik.id })} onClose={() => setModal(null)} />}
@@ -28115,8 +28177,6 @@ function NovaUputnicaModal({ db, radnici, hrPo, mjestoPo, postavke, preselect, s
     ...(nijeF6 && !izricito ? ["Radno mjesto nije među poslovima s posebnim uvjetima rada — potvrdite da je uputnica izričito zatražena."] : []),
     ...(trebaPocetniBroj(db.uputnice || [], postavke) ? ["Prije prve uputnice upišite zadnji već izdani broj u Postavkama."] : []),
   ];
-  const pol = (k, v) => setPolja((p) => ({ ...p, [k]: v }));
-  const prosli = (k, v) => setPolja((p) => ({ ...p, posljednjiPregled: { datum: "", clanak: "", tocke: "", drugiPropis: "", ocjena: "", ...(p.posljednjiPregled || {}), [k]: v } }));
   const prethodni = vrsta === "prethodni";
   const nemaProsli = !prethodni && !!polja && !zadnji;
 
@@ -28182,55 +28242,104 @@ function NovaUputnicaModal({ db, radnici, hrPo, mjestoPo, postavke, preselect, s
       {nijeF6 && <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, marginBottom: 12 }}><input type="checkbox" checked={izricito} onChange={(e) => setIzricito(e.target.checked)} /> Uputnica je izričito zatražena (posao nije među poslovima s posebnim uvjetima rada)</label>}
       {jeNovi && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--info-soft)", fontSize: 12.5 }}>Radnik još nije u sustavu: upišite njegove podatke ručno (ime, OIB, datum rođenja…). Kad ga zaposlite i unesete u Zaposlenike, povežite uputnicu s njim u popisu Uputnice (gumb „Poveži s radnikom“).</div>}
       <ZnrGreska tekst={greska || (polja && problemi.length ? problemi[0] : "")} />
-      {polja && (
+      {polja && <PoljaUputniceObrazac polja={polja} setPolja={setPolja} prethodni={prethodni} nemaProsli={nemaProsli} spremiRaniji={spremiRaniji} setSpremiRaniji={setSpremiRaniji} />}
+    </Modal>
+  );
+}
+
+// Polja uputnice (snimka koja se ispisuje na RA-1) — isti obrazac za novu uputnicu i za uređivanje izdane.
+function PoljaUputniceObrazac({ polja, setPolja, prethodni, nemaProsli, spremiRaniji, setSpremiRaniji }) {
+  const pol = (k, v) => setPolja((p) => ({ ...p, [k]: v }));
+  const prosli = (k, v) => setPolja((p) => ({ ...p, posljednjiPregled: { datum: "", clanak: "", tocke: "", drugiPropis: "", ocjena: "", ...(p.posljednjiPregled || {}), [k]: v } }));
+  return (
+    <>
+      <div className="label" style={{ margin: "6px 0 8px" }}>Radnik</div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0 12px" }}>
+        <ZnrUnos label="Ime" value={polja.ime} onChange={(v) => pol("ime", v)} />
+        <ZnrUnos label="Prezime" value={polja.prezime} onChange={(v) => pol("prezime", v)} />
+        <ZnrUnos label="Ime oca – majke" value={polja.imeRoditelja} onChange={(v) => pol("imeRoditelja", v)} />
+        <ZnrUnos label="Datum rođenja" type="date" value={polja.datumRodjenja} onChange={(v) => pol("datumRodjenja", v)} />
+        <ZnrUnos label="Mjesto rođenja" value={polja.mjestoRodjenja} onChange={(v) => pol("mjestoRodjenja", v)} />
+        <ZnrUnos label="OIB" mono maxLength={11} value={polja.oib} onChange={(v) => pol("oib", ocistiOib(v))} />
+        <ZnrUnos label="Zanimanje" value={polja.zanimanje} onChange={(v) => pol("zanimanje", v)} />
+        <Field label="Školska sprema"><select className="select" value={polja.skolskaSprema} onChange={(e) => pol("skolskaSprema", e.target.value)}><option value="">—</option>{SKOLSKE_SPREME.map((s) => <option key={s}>{s}</option>)}</select></Field>
+      </div>
+      <div className="label" style={{ margin: "6px 0 8px" }}>Poslovi i staž</div>
+      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 2fr", gap: "0 12px" }}>
+        <ZnrUnos label="Poslovi za koje se utvrđuje zdravstvena sposobnost" value={polja.posloviNaziv} onChange={(v) => pol("posloviNaziv", v)} />
+        <ZnrUnos label="Članak Pravilnika" value={polja.clanak} onChange={(v) => pol("clanak", v)} />
+        <ZnrUnos label="Točke Pravilnika" mono value={polja.tocke} onChange={(v) => pol("tocke", v)} />
+        <ZnrUnos label="Poslovi prema drugim zakonima, propisima ili kolektivnom ugovoru" value={polja.drugiPropis} onChange={(v) => pol("drugiPropis", v)} />
+        <ZnrUnos label="Ukupni radni staž" mono value={polja.ukupniStaz} onChange={(v) => pol("ukupniStaz", v)} />
+        <ZnrUnos label="Staž na poslovima za koje se utvrđuje sposobnost" mono disabled={prethodni} value={polja.stazNaPoslovima} onChange={(v) => pol("stazNaPoslovima", v)} />
+      </div>
+      {!prethodni && (
         <>
-          <div className="label" style={{ margin: "6px 0 8px" }}>Radnik</div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0 12px" }}>
-            <ZnrUnos label="Ime" value={polja.ime} onChange={(v) => pol("ime", v)} />
-            <ZnrUnos label="Prezime" value={polja.prezime} onChange={(v) => pol("prezime", v)} />
-            <ZnrUnos label="Ime oca – majke" value={polja.imeRoditelja} onChange={(v) => pol("imeRoditelja", v)} />
-            <ZnrUnos label="Datum rođenja" type="date" value={polja.datumRodjenja} onChange={(v) => pol("datumRodjenja", v)} />
-            <ZnrUnos label="Mjesto rođenja" value={polja.mjestoRodjenja} onChange={(v) => pol("mjestoRodjenja", v)} />
-            <ZnrUnos label="OIB" mono maxLength={11} value={polja.oib} onChange={(v) => pol("oib", ocistiOib(v))} />
-            <ZnrUnos label="Zanimanje" value={polja.zanimanje} onChange={(v) => pol("zanimanje", v)} />
-            <Field label="Školska sprema"><select className="select" value={polja.skolskaSprema} onChange={(e) => pol("skolskaSprema", e.target.value)}><option value="">—</option>{SKOLSKE_SPREME.map((s) => <option key={s}>{s}</option>)}</select></Field>
+          <div className="label" style={{ margin: "6px 0 8px" }}>Posljednji zdravstveni pregled</div>
+          {nemaProsli && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>Nema podataka o posljednjem pregledu ovog radnika. Upišite ih ručno — mogu se spremiti kao raniji pregled, pa idući put ne treba ponovno upisivati.</div>}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 2fr", gap: "0 12px" }}>
+            <ZnrUnos label="Datum pregleda" type="date" value={polja.posljednjiPregled?.datum} onChange={(v) => prosli("datum", v)} />
+            <ZnrUnos label="Članak" value={polja.posljednjiPregled?.clanak} onChange={(v) => prosli("clanak", v)} />
+            <ZnrUnos label="Točke" mono value={polja.posljednjiPregled?.tocke} onChange={(v) => prosli("tocke", v)} />
+            <ZnrUnos label="Ili zakon, propis, kolektivni ugovor" value={polja.posljednjiPregled?.drugiPropis} onChange={(v) => prosli("drugiPropis", v)} />
+            <div style={{ gridColumn: "span 2" }}><ZnrUnos label="Ocjena zdravstvene sposobnosti" value={polja.posljednjiPregled?.ocjena} onChange={(v) => prosli("ocjena", v)} /></div>
           </div>
-          <div className="label" style={{ margin: "6px 0 8px" }}>Poslovi i staž</div>
-          <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 2fr", gap: "0 12px" }}>
-            <ZnrUnos label="Poslovi za koje se utvrđuje zdravstvena sposobnost" value={polja.posloviNaziv} onChange={(v) => pol("posloviNaziv", v)} />
-            <ZnrUnos label="Članak Pravilnika" value={polja.clanak} onChange={(v) => pol("clanak", v)} />
-            <ZnrUnos label="Točke Pravilnika" mono value={polja.tocke} onChange={(v) => pol("tocke", v)} />
-            <ZnrUnos label="Poslovi prema drugim zakonima, propisima ili kolektivnom ugovoru" value={polja.drugiPropis} onChange={(v) => pol("drugiPropis", v)} />
-            <ZnrUnos label="Ukupni radni staž" mono value={polja.ukupniStaz} onChange={(v) => pol("ukupniStaz", v)} />
-            <ZnrUnos label="Staž na poslovima za koje se utvrđuje sposobnost" mono disabled={prethodni} value={polja.stazNaPoslovima} onChange={(v) => pol("stazNaPoslovima", v)} />
-          </div>
-          {!prethodni && (
-            <>
-              <div className="label" style={{ margin: "6px 0 8px" }}>Posljednji zdravstveni pregled</div>
-              {nemaProsli && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>Nema podataka o posljednjem pregledu ovog radnika. Upišite ih ručno — mogu se spremiti kao raniji pregled, pa idući put ne treba ponovno upisivati.</div>}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 2fr", gap: "0 12px" }}>
-                <ZnrUnos label="Datum pregleda" type="date" value={polja.posljednjiPregled?.datum} onChange={(v) => prosli("datum", v)} />
-                <ZnrUnos label="Članak" value={polja.posljednjiPregled?.clanak} onChange={(v) => prosli("clanak", v)} />
-                <ZnrUnos label="Točke" mono value={polja.posljednjiPregled?.tocke} onChange={(v) => prosli("tocke", v)} />
-                <ZnrUnos label="Ili zakon, propis, kolektivni ugovor" value={polja.posljednjiPregled?.drugiPropis} onChange={(v) => prosli("drugiPropis", v)} />
-                <div style={{ gridColumn: "span 2" }}><ZnrUnos label="Ocjena zdravstvene sposobnosti" value={polja.posljednjiPregled?.ocjena} onChange={(v) => prosli("ocjena", v)} /></div>
-              </div>
-              {nemaProsli && <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, marginBottom: 12 }}><input type="checkbox" checked={spremiRaniji} onChange={(e) => setSpremiRaniji(e.target.checked)} /> Spremi ovo kao raniji pregled radnika (ako su upisani datum i ocjena)</label>}
-            </>
-          )}
-          <div className="label" style={{ margin: "6px 0 8px" }}>Opis posla</div>
-          <ZnrUnos label="Kratak opis poslova" value={polja.kratakOpis} onChange={(v) => pol("kratakOpis", v)} />
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 12px" }}>
-            <ZnrUnos label="Strojevi, alati, aparati" value={polja.strojevi} onChange={(v) => pol("strojevi", v)} />
-            <ZnrUnos label="Predmet rada (radne tvari)" value={polja.predmetRada} onChange={(v) => pol("predmetRada", v)} />
-          </div>
-          <KuciceUredjivac vrijednost={polja} onChange={(n) => setPolja(n)} />
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 12px" }}>
-            <ZnrUnos label="Kemijske tvari" value={polja.kemijskeTvari} onChange={(v) => pol("kemijskeTvari", v)} />
-            <ZnrUnos label="Biološke štetnosti" value={polja.biolosteStetnosti} onChange={(v) => pol("biolosteStetnosti", v)} />
-          </div>
+          {nemaProsli && <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, marginBottom: 12 }}><input type="checkbox" checked={spremiRaniji} onChange={(e) => setSpremiRaniji(e.target.checked)} /> Spremi ovo kao raniji pregled radnika (ako su upisani datum i ocjena)</label>}
         </>
       )}
+      <div className="label" style={{ margin: "6px 0 8px" }}>Opis posla</div>
+      <ZnrUnos label="Kratak opis poslova" value={polja.kratakOpis} onChange={(v) => pol("kratakOpis", v)} />
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 12px" }}>
+        <ZnrUnos label="Strojevi, alati, aparati" value={polja.strojevi} onChange={(v) => pol("strojevi", v)} />
+        <ZnrUnos label="Predmet rada (radne tvari)" value={polja.predmetRada} onChange={(v) => pol("predmetRada", v)} />
+      </div>
+      <KuciceUredjivac vrijednost={polja} onChange={(n) => setPolja(n)} />
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 12px" }}>
+        <ZnrUnos label="Kemijske tvari" value={polja.kemijskeTvari} onChange={(v) => pol("kemijskeTvari", v)} />
+        <ZnrUnos label="Biološke štetnosti" value={polja.biolosteStetnosti} onChange={(v) => pol("biolosteStetnosti", v)} />
+      </div>
+    </>
+  );
+}
+
+// Uređivanje izdane uputnice dok čeka rezultat: datum (unutar iste godine) i sva polja koja se ispisuju. Broj, radnik, vrsta pregleda i radno
+// mjesto ostaju (pogrešan radnik ili vrsta → obrisati i izraditi novu). Poslužitelj provjerava isto i bilježi tko je i kad uredio.
+function UrediUputnicuModal({ uputnica, imeRadnika, spremi, showToast, onClose }) {
+  const [datum, setDatum] = useState(uputnica.datum || "");
+  const [polja, setPolja] = useState(() => JSON.parse(JSON.stringify(uputnica.polja || {})));
+  const [greska, setGreska] = useState("");
+  const [radi, setRadi] = useState(false);
+  const problemi = [
+    ...provjeriUputnicu({ polja, vrsta: uputnica.vrsta, datum }),
+    ...(datum && String(datum).slice(0, 4) !== String(uputnica.godina) ? [`Datum mora ostati u ${uputnica.godina}. godini (broj ${uputnica.broj} je iz te godine).`] : []),
+  ];
+  const spremiIzmjene = async () => {
+    setGreska("");
+    if (problemi.length) { setGreska(problemi[0]); return; }
+    setRadi(true);
+    try {
+      // prethodnoIzmijenjeno: poslužitelj odbija izmjenu ako je netko u međuvremenu već uredio uputnicu (inače bi se vratili stari podaci)
+      const r = await spremi("uputnice", [{ id: uputnica.id, uredi: true, prethodnoIzmijenjeno: uputnica.izmijenjenoU || null, datum, polja }]);
+      if (!r.ok) { setGreska(r.greska); return; }
+      const spremljena = r.popis.find((u) => u.id === uputnica.id);
+      try { await znrPreuzmiPdf([spremljena], nazivDatotekeUputnice(spremljena)); showToast(`Uputnica ${spremljena.broj} izmijenjena i ponovno izrađena.`); }
+      catch { showToast(`Uputnica ${spremljena.broj} je izmijenjena, ali PDF nije izrađen — ispišite je iz popisa Uputnice.`); }
+      onClose();
+    } finally { setRadi(false); }
+  };
+  return (
+    <Modal wide title={`Uredi uputnicu ${uputnica.broj}`} onClose={onClose} footer={<>
+      <Btn onClick={onClose}>Odustani</Btn>
+      <Btn variant="primary" icon={Printer} disabled={radi} onClick={spremiIzmjene}>{radi ? "Spremam…" : "Spremi i ispiši (PDF)"}</Btn>
+    </>}>
+      <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr 170px", gap: 12, alignItems: "end" }}>
+        <Field label="Radnik"><div style={{ fontSize: 13, padding: "8px 0" }}><strong>{imeRadnika()}</strong></div></Field>
+        <Field label="Vrsta pregleda"><div style={{ fontSize: 13, padding: "8px 0" }}>{nazivVrste(uputnica.vrsta)}</div></Field>
+        <Field label="Datum uputnice"><input className="input" type="date" value={datum} onChange={(e) => setDatum(e.target.value)} /></Field>
+      </div>
+      <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 10 }}>Broj, radnik i vrsta pregleda se ne mijenjaju — ako su pogrešni, obrišite uputnicu i izradite novu. Izmjene vrijede samo za ovu uputnicu (ne mijenjaju podatke radnika ni predložak radnog mjesta).</div>
+      <ZnrGreska tekst={greska || (problemi.length ? problemi[0] : "")} />
+      <PoljaUputniceObrazac polja={polja} setPolja={setPolja} prethodni={uputnica.vrsta === "prethodni"} nemaProsli={false} />
     </Modal>
   );
 }

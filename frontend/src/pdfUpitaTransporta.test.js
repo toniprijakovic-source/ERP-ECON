@@ -47,3 +47,19 @@ test("stvarna izrada PDF-a (pdfmake) s hrvatskim slovima", async () => {
   assert.equal(buf.slice(0, 5).toString(), "%PDF-");
   assert.ok(buf.length > 5000, `PDF je premalen: ${buf.length}`);
 });
+
+test("narudžba za transport: naslov, prijevoznik, broj narudžbe, dogovorena cijena i tekst potvrde", () => {
+  const def = definicijaPdfUpitaTransporta({ d: { ...upit, broj: "TN-2026-007", cijena: 850, napomenaPonude: "kamion 13,6 m" }, tvrtka: { naziv: "Firma d.o.o." }, izradioIme: "Pero Perić", fmtDatum: fmt, tip: "Narudžba", prijevoznikIme: "Prijevoz d.o.o.", fmtIznos: (v) => `${v.toFixed(2)} €` });
+  const s = tekstovi(def.content);
+  assert.match(s, /NARUDŽBA ZA TRANSPORT/);
+  assert.doesNotMatch(s, /UPIT ZA TRANSPORT/);
+  assert.match(s, /Prijevoz d\.o\.o\./);
+  assert.match(s, /Narudžba broj:/);
+  assert.match(s, /850\.00 €/);
+  assert.match(s, /kamion 13,6 m/);
+  assert.match(s, /potvrdite narudžbu/);
+  assert.equal(def.info.title, "NARUDŽBA ZA TRANSPORT TN-2026-007");
+  const u = tekstovi(definicijaPdfUpitaTransporta({ d: upit, tvrtka: {}, fmtDatum: fmt }).content);
+  assert.match(u, /UPIT ZA TRANSPORT/);
+  assert.doesNotMatch(u, /Dogovorena cijena/);
+});

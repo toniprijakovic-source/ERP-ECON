@@ -2521,7 +2521,26 @@ const ocistiPoljaUputnice = (p, vrsta) => {
     kemijskeTvari: znrTekst(o.kemijskeTvari, 300), biolosteStetnosti: znrTekst(o.biolosteStetnosti, 300),
   };
 };
-// Izdana uputnica se ne mijenja: smije se samo upisati da je rezultat stigao (Obavljeno), to vratiti ili uputnicu poništiti. Poništena je konačna.
+// Izdana uputnica: smije se upisati da je rezultat stigao (Obavljeno), to vratiti ili uputnicu obrisati. Dok čeka rezultat smije se i UREDITI
+// (odluka 17.12.2026.: datum unutar iste godine i polja koja se ispisuju) — samo izričitim zahtjevom "uredi", pa stari prozor ne može ništa prepisati.
+// Broj, radnik, vrsta i radno mjesto se ne mijenjaju; obavljena uputnica (ili ona s upisanim rezultatom) se ne uređuje.
+// Prije izmjene čuva se dotadašnja verzija (izmjene[], najviše 20) — vidi se što je bilo ispisano. Uređivanje iz zastarjelog prozora (netko je
+// uputnicu u međuvremenu već uredio) se odbija, da ne vrati stare podatke.
+const urediUputnicu = (staro, u, zaposlenikId, sada, imaRezultat) => {
+  if (staro.status !== "Čeka rezultat") throw greskaZahtjeva(400, `Uputnica ${staro.broj} više ne čeka rezultat — uređuje se samo uputnica koja čeka rezultat.`);
+  if (staro.pregledId || imaRezultat) throw greskaZahtjeva(400, `Uputnica ${staro.broj} ima upisan rezultat pregleda — više se ne može uređivati.`);
+  if ((staro.izmijenjenoU || null) !== (u.prethodnoIzmijenjeno || null)) throw greskaZahtjeva(409, `Uputnicu ${staro.broj} je u međuvremenu uredio netko drugi — zatvorite prozor, osvježite stranicu (F5) i uredite ponovno.`);
+  const datum = znrDatum(u.datum) || staro.datum;
+  const godina = Number(staro.godina) || Number(String(staro.datum || "").slice(0, 4));
+  if (Number(datum.slice(0, 4)) !== godina) throw greskaZahtjeva(400, `Datum uputnice ${staro.broj} mora ostati u ${godina}. godini (broj je iz te godine).`);
+  const polja = ocistiPoljaUputnice(u.polja, staro.vrsta);
+  if (!`${polja.ime}${polja.prezime}`.trim()) throw greskaZahtjeva(400, "Nedostaje ime i prezime.");
+  if (!oibIspravan(polja.oib)) throw greskaZahtjeva(400, "OIB radnika nije ispravan.");
+  if (!polja.datumRodjenja) throw greskaZahtjeva(400, "Nedostaje datum rođenja.");
+  if (!polja.posloviNaziv) throw greskaZahtjeva(400, "Nedostaje radno mjesto.");
+  const prije = { vrijeme: staro.izmijenjenoU || staro.izradenoU || null, osobaId: staro.izmijenioId || staro.izradioId || null, datum: staro.datum, polja: staro.polja };
+  return { ...staro, datum, polja, izmijenjenoU: sada, izmijenioId: zaposlenikId, izmjene: [...(staro.izmjene || []), prije].slice(-20) };
+};
 const promijeniUputnicu = (staro, u, zaposlenikId, sada) => {
   if (staro.status === "Poništena") return staro;
   if (u.status === "Obavljeno" && staro.status === "Čeka rezultat") return { ...staro, status: "Obavljeno", pregledId: znrTekst(u.pregledId, 60) || null };
@@ -2544,6 +2563,8 @@ const prilagodiUputnice = (req) => async (upsert, trenutno, client) => {
     }
   }
   const sada = new Date().toISOString();
+  // uređivanje izdane uputnice: ne smije imati upisan rezultat pregleda (ni zaostali pregled vezan uz nju)
+  const preglediZaUredi = upsert.some((u) => u && u.uredi === true) ? ((await ucitajKljucKlijent(client, "pregledi")) || []) : [];
   trenutno = trenutno.filter((u) => !zaBrisanje.includes(u.id)); // brojevi obrisanih se ne broje
   const stara = new Map(trenutno.map((u) => [u.id, u]));
   let kontekst = null;
@@ -2559,6 +2580,8 @@ const prilagodiUputnice = (req) => async (upsert, trenutno, client) => {
       rezultat.push({ ...staro, zaposlenikId: u.zaposlenikId, kandidat: false, povezanoU: sada, povezaoId: req.zaposlenikId });
       continue;
     }
+    if (!staro && u.uredi === true) throw greskaZahtjeva(400, "Ta uputnica više ne postoji (obrisana je) — osvježite stranicu (F5).");
+    if (staro && u.uredi === true) { rezultat.push(urediUputnicu(staro, u, req.zaposlenikId, sada, preglediZaUredi.some((p) => p.uputnicaId === staro.id))); continue; }
     if (staro) { rezultat.push(promijeniUputnicu(staro, u, req.zaposlenikId, sada)); continue; }
     if (!kontekst) {
       kontekst = { zaposlenici: (await ucitajKljucKlijent(client, "zaposlenici")) || [], radnaMjesta: (await ucitajKljucKlijent(client, "radnaMjesta")) || [], postavke: (await ucitajKljucKlijent(client, "zastitaPostavke")) || {} };

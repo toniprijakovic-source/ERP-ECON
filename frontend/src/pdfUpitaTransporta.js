@@ -33,9 +33,12 @@ export function sazetakUpitaTransporta(d, fmtDatum) {
 
 const popis = (redovi) => ({ ul: redovi.map(([naziv, v]) => ({ text: [`${naziv}: `, { text: v, bold: true }] })), margin: [0, 0, 0, 10] });
 
-// Čista funkcija: definicija dokumenta za pdfmake (testira se bez preglednika). d = zapis upita za transport.
-export function definicijaPdfUpitaTransporta({ d, tvrtka, izradioIme = "", fmtDatum }) {
+// Čista funkcija: definicija dokumenta za pdfmake (testira se bez preglednika). d = zapis upita za transport, ili narudžbe za transport uz
+// tip "Narudžba" (prijevoznik, dogovorena cijena i drugi tekst — isto kao "Pregled za ispis — Narudžba za transport").
+export function definicijaPdfUpitaTransporta({ d, tvrtka, izradioIme = "", fmtDatum, tip = "Upit", prijevoznikIme = "", fmtIznos = (v) => `${v} €` }) {
   const t = tvrtka || {};
+  const jeNarudzba = tip === "Narudžba";
+  const naslov = jeNarudzba ? "NARUDŽBA ZA TRANSPORT" : "UPIT ZA TRANSPORT";
   const siva = "#555";
   const o = odjeljciTransporta(d, fmtDatum);
   const podnozje = () => ({
@@ -56,12 +59,12 @@ export function definicijaPdfUpitaTransporta({ d, tvrtka, izradioIme = "", fmtDa
     pageSize: "A4",
     pageMargins: [36, 36, 36, 62],
     defaultStyle: { font: "Roboto", fontSize: 10, color: "#111" },
-    info: { title: `UPIT ZA TRANSPORT ${d.broj}`, author: t.naziv || "" },
+    info: { title: `${naslov} ${d.broj}`, author: t.naziv || "" },
     footer: podnozje,
     content: [
       {
         columns: [
-          { width: "*", text: "UPIT ZA TRANSPORT", bold: true, fontSize: 14 },
+          { width: "*", stack: [{ text: naslov, bold: true, fontSize: 14 }, ...(jeNarudzba && prijevoznikIme ? [{ text: [`Prijevoznik: `, { text: prijevoznikIme, bold: true }], fontSize: 10.5, margin: [0, 6, 0, 0] }] : [])] },
           {
             width: 230, alignment: "right", fontSize: 8.5, lineHeight: 1.3,
             stack: [{ text: t.naziv || "", bold: true, fontSize: 11 }, { text: t.djelatnost || "", color: siva, fontSize: 8, margin: [0, 0, 0, 3] }, t.adresa || "", t.telefon || "", t.email || "", t.web || ""].filter((x) => x !== ""),
@@ -70,20 +73,21 @@ export function definicijaPdfUpitaTransporta({ d, tvrtka, izradioIme = "", fmtDa
         margin: [0, 0, 0, 14],
       },
       {
-        table: { body: [["Datum:", fmtDatum(d.datum)], ["Izradio:", izradioIme], ["Upit broj:", String(d.broj || "")]].map(([a, b]) => [{ text: a, color: siva }, { text: b || "", bold: true }]) },
+        table: { body: [["Datum:", fmtDatum(d.datum)], ["Izradio:", izradioIme], [jeNarudzba ? "Narudžba broj:" : "Upit broj:", String(d.broj || "")]].map(([a, b]) => [{ text: a, color: siva }, { text: b || "", bold: true }]) },
         layout: "noBorders", margin: [0, 0, 0, 14],
       },
       { text: "Poštovani," },
-      { text: "Molim ponudu za sljedeći transport:", margin: [0, 6, 0, 10] },
+      { text: jeNarudzba ? "Temeljem Vaše ponude naručujemo sljedeći transport:" : "Molim ponudu za sljedeći transport:", margin: [0, 6, 0, 10] },
       ...odjeljak("Utovar:", o.utovar),
       ...odjeljak("Istovar:", o.istovar),
       ...odjeljak("Kontakt na gradilištu:", o.kontakt),
       ...(o.posebni.length ? [{ text: "Posebni zahtjevi:", bold: true, margin: [0, 0, 0, 3] }, { ul: o.posebni, margin: [0, 0, 0, 10] }] : []),
       ...(String(d.napomena || "").trim() ? [{ text: [{ text: "Napomena: ", bold: true }, String(d.napomena).trim()], margin: [0, 0, 0, 10] }] : []),
+      ...(jeNarudzba && Number(d.cijena) > 0 ? [{ text: ["Dogovorena cijena transporta: ", { text: fmtIznos(Number(d.cijena)), bold: true }, d.napomenaPonude ? ` (${d.napomenaPonude})` : ""], margin: [0, 0, 0, 10] }] : []),
       {
         unbreakable: true, margin: [0, 6, 0, 0],
         stack: [
-          "Molimo Vas da nam pošaljete ponudu s cijenom.",
+          jeNarudzba ? "Molimo Vas da nam potvrdite narudžbu i izvijestite nas o vozilu i vozaču." : "Molimo Vas da nam pošaljete ponudu s cijenom.",
           "Za eventualne potrebne informacije stojimo Vam na raspolaganju!",
           { text: "S poštovanjem,", margin: [0, 8, 0, 0] },
           { text: t.naziv || "", bold: true, margin: [0, 6, 0, 0] },
