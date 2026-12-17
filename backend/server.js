@@ -2526,20 +2526,20 @@ const ocistiPoljaUputnice = (p, vrsta) => {
 // Broj, radnik, vrsta i radno mjesto se ne mijenjaju; obavljena uputnica (ili ona s upisanim rezultatom) se ne uređuje.
 // Prije izmjene čuva se dotadašnja verzija (izmjene[], najviše 20) — vidi se što je bilo ispisano. Uređivanje iz zastarjelog prozora (netko je
 // uputnicu u međuvremenu već uredio) se odbija, da ne vrati stare podatke.
-const urediUputnicu = (staro, u, zaposlenikId, sada, imaRezultat) => {
+// Datum u drugoj godini (npr. uputnica pripremljena u prosincu za pregled u siječnju): uputnica dobiva sljedeći broj te godine (noviBroj),
+// a stari broj ostaje zapisan u izmjene[] (odluka 17.12.2026.).
+const urediUputnicu = (staro, u, zaposlenikId, sada, imaRezultat, noviBroj = null) => {
   if (staro.status !== "Čeka rezultat") throw greskaZahtjeva(400, `Uputnica ${staro.broj} više ne čeka rezultat — uređuje se samo uputnica koja čeka rezultat.`);
   if (staro.pregledId || imaRezultat) throw greskaZahtjeva(400, `Uputnica ${staro.broj} ima upisan rezultat pregleda — više se ne može uređivati.`);
   if ((staro.izmijenjenoU || null) !== (u.prethodnoIzmijenjeno || null)) throw greskaZahtjeva(409, `Uputnicu ${staro.broj} je u međuvremenu uredio netko drugi — zatvorite prozor, osvježite stranicu (F5) i uredite ponovno.`);
   const datum = znrDatum(u.datum) || staro.datum;
-  const godina = Number(staro.godina) || Number(String(staro.datum || "").slice(0, 4));
-  if (Number(datum.slice(0, 4)) !== godina) throw greskaZahtjeva(400, `Datum uputnice ${staro.broj} mora ostati u ${godina}. godini (broj je iz te godine).`);
   const polja = ocistiPoljaUputnice(u.polja, staro.vrsta);
   if (!`${polja.ime}${polja.prezime}`.trim()) throw greskaZahtjeva(400, "Nedostaje ime i prezime.");
   if (!oibIspravan(polja.oib)) throw greskaZahtjeva(400, "OIB radnika nije ispravan.");
   if (!polja.datumRodjenja) throw greskaZahtjeva(400, "Nedostaje datum rođenja.");
   if (!polja.posloviNaziv) throw greskaZahtjeva(400, "Nedostaje radno mjesto.");
-  const prije = { vrijeme: staro.izmijenjenoU || staro.izradenoU || null, osobaId: staro.izmijenioId || staro.izradioId || null, datum: staro.datum, polja: staro.polja };
-  return { ...staro, datum, polja, izmijenjenoU: sada, izmijenioId: zaposlenikId, izmjene: [...(staro.izmjene || []), prije].slice(-20) };
+  const prije = { vrijeme: staro.izmijenjenoU || staro.izradenoU || null, osobaId: staro.izmijenioId || staro.izradioId || null, datum: staro.datum, polja: staro.polja, ...(noviBroj ? { broj: staro.broj } : {}) };
+  return { ...staro, datum, polja, ...(noviBroj || {}), izmijenjenoU: sada, izmijenioId: zaposlenikId, izmjene: [...(staro.izmjene || []), prije].slice(-20) };
 };
 const promijeniUputnicu = (staro, u, zaposlenikId, sada) => {
   if (staro.status === "Poništena") return staro;
@@ -2570,6 +2570,20 @@ const prilagodiUputnice = (req) => async (upsert, trenutno, client) => {
   let kontekst = null;
   const brojaci = new Map();
   const rezultat = [];
+  const ucitajKontekst = async () => {
+    if (!kontekst) kontekst = { zaposlenici: (await ucitajKljucKlijent(client, "zaposlenici")) || [], radnaMjesta: (await ucitajKljucKlijent(client, "radnaMjesta")) || [], postavke: (await ucitajKljucKlijent(client, "zastitaPostavke")) || {} };
+  };
+  // sljedeći broj godine: najveći broj te godine (ili početni iz postavki) + 1; više uputnica u istom zahtjevu dobiva uzastopne brojeve
+  const sljedeciBroj = async (godina) => {
+    await ucitajKontekst();
+    if (!brojaci.has(godina)) {
+      if (trenutno.length === 0 && Object.keys(kontekst.postavke.pocetniBrojevi || {}).length === 0) throw greskaZahtjeva(400, "Prije prve uputnice upišite zadnji već izdani broj uputnice u postavkama (inače bi se brojevi ponovili).");
+      brojaci.set(godina, Math.max(Number(kontekst.postavke.pocetniBrojevi?.[godina]) || 0, 0, ...trenutno.filter((x) => Number(x.godina) === godina).map((x) => Number(x.redniBroj) || 0)));
+    }
+    const redniBroj = brojaci.get(godina) + 1;
+    brojaci.set(godina, redniBroj);
+    return redniBroj;
+  };
   for (const u of upsert) {
     znrIdZapisa(u);
     const staro = stara.get(u.id);
@@ -2581,11 +2595,20 @@ const prilagodiUputnice = (req) => async (upsert, trenutno, client) => {
       continue;
     }
     if (!staro && u.uredi === true) throw greskaZahtjeva(400, "Ta uputnica više ne postoji (obrisana je) — osvježite stranicu (F5).");
-    if (staro && u.uredi === true) { rezultat.push(urediUputnicu(staro, u, req.zaposlenikId, sada, preglediZaUredi.some((p) => p.uputnicaId === staro.id))); continue; }
-    if (staro) { rezultat.push(promijeniUputnicu(staro, u, req.zaposlenikId, sada)); continue; }
-    if (!kontekst) {
-      kontekst = { zaposlenici: (await ucitajKljucKlijent(client, "zaposlenici")) || [], radnaMjesta: (await ucitajKljucKlijent(client, "radnaMjesta")) || [], postavke: (await ucitajKljucKlijent(client, "zastitaPostavke")) || {} };
+    if (staro && u.uredi === true) {
+      const staraGodina = Number(staro.godina) || Number(String(staro.datum || "").slice(0, 4));
+      const novaGodina = Number((znrDatum(u.datum) || staro.datum || "").slice(0, 4));
+      let noviBroj = null;
+      if (novaGodina && novaGodina !== staraGodina) {
+        if (novaGodina < 2000 || novaGodina > 2100) throw greskaZahtjeva(400, "Neispravan datum uputnice.");
+        const redniBroj = await sljedeciBroj(novaGodina);
+        noviBroj = { godina: novaGodina, redniBroj, broj: `${redniBroj}/${novaGodina}` };
+      }
+      rezultat.push(urediUputnicu(staro, u, req.zaposlenikId, sada, preglediZaUredi.some((p) => p.uputnicaId === staro.id), noviBroj));
+      continue;
     }
+    if (staro) { rezultat.push(promijeniUputnicu(staro, u, req.zaposlenikId, sada)); continue; }
+    await ucitajKontekst();
     const datum = znrDatum(u.datum);
     const godina = Number(datum.slice(0, 4));
     const polja = ocistiPoljaUputnice(u.polja, u.vrsta);
@@ -2604,12 +2627,7 @@ const prilagodiUputnice = (req) => async (upsert, trenutno, client) => {
     if (!radnoMjestoId || predlosci.some((r) => !r)) throw greskaZahtjeva(400, "Radno mjesto nije pronađeno.");
     if (predlosci.some((r) => !r.odobreno)) throw greskaZahtjeva(400, "Predložak radnog mjesta još nije odobren — odobri ga u kartici Radna mjesta.");
     if (predlosci[0].posebniUvjeti === false && u.izricitoZatrazeno !== true) throw greskaZahtjeva(400, "Radno mjesto nije među poslovima s posebnim uvjetima rada — uputnica se za njega izrađuje samo na izričit zahtjev.");
-    if (!brojaci.has(godina)) {
-      if (trenutno.length === 0 && Object.keys(kontekst.postavke.pocetniBrojevi || {}).length === 0) throw greskaZahtjeva(400, "Prije prve uputnice upišite zadnji već izdani broj uputnice u postavkama (inače bi se brojevi ponovili).");
-      brojaci.set(godina, Math.max(Number(kontekst.postavke.pocetniBrojevi?.[godina]) || 0, 0, ...trenutno.filter((x) => Number(x.godina) === godina).map((x) => Number(x.redniBroj) || 0)));
-    }
-    const redniBroj = brojaci.get(godina) + 1;
-    brojaci.set(godina, redniBroj);
+    const redniBroj = await sljedeciBroj(godina);
     rezultat.push({
       id: u.id, broj: `${redniBroj}/${godina}`, redniBroj, godina, datum, izradenoU: sada, izradioId: req.zaposlenikId, zaposlenikId: kandidat ? null : u.zaposlenikId, ...(kandidat ? { kandidat: true } : {}), vrsta: u.vrsta,
       radnoMjestoId, dodatnaRadnaMjestaIds: dodatnaIds, prosliPregledId: znrTekst(u.prosliPregledId, 60) || null, izricitoZatrazeno: u.izricitoZatrazeno === true,

@@ -28120,7 +28120,7 @@ function LijecnickiPreglediTab({ db, update, spremi, showToast, mozeMijenjati })
       {modal?.tip === "uputnica" && <NovaUputnicaModal db={db} radnici={radnici} hrPo={hrPo} mjestoPo={mjestoPo} postavke={postavke} preselect={modal} spremi={spremi} showToast={showToast} onClose={() => setModal(null)} />}
       {modal?.tip === "skupna" && <SkupnaIzradaModal db={db} ids={modal.ids} hrPo={hrPo} mjestoPo={mjestoPo} postavke={postavke} spremi={spremi} showToast={showToast} onClose={(gotovo) => { setModal(null); if (gotovo) setOdabrani([]); }} />}
       {modal?.tip === "rezultat" && <RezultatPregledaModal uputnica={modal.uputnica} pregled={modal.pregled} zaposlenikId={modal.uputnica?.zaposlenikId || modal.zaposlenikId} imeRadnika={(id) => (modal.uputnica?.kandidat ? imeUputnice(modal.uputnica) : imeRadnika(id))} pregledi={pregledi} spremi={spremi} showToast={showToast} onClose={() => setModal(null)} />}
-      {modal?.tip === "uredi" && <UrediUputnicuModal uputnica={modal.uputnica} imeRadnika={() => imeUputnice(modal.uputnica)} spremi={spremi} showToast={showToast} onClose={() => setModal(null)} />}
+      {modal?.tip === "uredi" && <UrediUputnicuModal uputnica={modal.uputnica} imeRadnika={() => imeUputnice(modal.uputnica)} sveUputnice={uputnice} postavke={postavke} spremi={spremi} showToast={showToast} onClose={() => setModal(null)} />}
       {modal?.tip === "ponisti" && <PonistiUputnicuModal uputnica={modal.uputnica} imeRadnika={() => imeUputnice(modal.uputnica)} spremi={spremi} showToast={showToast} onClose={() => setModal(null)} />}
       {modal?.tip === "povezi" && <PoveziUputnicuModal uputnica={modal.uputnica} radnici={radnici} hrPo={hrPo} pregledi={pregledi} spremi={spremi} showToast={showToast} onClose={() => setModal(null)} />}
       {modal?.tip === "radnik" && <RadnikZnrModal db={db} zaposlenik={modal.zaposlenik} hr={hrPo.get(modal.zaposlenik.id)} mjesta={mjesta} pregledi={pregledi} uputnice={uputnice} mozeMijenjati={mozeMijenjati} spremi={spremi} showToast={showToast} onDodajPregled={() => setModal({ tip: "rezultat", zaposlenikId: modal.zaposlenik.id })} onClose={() => setModal(null)} />}
@@ -28369,15 +28369,17 @@ function PoljaUputniceObrazac({ polja, setPolja, prethodni, nemaProsli, spremiRa
 
 // Uređivanje izdane uputnice dok čeka rezultat: datum (unutar iste godine) i sva polja koja se ispisuju. Broj, radnik, vrsta pregleda i radno
 // mjesto ostaju (pogrešan radnik ili vrsta → obrisati i izraditi novu). Poslužitelj provjerava isto i bilježi tko je i kad uredio.
-function UrediUputnicuModal({ uputnica, imeRadnika, spremi, showToast, onClose }) {
+function UrediUputnicuModal({ uputnica, imeRadnika, sveUputnice, postavke, spremi, showToast, onClose }) {
   const [datum, setDatum] = useState(uputnica.datum || "");
   const [polja, setPolja] = useState(() => JSON.parse(JSON.stringify(uputnica.polja || {})));
   const [greska, setGreska] = useState("");
   const [radi, setRadi] = useState(false);
   const problemi = [
     ...provjeriUputnicu({ polja, vrsta: uputnica.vrsta, datum }),
-    ...(datum && String(datum).slice(0, 4) !== String(uputnica.godina) ? [`Datum mora ostati u ${uputnica.godina}. godini (broj ${uputnica.broj} je iz te godine).`] : []),
   ];
+  // datum u drugoj godini → poslužitelj dodjeljuje sljedeći broj te godine
+  const novaGodina = /^\d{4}-/.test(String(datum)) && String(datum).slice(0, 4) !== String(uputnica.godina) ? Number(String(datum).slice(0, 4)) : null;
+  const noviBrojPrikaz = novaGodina ? `${sljedeciRedniBroj(sveUputnice || [], postavke || {}, novaGodina)}/${novaGodina}` : "";
   const spremiIzmjene = async () => {
     setGreska("");
     if (problemi.length) { setGreska(problemi[0]); return; }
@@ -28402,7 +28404,8 @@ function UrediUputnicuModal({ uputnica, imeRadnika, spremi, showToast, onClose }
         <Field label="Vrsta pregleda"><div style={{ fontSize: 13, padding: "8px 0" }}>{nazivVrste(uputnica.vrsta)}</div></Field>
         <Field label="Datum uputnice"><input className="input" type="date" value={datum} onChange={(e) => setDatum(e.target.value)} /></Field>
       </div>
-      <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 10 }}>Broj, radnik i vrsta pregleda se ne mijenjaju — ako su pogrešni, obrišite uputnicu i izradite novu. Izmjene vrijede samo za ovu uputnicu (ne mijenjaju podatke radnika ni predložak radnog mjesta).</div>
+      {novaGodina && <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: "var(--warning-soft)", borderColor: "var(--warning-line)", fontSize: 12.5 }}>Datum je u {novaGodina}. godini — uputnica pri spremanju dobiva novi broj <strong className="f-mono">{noviBrojPrikaz}</strong> (umjesto {uputnica.broj}). Stari broj ostaje zapisan u povijesti izmjena.</div>}
+      <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 10 }}>Broj (osim kod promjene godine), radnik i vrsta pregleda se ne mijenjaju — ako su pogrešni, obrišite uputnicu i izradite novu. Izmjene vrijede samo za ovu uputnicu (ne mijenjaju podatke radnika ni predložak radnog mjesta).</div>
       <ZnrGreska tekst={greska || (problemi.length ? problemi[0] : "")} />
       <PoljaUputniceObrazac polja={polja} setPolja={setPolja} prethodni={uputnica.vrsta === "prethodni"} nemaProsli={false} />
     </Modal>
