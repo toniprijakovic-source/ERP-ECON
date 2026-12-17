@@ -2343,7 +2343,7 @@ const KARTICE_MODULA = {
   projekti: { kartice: [{ key: "projekti", naziv: "Projekti" }, { key: "kalendar", naziv: "Kalendar isporuka" }, { key: "potvrde", naziv: "Potvrde narudžbe" }, { key: "zavrseni", naziv: "Arhivirani projekti" }] },
   ponude: { kartice: [{ key: "ponude", naziv: "Ponude" }, { key: "laser", naziv: "Ponude - Laser" }] },
   otpremnice: { kartice: [{ key: "otpremnice", naziv: "Otpremnice" }, { key: "cmr", naziv: "CMR" }, { key: "statistika", naziv: "Statistika isporuka" }] },
-  fakturiranje: { kartice: [{ key: "fakture", naziv: "Fakture" }, { key: "podloge", naziv: "Podloge za fakturu" }, { key: "fakturirano", naziv: "Fakturirano po mjesecima" }, { key: "xrechnung", naziv: "XRechnung" }, { key: "izvoz", naziv: "Fakture-IZVOZ" }, { key: "nedovrsena", naziv: "Nedovršena proizvodnja" }, { key: "analiza", naziv: "Analiza projekata" }, { key: "produktivnost", naziv: "Produktivnost (kg/h)" }, { key: "projekcija", naziv: "Projekcija" }] },
+  fakturiranje: { kartice: [{ key: "fakture", naziv: "Fakture" }, { key: "podloge", naziv: "Podloge za fakturu" }, { key: "fakturirano", naziv: "Fakturirano po mjesecima" }, { key: "izvoz", naziv: "Fakture-IZVOZ" }, { key: "nedovrsena", naziv: "Nedovršena proizvodnja" }, { key: "analiza", naziv: "Analiza projekata" }, { key: "produktivnost", naziv: "Produktivnost (kg/h)" }, { key: "projekcija", naziv: "Projekcija" }] },
   partneri: { kartice: [{ key: "kupci", naziv: "Kupci" }, { key: "dobavljaci", naziv: "Dobavljači" }] },
   // Skidanje sati radniku: POSEBNA dozvola, po zadanom ISKLJUČENA (zadano: false) — vidi smijeSkidatiSate i backend/korekcije-sati.js.
   evidencijasati: {
@@ -23976,7 +23976,7 @@ function ProjekcijaRasporedModal({ red, zapis, danas, onSpremi, onClose }) {
 }
 
 /* ============================== XRECHNUNG ============================== */
-// Kartica Financije → XRechnung. ERP ne vidi mrežni disk Z:, pa "Kreiraj XRechnung" upiše zadatak koji preuzima lokalni "most"
+// Financije → Fakture-IZVOZ, sklopivi dio "XRechnung za račun izrađen izvan aplikacije" (do 17.12.2026. zasebna kartica XRechnung). ERP ne vidi mrežni disk Z:, pa "Kreiraj XRechnung" upiše zadatak koji preuzima lokalni "most"
 // (program na uredskom računalu): iz mape Fakture projekta uzme najnoviji Konplastov XML, napravi XRechnung (za projekte s
 // avansom i tablicu kumulativa), službeno ga provjeri i vrati rezultat. Postavke po projektu (e-adresa kupca za račune i
 // referenca kupca) pamte se u db.xrechnungPostavke.
@@ -24025,6 +24025,10 @@ function FaktureIzvozTab({ db, update, showToast, mozeMijenjati, mojId }) {
   const [sStarijima, setSStarijima] = useState(false);
   const [otvoren, setOtvoren] = useState(null); // { red, zamjena }
   const [xr, setXr] = useState(null); // izrađeni Rechnung (ili avans { avansId, projektId, broj }) za XRechnung
+  // Bivša kartica "XRechnung" (17.12.2026. spojena ovdje): XRechnung iz Konplast računa izrađenog izvan aplikacije (Word), ručni kumulativ,
+  // izrađeni XRechnungi projekta i zadaci mosta. Otvorenost se pamti na računalu.
+  const [rucniXr, setRucniXr] = useState(() => { try { return localStorage.getItem("erp_izvoz_rucni_xr") === "1"; } catch { return false; } });
+  const prebaciRucniXr = () => setRucniXr((v) => { try { localStorage.setItem("erp_izvoz_rucni_xr", v ? "0" : "1"); } catch { /* */ } return !v; });
   const ucitaj = async () => {
     try {
       const r = await izvozApi("GET", "/api/izvoz/pregled");
@@ -24143,6 +24147,15 @@ function FaktureIzvozTab({ db, update, showToast, mozeMijenjati, mojId }) {
       </div>
 
       <AkontoIzvozKartica pregled={pregled} db={db} mozeMijenjati={mozeMijenjati} zadnjiZadatak={zadnjiZadatak} onXRechnung={(a) => setXr(a)} />
+
+      <div className="card" style={{ padding: 14, marginTop: 14 }}>
+        <div role="button" tabIndex={0} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", flexWrap: "wrap" }} onClick={prebaciRucniXr} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); prebaciRucniXr(); } }}>
+          {rucniXr ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          <strong>XRechnung za račun izrađen izvan aplikacije</strong>
+          <span style={{ fontSize: 12, color: "var(--ink-soft)" }}>Konplast račun s Rechnungom iz Worda, ručni kumulativ, izrađeni XRechnungi projekta (popis i brisanje), zadaci mosta</span>
+        </div>
+        {rucniXr && <div style={{ marginTop: 12 }}><XRechnungTab db={db} update={update} showToast={showToast} mozeMijenjati={mozeMijenjati} /></div>}
+      </div>
 
       {otvoren && <RechnungIzvozModal red={otvoren.red} zamjena={otvoren.zamjena} pregled={pregled} db={db} mojId={mojId} showToast={showToast} onOsvjezi={ucitaj} onClose={() => setOtvoren(null)} onSpremljeno={() => { setOtvoren(null); ucitaj(); }} />}
       {xr && <XRechnungIzvozModal racun={xr} db={db} update={update} showToast={showToast} onClose={() => setXr(null)} onPoslano={() => { setXr(null); ucitaj(); }} />}
@@ -24394,7 +24407,7 @@ function XRechnungIzvozModal({ racun, db, update, showToast, onClose, onPoslano 
         : await izvozApi("POST", "/api/izvoz/xrechnung", { izvozId: racun.id, eAdresa: eAdresa.trim(), referenca: referenca.trim() });
       if (!r.ok) { showToast(r.podaci.error || "XRechnung zadatak nije poslan."); return; }
       if (postavke[racun.projektId]?.eAdresa !== eAdresa.trim() || (postavke[racun.projektId]?.referenca || "") !== referenca.trim()) update("xrechnungPostavke", { ...postavke, [racun.projektId]: { eAdresa: eAdresa.trim(), referenca: referenca.trim() } });
-      showToast("XRechnung zadatak je poslan mostu — rezultat je u stupcu XRechnung i u kartici XRechnung projekta.");
+      showToast("XRechnung zadatak je poslan mostu — rezultat je u stupcu XRechnung, a popis izrađenih u dijelu „XRechnung za račun izrađen izvan aplikacije” na dnu.");
       onPoslano();
     } catch { showToast("Nema veze s poslužiteljem."); } finally { setSalje(false); }
   };
@@ -25122,7 +25135,6 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
   const mozeNedovrsenu = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "nedovrsena").izmjene;
   const mozeProduktivnost = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "produktivnost").izmjene;
   const mozeProjekciju = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "projekcija").izmjene;
-  const mozeXrechnung = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "xrechnung").izmjene;
   const mozeIzvoz = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "izvoz").izmjene;
   const [analiza, setAnaliza] = useState(null); // završeni projekt otvoren za analizu plan/stvarno
   const [modal, setModal] = useState(null);
@@ -25173,7 +25185,6 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
       {tab === "podloge" && <PodlogeZaFakturuTab db={db} update={update} showToast={showToast} mozeMijenjati={mozePodloge} mozeFakture={mozeFakture} onNapraviFakturu={otvoriFakturuIzPodloge} />}
       {tab === "fakturirano" && <FakturiranoPoMjesecimaTab db={db} />}
       {tab === "razduzenje" && vidiRazduzenje && <RazduzenjeMaterijalaTab db={db} showToast={showToast} />}
-      {tab === "xrechnung" && <XRechnungTab db={db} update={update} showToast={showToast} mozeMijenjati={mozeXrechnung} />}
       {tab === "izvoz" && <FaktureIzvozTab db={db} update={update} showToast={showToast} mozeMijenjati={mozeIzvoz} mojId={mojId} />}
       {tab === "nedovrsena" && <NedovrsenaProizvodnjaView db={db} update={update} showToast={showToast} mozeMijenjati={mozeNedovrsenu} mojId={mojId} />}
       {tab === "produktivnost" && <ProduktivnostView db={db} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozeProduktivnost} />}
