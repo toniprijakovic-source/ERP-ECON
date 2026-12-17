@@ -48,7 +48,7 @@ import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, naprav
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
 import { kontaktiPartnera, webPartnera, imaStareKontakte, glavniKontakt, prezimeOsobe, kontaktiZaSpremanje } from "./kontakti";
-import { stanjeRezanja, savijenoPoProfilu, ugradjenoPoProfilu, upozorenjaRokova, rokoviStranica, razlikeVerzija, kvaciceMapa, kljucNesta, kljucZapisa, komadiProfila, kodSavijanja, procitajKodSavijanja, nadjiProfilPoOznaci, predloziVezeTipova, GRUPA_PROFIL, GRUPA_SPOJNI } from "./pracenjeIzrade";
+import { stanjeRezanja, savijenoPoProfilu, ugradjenoPoProfilu, upozorenjaRokova, rokoviStranica, razlikeVerzija, kvaciceMapa, kljucNesta, plocaNesta, izrezanoPloca, kljucZapisa, komadiProfila, kodSavijanja, procitajKodSavijanja, nadjiProfilPoOznaci, predloziVezeTipova, GRUPA_PROFIL, GRUPA_SPOJNI } from "./pracenjeIzrade";
 import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna, dostupniStatusi, ugovorenaVrijednost, noviAvans, iznosAvansa, postotakAvansa, zbrojAvansa, odbitakAvansa, prijasnjiAvansi, zahlungsspezifikacija, zaglavljeSProjektom } from "./obracunSituacija";
 import { napraviPdfAkonto, nazivPdfAkonto } from "./pdfAkonto";
 import { napraviPdfObracuna, nazivDatotekePdfObracuna, zaglavljeLista } from "./pdfObracuna";
@@ -11272,7 +11272,7 @@ function PlanRezanjaView({ db, update, showToast, mojaPozicija, refetchKljuc }) 
   const [noveStavkeMaterijala, setNoveStavkeMaterijala] = useState([]);
   const [kapForm, setKapForm] = useState({ datum: addDays(todayISO(), 1), sati: 15 });
   const [materijalModalId, setMaterijalModalId] = useState(null);
-  const [nestoviProgram, setNestoviProgram] = useState(null); // program laser limova čiji se nestovi (praćenje izrade) kvače
+  const [nestoviProgram, setNestoviProgram] = useState(null); // id programa laser limova čiji je padajući prozor nestova (praćenje izrade) otvoren
   const [podijeliModalId, setPodijeliModalId] = useState(null);
   // Gantogram računa preostalo vrijeme programa koji je u tijeku, pa se osvježava svake minute.
   const [, setMinutniTik] = useState(0);
@@ -11705,9 +11705,10 @@ function PlanRezanjaView({ db, update, showToast, mojaPozicija, refetchKljuc }) 
                     const uTijeku = p.status === "Početak" && p.segmentPocetak;
                     const odradjenoPrikaz = (p.odradjenoMin || 0) + (uTijeku ? Math.max(0, Math.round((sadaMs() - new Date(p.segmentPocetak).getTime()) / 60000)) : 0);
                     return (
-                      <tr key={p.id} style={jeAktivan ? { background: "var(--danger-soft)", boxShadow: "inset 3px 0 0 var(--rust)" } : undefined}>
+                      <React.Fragment key={p.id}>
+                      <tr style={jeAktivan ? { background: "var(--danger-soft)", boxShadow: "inset 3px 0 0 var(--rust)" } : undefined}>
                         <td className="f-mono" style={jeAktivan ? { color: "var(--rust)", fontWeight: 700 } : undefined}>{p.brojPrograma}{jeAktivan && <div style={{ fontFamily: "var(--font-body)", fontSize: 10.5, fontWeight: 600 }}>● u radu</div>}{p.autoPodijeljen && !jeAktivan && <div style={{ fontFamily: "var(--font-body)", fontSize: 10.5, color: "var(--ink-faint)" }}>nastavak nakon odjave</div>}</td>
-                        <td style={{ fontSize: 12.5 }}>{radniNalogLabel(p.radniNalogId)}{p.stroj === "laserLimovi" && debljinaIzPrograma(p.brojPrograma) != null && <div><button type="button" style={STIL_LINK_GUMBA} onClick={() => setNestoviProgram(p)}>Nestovi (kvačice)</button></div>}</td>
+                        <td style={{ fontSize: 12.5 }}>{radniNalogLabel(p.radniNalogId)}{p.stroj === "laserLimovi" && debljinaIzPrograma(p.brojPrograma) != null && <div><button type="button" style={{ ...STIL_LINK_GUMBA, fontWeight: 600 }} onClick={() => setNestoviProgram(nestoviProgram === p.id ? null : p.id)}>Nestovi (kvačice) {nestoviProgram === p.id ? "▴" : "▾"}</button></div>}</td>
                         <td>
                           <Btn size="sm" variant="ghost" onClick={() => setMaterijalModalId(p.id)}>
                             {stavke.length === 0 ? "Dodaj materijal" : `${stavke.length} stavk${stavke.length === 1 ? "a" : "e"}${stavke.every((s) => s.finalizirano) ? " ✓" : ""}`}
@@ -11740,6 +11741,12 @@ function PlanRezanjaView({ db, update, showToast, mojaPozicija, refetchKljuc }) 
                         </td>
                         )}
                       </tr>
+                      {nestoviProgram === p.id && (
+                        <tr><td colSpan={ogranicen ? 8 : 10} style={{ background: "var(--surface-sunken)", borderTop: "none" }}>
+                          <NestoviProgramaPanel program={p} db={db} showToast={showToast} />
+                        </td></tr>
+                      )}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>
@@ -11752,7 +11759,6 @@ function PlanRezanjaView({ db, update, showToast, mojaPozicija, refetchKljuc }) 
         </div>
       </div>
 
-      {nestoviProgram && <NestoviProgramaModal program={nestoviProgram} db={db} showToast={showToast} onClose={() => setNestoviProgram(null)} />}
       {materijalModalId && (
         <MaterijalProgramaModal
           program={db.programiRezanja.find((p) => p.id === materijalModalId)}
@@ -15357,9 +15363,8 @@ function PracenjeIzradeKartica({ projekt, db, showToast }) {
     const preimenovanja = odluka === "prihvati" ? Object.fromEntries(Object.entries(preimenuj).filter(([, n]) => n)) : {};
     if (await salji("POST", `/api/pracenje/projekt/${encodeURIComponent(projekt.id)}/verzija/${encodeURIComponent(p.ceka.id)}`, { odluka, preimenovanja }, odluka === "prihvati" ? "Nova verzija popisa profila prihvaćena." : "Nova verzija odbijena.")) setPreimenuj({});
   };
-  const kvaci = (datoteka, n, kv) => (kv
-    ? salji("POST", `/api/pracenje/kvacica/${encodeURIComponent(kv.id)}/ponisti`, {})
-    : salji("POST", "/api/pracenje/kvacica", { projektId: projekt.id, debljina: datoteka.debljina, nest: n.nest, datumRezanja, datotekaId: datoteka.id }));
+  const kvaci = (datoteka, n, ploce) => salji("POST", "/api/pracenje/kvacica", { projektId: projekt.id, debljina: datoteka.debljina, nest: n.nest, ploce, datumRezanja, datotekaId: datoteka.id });
+  const odznaci = (k) => salji("POST", `/api/pracenje/kvacica/${encodeURIComponent(k.id)}/ponisti`, {});
   const aktivnostNesta = (f, aktivna) => salji("POST", `/api/pracenje/datoteka/${encodeURIComponent(f.id)}/aktivnost`, { projektId: projekt.id, aktivna }, aktivna ? `${f.naziv} je ponovno aktivna.` : `${f.naziv} je isključena.`);
 
   const glava = (
@@ -15499,7 +15504,7 @@ function PracenjeIzradeKartica({ projekt, db, showToast }) {
                   <td style={{ fontSize: 12.5 }}>{x.naziv}</td>
                   <td className="f-mono">{fmtDeb(x.debljina)}</td>
                   <td className="f-mono" style={{ textAlign: "right" }}>{x.ukupno}</td>
-                  <td style={{ fontSize: 12, color: boja }}>{st}{r?.nestova ? ` · ${r.izrezanih}/${r.nestova} nest.` : ""}{r?.nenestano ? <div style={{ color: "var(--rust)" }}>nije nestano {r.nenestano} kom</div> : null}</td>
+                  <td style={{ fontSize: 12, color: boja }}>{st}{r?.ploca ? ` · ${r.izrezanih}/${r.ploca} pl.` : ""}{r?.nenestano ? <div style={{ color: "var(--rust)" }}>nije nestano {r.nenestano} kom</div> : null}</td>
                   <td className="f-mono" style={{ textAlign: "right" }}>{s?.savijeno || 0}{komadi && <div style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>{komadi}</div>}{s?.skart ? <div style={{ fontSize: 10.5, color: "var(--rust)" }}>škart {s.skart}</div> : null}</td>
                   <td className="f-mono" style={{ textAlign: "right" }}>{x.grupa === GRUPA_SPOJNI ? "—" : ugr.get(x.kljuc) || 0}</td>
                   <td className="f-mono" style={{ textAlign: "right", color: preostalo(x) ? "inherit" : "var(--green)", fontWeight: preostalo(x) ? 400 : 600 }}>{preostalo(x) || "✓"}{(s?.savijeno || 0) > x.ukupno && <div style={{ fontSize: 10.5, color: "var(--warning)" }}>višak {(s?.savijeno || 0) - x.ukupno}</div>}</td>
@@ -15594,21 +15599,12 @@ function PracenjeIzradeKartica({ projekt, db, showToast }) {
           {pr.rezanje && <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, fontSize: 12.5 }}>Datum rezanja za nove kvačice: <input className="input" type="date" style={{ width: 160 }} value={datumRezanja} onChange={(e) => setDatumRezanja(e.target.value)} /></div>}
           {p.nestovi.map((f) => {
             const ns = f.podaci?.nestovi || [];
-            const gotovo = ns.filter((n) => kv.has(kljucNesta(f.debljina, n.nest, n.otisak))).length;
+            const uk = ns.reduce((a, n) => a + plocaNesta(n), 0);
+            const gotovo = ns.reduce((a, n) => a + izrezanoPloca(kv, f.debljina, n), 0);
             return (
               <details key={f.id} open={p.nestovi.length === 1} style={{ borderBottom: "1px solid var(--line)", padding: "8px 0" }}>
-                <summary style={{ cursor: "pointer", fontSize: 13 }}><strong>{fmtDeb(f.debljina)}</strong> · {f.naziv}{f.rev ? ` (revizija ${f.rev})` : ""} · izrezano <strong className="f-mono">{gotovo}/{ns.length}</strong> {brojOblik(ns.length, "nesta", "nesta", "nestova")}{pr.uredjuje && <> · <button type="button" style={STIL_LINK_GUMBA} disabled={radi} onClick={(e) => { e.preventDefault(); if (window.confirm(`Isključiti ${f.naziv}? Nestovi iz nje više se ne broje (npr. kriva datoteka ili obrisana iz mape). Može se vratiti u Povijesti.`)) aktivnostNesta(f, false); }}>Isključi</button></>}</summary>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 6, marginTop: 8 }}>
-                  {ns.map((n) => {
-                    const k = kv.get(kljucNesta(f.debljina, n.nest, n.otisak));
-                    return (
-                      <label key={n.nest} style={{ display: "flex", gap: 8, alignItems: "flex-start", border: "1px solid var(--line)", borderRadius: 4, padding: "6px 8px", background: k ? "var(--success-soft)" : "transparent", cursor: pr.rezanje ? "pointer" : "default" }}>
-                        <input type="checkbox" style={{ width: 20, height: 20, marginTop: 1 }} checked={!!k} disabled={!pr.rezanje || radi} onChange={() => kvaci(f, n, k)} />
-                        <span style={{ fontSize: 12 }}><strong>{n.nest}</strong> · {n.dijelovi.map((d) => d.dio).join(", ")}{k && <div style={{ color: "var(--ink-soft)", fontSize: 11 }}>izrezano {fmtDate(k.datumRezanja)} · {k.upisao}</div>}</span>
-                      </label>
-                    );
-                  })}
-                </div>
+                <summary style={{ cursor: "pointer", fontSize: 13 }}><strong>{fmtDeb(f.debljina)}</strong> · {f.naziv}{f.rev ? ` (revizija ${f.rev})` : ""} · {ns.length} {brojOblik(ns.length, "nest", "nesta", "nestova")} · izrezano <strong className="f-mono">{gotovo}/{uk}</strong> {brojOblik(uk, "ploča", "ploče", "ploča")}{pr.uredjuje && <> · <button type="button" style={STIL_LINK_GUMBA} disabled={radi} onClick={(e) => { e.preventDefault(); if (window.confirm(`Isključiti ${f.naziv}? Nestovi iz nje više se ne broje (npr. kriva datoteka ili obrisana iz mape). Može se vratiti u Povijesti.`)) aktivnostNesta(f, false); }}>Isključi</button></>}</summary>
+                <div style={{ marginTop: 8 }}><NestoviPloce datoteka={f} kv={kv} prava={pr} radi={radi} onKvaci={kvaci} onOdznaci={odznaci} /></div>
               </details>
             );
           })}
@@ -15780,11 +15776,11 @@ function PovijestProfilaModal({ projekt, db, p, izr, kljuc, showToast, onSpremlj
     <Modal wide title={`${profil.econ || profil.naziv} · ${profil.naziv} · ${fmtDeb(profil.debljina)}`} onClose={onClose} footer={<Btn onClick={onClose}>Zatvori</Btn>}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8, fontSize: 13, marginBottom: 12 }}>
         <div>Potrebno: <strong className="f-mono">{profil.ukupno}</strong></div>
-        <div>Rezanje: <strong style={{ color: STATUS_REZANJA[r?.status || "nema"][1] }}>{STATUS_REZANJA[r?.status || "nema"][0]}</strong>{r?.nestova ? ` (${r.izrezanih}/${r.nestova} nestova)` : ""}</div>
+        <div>Rezanje: <strong style={{ color: STATUS_REZANJA[r?.status || "nema"][1] }}>{STATUS_REZANJA[r?.status || "nema"][0]}</strong>{r?.ploca ? ` (${r.izrezanih}/${r.ploca} ${brojOblik(r.ploca, "ploča", "ploče", "ploča")}${r.komadi[""]?.kom ? `, ${r.komadi[""].izrezanoKom}/${r.komadi[""].kom} kom` : ""})` : ""}</div>
         <div>Savijeno: <strong className="f-mono">{s?.savijeno || 0}</strong>{s?.skart ? ` · škart ${s.skart}` : ""}</div>
         <div>Ugrađeno: <strong className="f-mono">{profil.grupa === GRUPA_SPOJNI ? "—" : izr.ugr.get(kljuc) || 0}</strong></div>
       </div>
-      {r && Object.keys(r.komadi).some((k) => k) && <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 8 }}>Komadi: {Object.entries(r.komadi).map(([k, v]) => `${k}: izrezano ${v.izrezanih}/${v.nestova} nestova, savijeno ${s?.komadi?.[k] || 0}`).join(" · ")}</div>}
+      {r && Object.keys(r.komadi).some((k) => k) && <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 8 }}>Komadi: {Object.entries(r.komadi).map(([k, v]) => `${k}: izrezano ${v.kom ? `${v.izrezanoKom}/${v.kom} kom (` : ""}${v.izrezanih}/${v.ploca} ${brojOblik(v.ploca, "ploča", "ploče", "ploča")}${v.kom ? ")" : ""}, savijeno ${s?.komadi?.[k] || 0}`).join(" · ")}</div>}
       <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 12 }}>Tipovi: {tipovi.map((x) => `${x.tip} × ${x.uSklopu}`).join(", ") || "—"}</div>
       {p.prava?.savijanje && (
         <div className="card" style={{ padding: 12, marginBottom: 12 }}>
@@ -15997,59 +15993,101 @@ function SavijanjeProfilaStranica({ db, showToast }) {
   );
 }
 
-// Plan rezanja → program laser limova (npr. "1,00_199-01"): nestovi te debljine tog projekta s kućicom "izrezano".
+// Nestovi jedne nest datoteke po pločama: redak po nestu (format ploče, dijelovi × komada na ploči) i desno onoliko kućica koliko se ploča
+// tog nesta reže (CypNest "Number of cuts"). Kućica = ta ploča je izrezana; "sve" kvači preostale ploče nesta. Odznačiti smije samo osoba iz
+// Postavki upozorenja (prava.odznacuje) — operater lasera ne može sam.
+function NestoviPloce({ datoteka: f, kv, prava, radi, onKvaci, onOdznaci, krupno = false }) {
+  const ns = f.podaci?.nestovi || [];
+  const ukupno = ns.reduce((a, n) => a + plocaNesta(n), 0);
+  const izrezano = ns.reduce((a, n) => a + izrezanoPloca(kv, f.debljina, n), 0);
+  const gotovih = ns.filter((n) => izrezanoPloca(kv, f.debljina, n) === plocaNesta(n)).length;
+  const formati = {};
+  for (const n of ns) if (n.ploca) formati[n.ploca] = (formati[n.ploca] || 0) + plocaNesta(n);
+  const vel = krupno ? 32 : 24;
+  const kvaci = (n, ploce) => {
+    const opis = ploce.length === 1 ? `ploča ${ploce[0]}/${plocaNesta(n)}` : `${ploce.length} ${brojOblik(ploce.length, "ploča", "ploče", "ploča")}`;
+    if (window.confirm(`Označiti kao izrezano: ${n.nest} (${fmtDeb(f.debljina)}), ${opis}?\n\nOdznačiti može samo osoba iz Postavki upozorenja.`)) onKvaci(f, n, ploce);
+  };
+  return (
+    <div>
+      <div style={{ fontSize: 12.5, marginBottom: 6 }}>Izrezano <strong className="f-mono">{izrezano}/{ukupno}</strong> {brojOblik(ukupno, "ploča", "ploče", "ploča")} · gotovo {gotovih}/{ns.length} {brojOblik(ns.length, "nest", "nesta", "nestova")}{Object.keys(formati).length > 0 && <span style={{ color: "var(--ink-soft)" }}> · {Object.entries(formati).map(([p, c]) => `${c}× ${p}`).join(", ")}</span>}</div>
+      {f.podaci?.format !== "ploce" && <div style={{ fontSize: 11.5, color: "var(--warning)", marginBottom: 6 }}>Stari izvoz iz CypNesta — ne vidi se koliko se ploča reže po nestu, pa se nest kvači jednom. Novi izvoz (kartica „Nest result info-Part list”) pokazuje sve ploče.</div>}
+      <div style={{ overflowX: "auto" }}>
+        <table className="erp-table">
+          <thead><tr><th style={{ width: 100 }}>Nest</th><th>Dijelovi na ploči</th><th>Ploče (klik = izrezana)</th><th style={{ width: 70, textAlign: "right" }}>Izrezano</th></tr></thead>
+          <tbody>{ns.map((n) => {
+            const P = plocaNesta(n);
+            const mapa = kv.get(kljucNesta(f.debljina, n.nest, n.otisak));
+            const c = izrezanoPloca(kv, f.debljina, n);
+            const preostale = Array.from({ length: P }, (_, i) => i + 1).filter((i) => !mapa?.has(i));
+            return (
+              <tr key={n.nest} style={c === P ? { background: "var(--success-soft)" } : undefined}>
+                <td style={{ whiteSpace: "nowrap" }}><strong style={{ fontSize: krupno ? 15 : 13 }}>{n.nest}</strong>{n.ploca && <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>{n.ploca}</div>}</td>
+                <td style={{ fontSize: 12 }}>{n.dijelovi.map((d) => `${d.dio}${d.poPloci != null ? ` ×${d.poPloci}` : ""}`).join(", ")}</td>
+                <td>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+                    {Array.from({ length: P }, (_, i) => i + 1).map((i) => {
+                      const k = mapa?.get(i);
+                      const moze = k ? !!prava?.odznacuje : !!prava?.rezanje;
+                      return (
+                        <button key={i} type="button" disabled={radi || !moze}
+                          title={k ? `Ploča ${i}/${P} izrezana ${fmtDate(k.datumRezanja)} · ${k.upisao}${prava?.odznacuje ? " — klik za odznačiti" : " — odznačiti može samo osoba iz Postavki upozorenja"}` : `Ploča ${i}/${P}${prava?.rezanje ? " — klik kad je izrezana" : ""}`}
+                          onClick={() => { if (k) { if (window.confirm(`Odznačiti ${n.nest}, ploču ${i}/${P} (izrezana ${fmtDate(k.datumRezanja)}, ${k.upisao})?`)) onOdznaci(k); } else kvaci(n, [i]); }}
+                          style={{ width: vel, height: vel, padding: 0, borderRadius: 4, border: `2px solid ${k ? "var(--green)" : "var(--line-strong)"}`, background: k ? "var(--green)" : "var(--surface)", color: k ? "#fff" : "var(--ink-soft)", fontSize: krupno ? 13 : 11, fontWeight: 700, cursor: moze && !radi ? "pointer" : "default", opacity: 1 }}>{k ? "✓" : i}</button>
+                      );
+                    })}
+                    {prava?.rezanje && preostale.length > 1 && <button type="button" style={STIL_LINK_GUMBA} disabled={radi} onClick={() => kvaci(n, preostale)}>sve ({preostale.length})</button>}
+                  </div>
+                </td>
+                <td className="f-mono" style={{ textAlign: "right", whiteSpace: "nowrap" }}>{c}/{P}</td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// Plan rezanja → program laser limova (npr. "1,25_199-01" ili "1,25-199-01"): padajući prozor ispod retka programa s nestovima te debljine
+// tog projekta (sve nest datoteke te debljine).
 const debljinaIzPrograma = (broj) => { const m = String(broj || "").trim().match(/^(\d+(?:[.,]\d+)?)\s*(?:mm)?[_\s-]/i); if (!m) return null; const n = Number(m[1].replace(",", ".")); return Number.isFinite(n) && n > 0 ? n : null; };
-function NestoviProgramaModal({ program, db, showToast, onClose }) {
+function NestoviProgramaPanel({ program, db, showToast }) {
   const nalog = (db.radniNalozi || []).find((r) => r.id === program.radniNalogId);
   const projekt = nalog ? (db.projekti || []).find((x) => x.id === nalog.projektId) : null;
   const debljina = debljinaIzPrograma(program.brojPrograma);
   const { podaci: p, setPodaci, greska, ucitaj } = usePracenjeProjekta(projekt?.id || "");
-  const [datumRezanja, setDatumRezanja] = useState(danasMjesno());
+  const [datumRucno, setDatumRucno] = useState(""); // prazno = danas (u trenutku klika — prozor ostaje otvoren i preko noći)
   const [radi, setRadi] = useState(false);
   const datoteke = (p?.nestovi || []).filter((x) => Number(x.debljina) === debljina);
   const kv = kvaciceMapa(p?.kvacice || []);
-  const kvaci = async (f, n, k) => {
+  const posalji = async (ruta, tijelo) => {
     if (radi) return;
     setRadi(true);
-    try { setPodaci(await potrosniApi("POST", k ? `/api/pracenje/kvacica/${encodeURIComponent(k.id)}/ponisti` : "/api/pracenje/kvacica", k ? {} : { projektId: projekt.id, debljina, nest: n.nest, datumRezanja, datotekaId: f.id })); }
+    try { setPodaci(await potrosniApi("POST", ruta, tijelo)); }
     catch (e) { showToast(e.message, 7000); ucitaj(); }
     finally { setRadi(false); }
   };
-  const f = datoteke[0];
+  const kvaci = (f, n, ploce) => posalji("/api/pracenje/kvacica", { projektId: projekt.id, debljina, nest: n.nest, ploce, datumRezanja: datumRucno || danasMjesno(), datotekaId: f.id });
+  const odznaci = (k) => posalji(`/api/pracenje/kvacica/${encodeURIComponent(k.id)}/ponisti`, {});
+  if (!projekt) return <div style={{ fontSize: 13 }}>Program nije vezan na radni nalog projekta.</div>;
+  if (debljina == null) return <div style={{ fontSize: 13 }}>Iz broja programa se ne vidi debljina (očekuje se npr. 1,00_{String(projekt.sifra).replace(/^RN\s*/i, "")}).</div>;
+  if (!p) return <div style={{ fontSize: 13, color: greska ? "var(--rust)" : "var(--ink-soft)" }}>{greska || "Učitavanje…"}</div>;
+  if (!datoteke.length) return <div style={{ fontSize: 13 }}>Za {projekt.sifra} nema nest datoteke debljine {fmtDeb(debljina)} (02 Nacrti\Laser za limove).</div>;
   return (
-    <Modal wide title={`Nestovi — program ${program.brojPrograma}`} onClose={onClose} footer={<Btn onClick={onClose}>Zatvori</Btn>}>
-      {!projekt ? <div style={{ fontSize: 13 }}>Program nije vezan na radni nalog projekta.</div>
-        : debljina == null ? <div style={{ fontSize: 13 }}>Iz broja programa se ne vidi debljina (očekuje se npr. 1,00_{String(projekt.sifra).replace(/^RN\s*/i, "")}).</div>
-        : !p ? <div style={{ fontSize: 13, color: greska ? "var(--rust)" : "var(--ink-soft)" }}>{greska || "Učitavanje…"}</div>
-        : !f ? <div style={{ fontSize: 13 }}>Za {projekt.sifra} nema nest datoteke debljine {fmtDeb(debljina)} (02 Nacrti\Laser za limove).</div>
-        : <>
-          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 6, fontSize: 13 }}>
-            <span>{projekt.sifra} · {fmtDeb(debljina)}</span>
-            {p.prava?.rezanje && <span style={{ display: "flex", gap: 6, alignItems: "center" }}>Datum rezanja: <input className="input" type="date" style={{ width: 160 }} value={datumRezanja} onChange={(e) => setDatumRezanja(e.target.value)} /></span>}
-          </div>
-          <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 8 }}>Kvačite nest tek kad su izrezane sve ploče tog nesta.</div>
-          {datoteke.map((df) => {
-            const ns = df.podaci?.nestovi || [];
-            const gotovo = ns.filter((n) => kv.has(kljucNesta(df.debljina, n.nest, n.otisak))).length;
-            return (
-              <div key={df.id} style={{ marginBottom: 12 }}>
-                <div style={{ fontSize: 13, marginBottom: 6 }}><strong>{df.naziv}</strong>{df.rev ? ` (rev ${df.rev})` : ""} · izrezano <strong className="f-mono">{gotovo}/{ns.length}</strong></div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 8 }}>
-                  {ns.map((n) => {
-                    const k = kv.get(kljucNesta(df.debljina, n.nest, n.otisak));
-                    return (
-                      <label key={n.nest} style={{ display: "flex", gap: 10, alignItems: "flex-start", border: "1px solid var(--line)", borderRadius: 4, padding: "10px", background: k ? "var(--success-soft)" : "transparent", cursor: p.prava?.rezanje ? "pointer" : "default" }}>
-                        <input type="checkbox" style={{ width: 26, height: 26, flexShrink: 0 }} checked={!!k} disabled={!p.prava?.rezanje || radi} onChange={() => kvaci(df, n, k)} />
-                        <span style={{ fontSize: 12.5 }}><strong style={{ fontSize: 15 }}>{n.nest}</strong><div>{n.dijelovi.map((d) => d.dio).join(", ")}</div>{k && <div style={{ color: "var(--ink-soft)", fontSize: 11 }}>{fmtDate(k.datumRezanja)} · {k.upisao}</div>}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </>}
-    </Modal>
+    <div style={{ padding: "6px 2px" }}>
+      <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 8, fontSize: 13 }}>
+        <strong>{projekt.sifra} · {fmtDeb(debljina)}</strong>
+        {p.prava?.rezanje && <span style={{ display: "flex", gap: 6, alignItems: "center" }}>Datum rezanja: <input className="input" type="date" style={{ width: 160 }} value={datumRucno || danasMjesno()} onChange={(e) => setDatumRucno(e.target.value === danasMjesno() ? "" : e.target.value)} /></span>}
+        <span style={{ fontSize: 12, color: "var(--ink-soft)" }}>Kliknite kućicu kad je ta ploča izrezana.{p.prava?.odznacuje ? "" : " Pogrešnu kvačicu odznačava osoba iz Postavki upozorenja."}</span>
+      </div>
+      {datoteke.map((df) => (
+        <div key={df.id} style={{ marginBottom: 12 }}>
+          {datoteke.length > 1 && <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>{df.naziv}{df.rev ? ` (rev ${df.rev})` : ""}</div>}
+          <NestoviPloce datoteka={df} kv={kv} prava={p.prava} radi={radi} onKvaci={kvaci} onOdznaci={odznaci} krupno />
+        </div>
+      ))}
+    </div>
   );
 }
 

@@ -35,9 +35,9 @@ const SQL = {
     ON CONFLICT (projekt_id, vrsta, kljuc) DO UPDATE SET vrijednost = EXCLUDED.vrijednost, izmijenio = EXCLUDED.izmijenio, izmijenjeno = now()`,
   postDel: "DELETE FROM pracenje_postavke WHERE projekt_id = $1 AND vrsta = $2 AND kljuc = $3",
   postProjekta: "SELECT vrsta, kljuc, vrijednost FROM pracenje_postavke WHERE projekt_id = $1",
-  kvIns: "INSERT INTO pracenje_kvacice (id, projekt_id, debljina, nest, otisak, datum_rezanja, upisao, upisao_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-  kvProjekta: "SELECT id, projekt_id, debljina, nest, otisak, datum_rezanja, upisao, upisao_id, upisano, ponisteno, ponistio FROM pracenje_kvacice WHERE projekt_id = $1",
-  kvJedna: "SELECT id, projekt_id, debljina, nest, otisak, datum_rezanja, upisao, upisao_id, upisano, ponisteno, ponistio FROM pracenje_kvacice WHERE id = $1",
+  kvIns: "INSERT INTO pracenje_kvacice (id, projekt_id, debljina, nest, otisak, datum_rezanja, upisao, upisao_id, ploca) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+  kvProjekta: "SELECT id, projekt_id, debljina, nest, otisak, ploca, datum_rezanja, upisao, upisao_id, upisano, ponisteno, ponistio FROM pracenje_kvacice WHERE projekt_id = $1",
+  kvJedna: "SELECT id, projekt_id, debljina, nest, otisak, ploca, datum_rezanja, upisao, upisao_id, upisano, ponisteno, ponistio FROM pracenje_kvacice WHERE id = $1",
   kvPonisti: "UPDATE pracenje_kvacice SET ponisteno = now(), ponistio = $2 WHERE id = $1 AND ponisteno IS NULL",
   zapIns: "INSERT INTO pracenje_zapisi (id, zahtjev_id, projekt_id, kljuc, komad, vrsta, kolicina, operater_id, datum_rada, upisao, izvor, tekst, verzija_id, upisao_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
   zapZahtjev: "SELECT id FROM pracenje_zapisi WHERE zahtjev_id = $1",
@@ -48,7 +48,7 @@ const SQL = {
 };
 const iso = (v) => (v ? new Date(v).toISOString() : null);
 const datRed = (r) => ({ id: r.id, vrsta: r.vrsta, naziv: r.naziv, putanja: r.putanja, izvor: r.izvor, primio: r.primio, primljeno: iso(r.primljeno), stanje: r.stanje, poruka: r.poruka, podaci: r.podaci || null, debljina: r.debljina == null ? null : Number(r.debljina), rev: Number(r.rev) || 0, odlucio: r.odlucio || "", odluceno: iso(r.odluceno) });
-const kvRed = (r) => ({ id: r.id, projektId: r.projekt_id, debljina: Number(r.debljina), nest: r.nest, otisak: r.otisak, datumRezanja: r.datum_rezanja, upisao: r.upisao, upisaoId: r.upisao_id || "", upisano: iso(r.upisano), ponisteno: iso(r.ponisteno), ponistio: r.ponistio || "" });
+const kvRed = (r) => ({ id: r.id, projektId: r.projekt_id, debljina: Number(r.debljina), nest: r.nest, otisak: r.otisak, ploca: Number(r.ploca) || 1, datumRezanja: r.datum_rezanja, upisao: r.upisao, upisaoId: r.upisao_id || "", upisano: iso(r.upisano), ponisteno: iso(r.ponisteno), ponistio: r.ponistio || "" });
 const zapRed = (r) => ({ id: r.id, projektId: r.projekt_id, kljuc: r.kljuc, komad: r.komad || "", vrsta: r.vrsta, kolicina: Number(r.kolicina), operaterId: r.operater_id || "", datumRada: r.datum_rada, upisao: r.upisao, upisaoId: r.upisao_id || "", upisano: iso(r.upisano), izvor: r.izvor, tekst: r.tekst || "", ponisteno: iso(r.ponisteno), ponistio: r.ponistio || "" });
 
 function registrirajPracenje(app, d) {
@@ -67,7 +67,10 @@ function registrirajPracenje(app, d) {
         id text PRIMARY KEY, projekt_id text NOT NULL, debljina numeric NOT NULL, nest text NOT NULL, otisak text NOT NULL, datum_rezanja text NOT NULL,
         upisao text NOT NULL, upisao_id text NOT NULL DEFAULT '', upisano timestamptz NOT NULL DEFAULT now(), ponisteno timestamptz, ponistio text NOT NULL DEFAULT '')`);
       await pool.query("CREATE INDEX IF NOT EXISTS idx_pracenje_kvacice_projekt ON pracenje_kvacice (projekt_id)");
-      await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS idx_pracenje_kvacice_aktivna ON pracenje_kvacice (projekt_id, debljina, nest, otisak) WHERE ponisteno IS NULL");
+      // ploca = koja ploča nesta (nest se reže na više ploča istog rasporeda — "Number of cuts" u CypNestu); stare kvačice = ploča 1
+      await pool.query("ALTER TABLE pracenje_kvacice ADD COLUMN IF NOT EXISTS ploca integer NOT NULL DEFAULT 1");
+      await pool.query("DROP INDEX IF EXISTS idx_pracenje_kvacice_aktivna");
+      await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS idx_pracenje_kvacice_ploca ON pracenje_kvacice (projekt_id, debljina, nest, otisak, ploca) WHERE ponisteno IS NULL");
       await pool.query(`CREATE TABLE IF NOT EXISTS pracenje_zapisi (
         id text PRIMARY KEY, zahtjev_id text NOT NULL UNIQUE, projekt_id text NOT NULL DEFAULT '', kljuc text NOT NULL DEFAULT '', komad text NOT NULL DEFAULT '',
         vrsta text NOT NULL, kolicina integer NOT NULL, operater_id text NOT NULL DEFAULT '', datum_rada text NOT NULL, upisao text NOT NULL, upisao_id text NOT NULL DEFAULT '',
@@ -104,6 +107,9 @@ function registrirajPracenje(app, d) {
     const uredjuje = imaProj && kp.izmjene && pisivo.has("projekti");
     return { cita: imaProj || imaSav || imaRez, uredjuje, savijanje: uredjuje || (imaSav && sav.izmjene), rezanje: uredjuje || (imaRez && rez.izmjene) };
   };
+  // Odznačiti izrezanu ploču smiju samo osobe iz Postavki upozorenja (primatelji zvonca); dok nitko nije odabran — tko mijenja projekte.
+  const globalnePostavke = async () => { const g = {}; for (const r of (await pool.query(SQL.postProjekta, [""])).rows) if (r.vrsta === "globalno") g[r.kljuc] = r.vrijednost; return g; };
+  const smijeOdznaciti = (pr, globalno, zid) => { const prim = Array.isArray(globalno?.primatelji) ? globalno.primatelji : []; return prim.length ? prim.includes(zid) : !!pr.uredjuje; };
   const imeZaposlenika = async (zid) => { const z = ((await ucitajKljuc("zaposlenici")) || []).find((x) => x.id === zid); return z ? `${z.ime || ""} ${z.prezime || ""}`.trim() : ""; };
   const projektPostoji = async (id) => ((await ucitajKljuc("projekti")) || []).find((p) => p.id === id) || null;
   const datotekeProjekta = async (projektId) => (await pool.query(SQL.datProjekta, [projektId])).rows.map(datRed);
@@ -165,14 +171,21 @@ function registrirajPracenje(app, d) {
     const iste = dat.filter((y) => y.vrsta === "nest" && y.stanje === "aktivna" && Number(y.debljina) === n.debljina && osnovaNesta(y.naziv) === osnova);
     const visa = iste.find((y) => y.rev > n.rev);
     const stanje = visa ? "stariji" : "aktivna";
+    let izgubljeno = 0;
+    if (!visa && iste.length) {
+      // kvačice zamijenjene datoteke koje se ne poklapaju ni s jednim nestom nove (drugi raspored ploče / drugi format izvoza) više ne vrijede
+      const novi = new Set(n.nestovi.map((x) => `${x.nest}|${x.otisak}`));
+      const stari = new Set(iste.flatMap((y) => (y.podaci?.nestovi || []).map((x) => `${x.nest}|${x.otisak}`)));
+      izgubljeno = (await pool.query(SQL.kvProjekta, [projektId])).rows.map(kvRed).filter((k) => !k.ponisteno && k.debljina === n.debljina && stari.has(`${k.nest}|${k.otisak}`) && !novi.has(`${k.nest}|${k.otisak}`)).length;
+    }
     if (!visa) for (const x of iste) await pool.query(SQL.datStanje, [x.id, "zamijenjena", "nova revizija nesta", "aktivna"]);
-    const poruka = visa ? `Postoji novija revizija (_rev${visa.rev}) za ${String(n.debljina).replace(".", ",")} mm — ova se ne koristi.` : `${n.nestovi.length} nestova, ${String(n.debljina).replace(".", ",")} mm${n.rev ? `, revizija ${n.rev}` : ""}.${n.upozorenja.length ? ` ${n.upozorenja.join(" ")}` : ""}`;
+    const poruka = visa ? `Postoji novija revizija (_rev${visa.rev}) za ${String(n.debljina).replace(".", ",")} mm — ova se ne koristi.` : `${n.nestovi.length} nestova, ${String(n.debljina).replace(".", ",")} mm${n.rev ? `, revizija ${n.rev}` : ""}.${izgubljeno ? ` POZOR: ${izgubljeno} kvačica izrezanih ploča iz prethodne datoteke ne odgovara novom rasporedu — provjerite i ponovno kvačite.` : ""}${n.upozorenja.length ? ` ${n.upozorenja.join(" ")}` : ""}`;
     await spremi(stanje, poruka, n, n.debljina, n.rev);
     return { id, stanje, poruka };
   }
 
   // Sve za karticu projekta (i za Plan rezanja / Savijanje profila).
-  async function stanjeProjekta(projektId, pr) {
+  async function stanjeProjekta(projektId, pr, zid = "") {
     const dat = await datotekeProjekta(projektId);
     const post = (await pool.query(SQL.postProjekta, [projektId])).rows;
     const postavke = { veze: {}, zamjene: {}, preimenovanja: {} };
@@ -181,8 +194,7 @@ function registrirajPracenje(app, d) {
       else if (r.vrsta === "zamjena") postavke.zamjene[r.kljuc] = Array.isArray(r.vrijednost) ? r.vrijednost : [];
       else if (r.vrsta === "preimenovanje") postavke.preimenovanja[r.kljuc] = r.vrijednost;
     }
-    const globalno = {};
-    for (const r of (await pool.query(SQL.postProjekta, [""])).rows) if (r.vrsta === "globalno") globalno[r.kljuc] = r.vrijednost;
+    const globalno = await globalnePostavke();
     const bezPodataka = (x) => ({ ...x, podaci: undefined });
     return {
       aktivna: aktivnaVerzija(dat),
@@ -193,7 +205,7 @@ function registrirajPracenje(app, d) {
       kvacice: (await pool.query(SQL.kvProjekta, [projektId])).rows.map(kvRed).filter((k) => !k.ponisteno),
       zapisi: (await pool.query(SQL.zapProjekta, [projektId])).rows.map(zapRed),
       postavke, globalno,
-      prava: { uredjuje: pr.uredjuje, savijanje: pr.savijanje, rezanje: pr.rezanje },
+      prava: { uredjuje: pr.uredjuje, savijanje: pr.savijanje, rezanje: pr.rezanje, odznacuje: smijeOdznaciti(pr, globalno, zid) },
     };
   }
 
@@ -202,7 +214,7 @@ function registrirajPracenje(app, d) {
     if (!pr.cita) throw greska(403, "Vaša pozicija nema pristup praćenju izrade.");
     const id = String(req.params.id);
     if (!ID.test(id)) throw greska(400, "Neispravan projekt.");
-    res.json(await stanjeProjekta(id, pr));
+    res.json(await stanjeProjekta(id, pr, req.zaposlenikId));
   }));
 
   // Prihvat / odbijanje nove verzije SheetMetal Excela (stara aktivna → zamijenjena). Dvoje istodobno: drugi dobije 409.
@@ -227,7 +239,7 @@ function registrirajPracenje(app, d) {
       for (const x of dat.filter((y) => y.vrsta === "sheetmetal" && y.stanje === "aktivna" && y.id !== vid)) await pool.query(SQL.datStanje, [x.id, "zamijenjena", ime, "aktivna"]);
       for (const [s, n] of pre) await pool.query(SQL.postUps, [id, "preimenovanje", s, JSON.stringify(n), ime]);
     }
-    res.json(await stanjeProjekta(id, pr));
+    res.json(await stanjeProjekta(id, pr, req.zaposlenikId));
   }));
 
   // Postavke projekta: veza tipa iz Excela → stranica (vrijednost = id stavke kompleta ili "" za "nije stranica"), zamjena (dio iz nesta → popis
@@ -257,10 +269,10 @@ function registrirajPracenje(app, d) {
       }
       await pool.query(SQL.postUps, [projektId, vrsta, kljuc, JSON.stringify(vrijednost), await imeZaposlenika(req.zaposlenikId)]);
     }
-    res.json(vrsta === "globalno" ? { ok: true } : await stanjeProjekta(projektId, pr));
+    res.json(vrsta === "globalno" ? { ok: true } : await stanjeProjekta(projektId, pr, req.zaposlenikId));
   }));
 
-  // Kvačica nesta (operater lasera): nest je POTPUNO izrezan. Isti nest (debljina + ResultN + isti sadržaj) ne kvači se dvaput.
+  // Kvačica ploče nesta (operater lasera): ploča br. "ploca" (1…broj ploča nesta) je izrezana. Ista ploča istog nesta ne kvači se dvaput.
   app.post("/api/pracenje/kvacica", autentikacija, obradi(async (req, res) => {
     const pr = await prava(req);
     if (!pr.rezanje) throw greska(403, "Nestove kvači tko radi u Planu rezanja.");
@@ -268,6 +280,9 @@ function registrirajPracenje(app, d) {
     const debljina = Number(req.body?.debljina);
     const nest = tekst(req.body?.nest, 40);
     const datumRezanja = String(req.body?.datumRezanja || "");
+    // jedna ploča (ploca) ili više odjednom (ploce: [..], "sve preostale ploče nesta")
+    const bezPloce = !Array.isArray(req.body?.ploce) && req.body?.ploca == null;
+    const ploce = Array.isArray(req.body?.ploce) ? [...new Set(req.body.ploce.map(Number))] : [bezPloce ? 1 : Number(req.body.ploca)];
     if (!ID.test(projektId) || !Number.isFinite(debljina) || debljina <= 0 || !/^Result\d+$/.test(nest)) throw greska(400, "Neispravan nest.");
     if (!DATUM.test(datumRezanja)) throw greska(400, "Upišite datum rezanja.");
     const datotekaId = String(req.body?.datotekaId || "");
@@ -275,23 +290,27 @@ function registrirajPracenje(app, d) {
     const n = dat.filter((x) => x.vrsta === "nest" && x.stanje === "aktivna" && Number(x.debljina) === debljina && (!datotekaId || x.id === datotekaId))
       .map((f) => f.podaci?.nestovi?.find((x) => x.nest === nest)).find(Boolean);
     if (!n) throw greska(404, "Nest nije pronađen u aktivnoj nest datoteci — osvježite prikaz.");
-    const postoje = (await pool.query(SQL.kvProjekta, [projektId])).rows.map(kvRed).filter((k) => !k.ponisteno && k.debljina === debljina && k.nest === nest && k.otisak === n.otisak);
-    if (!postoje.length) {
-      try { await pool.query(SQL.kvIns, [uid("pkv"), projektId, debljina, nest, n.otisak, datumRezanja, await imeZaposlenika(req.zaposlenikId), req.zaposlenikId]); }
-      catch (e) { if (!/duplicate key|unique/i.test(String(e.message))) throw e; } // isti nest kvačen istodobno (dvostruki dodir) — jedna kvačica
+    const ploca_ = Number.isInteger(n.ponavljanja) && n.ponavljanja >= 1 ? n.ponavljanja : 1;
+    // stara stranica (prije kvačica po pločama) šalje nest bez broja ploče — za nest s više ploča to bi označilo samo ploču 1
+    if (bezPloce && ploca_ > 1) throw greska(400, "Aplikacija je u međuvremenu nadograđena — osvježite stranicu (Ctrl+F5) pa kvačite po pločama.");
+    if (!ploce.length || ploce.some((x) => !Number.isInteger(x) || x < 1 || x > ploca_)) throw greska(400, `Nest ${nest} ima ${ploca_} ploča — osvježite prikaz.`);
+    const vec = new Set((await pool.query(SQL.kvProjekta, [projektId])).rows.map(kvRed).filter((k) => !k.ponisteno && k.debljina === debljina && k.nest === nest && k.otisak === n.otisak).map((k) => k.ploca));
+    const ime = await imeZaposlenika(req.zaposlenikId);
+    for (const ploca of ploce.filter((x) => !vec.has(x))) {
+      try { await pool.query(SQL.kvIns, [uid("pkv"), projektId, debljina, nest, n.otisak, datumRezanja, ime, req.zaposlenikId, ploca]); }
+      catch (e) { if (!/duplicate key|unique/i.test(String(e.message))) throw e; } // ista ploča kvačena istodobno (dvostruki dodir) — jedna kvačica
     }
-    res.json(await stanjeProjekta(projektId, pr));
+    res.json(await stanjeProjekta(projektId, pr, req.zaposlenikId));
   }));
-  // Poništenje kvačice: tko ju je upisao unutar 30 min, ili tko mijenja projekte.
+  // Odznačavanje ploče: samo osobe iz Postavki upozorenja (zvonce) — operater lasera ne može sam (ni odmah nakon klika).
   app.post("/api/pracenje/kvacica/:id/ponisti", autentikacija, obradi(async (req, res) => {
     const pr = await prava(req);
     const k = (await pool.query(SQL.kvJedna, [String(req.params.id)])).rows.map(kvRed)[0];
     if (!k) throw greska(404, "Kvačica nije pronađena.");
+    if (!pr.cita || !smijeOdznaciti(pr, await globalnePostavke(), req.zaposlenikId)) throw greska(403, "Izrezanu ploču može odznačiti samo osoba iz Postavki upozorenja (praćenje izrade) — javite se njoj.");
     const ime = await imeZaposlenika(req.zaposlenikId);
-    const svoja = pr.rezanje && k.upisaoId === req.zaposlenikId && Date.now() - Date.parse(k.upisano) < PONISTI_MINUTA * 60000;
-    if (!svoja && !pr.uredjuje) throw greska(403, `Kvačicu poništava onaj tko ju je stavio (unutar ${PONISTI_MINUTA} min) ili tko mijenja projekte.`);
     await pool.query(SQL.kvPonisti, [k.id, ime]);
-    res.json(await stanjeProjekta(k.projektId, pr));
+    res.json(await stanjeProjekta(k.projektId, pr, req.zaposlenikId));
   }));
 
   // Zapisi (savijanje, škart, početno stanje, korekcija, ostalo). Više zapisa odjednom (dnevni unos). zahtjevId = jedinstveni broj unosa u
@@ -376,14 +395,14 @@ function registrirajPracenje(app, d) {
         await pool.query(SQL.datStanje, [f.id, "aktivna", ime, f.stanje]);
       }
     } else if (f.stanje === "aktivna") await pool.query(SQL.datStanje, [f.id, "iskljucena", ime, "aktivna"]);
-    res.json(await stanjeProjekta(projektId, pr));
+    res.json(await stanjeProjekta(projektId, pr, req.zaposlenikId));
   }));
   // Aktivni nestovi svih projekata (Plan rezanja: uz program "1,00_199-01" prikazuju se nestovi te debljine tog projekta).
   app.get("/api/pracenje/nestovi", autentikacija, obradi(async (req, res) => {
     const pr = await prava(req);
     if (!pr.cita) throw greska(403, "Vaša pozicija nema pristup praćenju izrade.");
     const rows = (await pool.query(SQL.datAktivniNestovi)).rows;
-    res.json({ nestovi: rows.map((r) => ({ id: r.id, projektId: r.projekt_id, naziv: r.naziv, debljina: Number(r.debljina), rev: Number(r.rev) || 0, broj: (r.podaci?.nestovi || []).length })), prava: { rezanje: pr.rezanje } });
+    res.json({ nestovi: rows.map((r) => ({ id: r.id, projektId: r.projekt_id, naziv: r.naziv, debljina: Number(r.debljina), rev: Number(r.rev) || 0, broj: (r.podaci?.nestovi || []).length, ploca: (r.podaci?.nestovi || []).reduce((a, n) => a + (Number.isInteger(n.ponavljanja) && n.ponavljanja >= 1 ? n.ponavljanja : 1), 0) })), prava: { rezanje: pr.rezanje } });
   }));
 
   // ---------------- Sažetak upozorenja (Isporuke kupaonica) i jutarnje zvonce

@@ -29,7 +29,7 @@ test("dio iz nesta → profil: komad L1, ECON, naziv, Flat-Pattern spojni, zamje
 test("stanje rezanja: nestovi po komadu, kvačice, ostali dijelovi, nenestano", () => {
   const prazno = P.stanjeRezanja(profili, nestovi, [], {});
   assert.equal(prazno.poProfilu.get("99-VP10A|1.5").status, "ceka");
-  assert.deepEqual(prazno.poProfilu.get("99-VP10A|1.5").komadi, { L1: { nestova: 2, izrezanih: 0 }, L2: { nestova: 1, izrezanih: 0 } });
+  assert.deepEqual(prazno.poProfilu.get("99-VP10A|1.5").komadi, { L1: { ploca: 2, izrezanih: 0, kom: 0, izrezanoKom: 0, bezKomada: true }, L2: { ploca: 1, izrezanih: 0, kom: 0, izrezanoKom: 0, bezKomada: true } });
   assert.equal(prazno.poProfilu.get("SKW01|2").status, "nema");
   assert.deepEqual(prazno.ostali.map((o) => o.dio).sort(), ["Lim-Typ A (99)", "SKW04"]);
   assert.equal(prazno.poProfilu.get("99-SUA13-01|2").nenestano, 2);
@@ -43,6 +43,36 @@ test("stanje rezanja: nestovi po komadu, kvačice, ostali dijelovi, nenestano", 
   assert.equal(sve.poProfilu.get("SKW01|2").status, "ceka", "poništena kvačica ne vrijedi; zamjena povezuje SKW01 s nestom");
   const sve2 = P.stanjeRezanja(profili, nestovi, [{ debljina: 2, nest: "Result1", otisak: "b1" }], {});
   assert.equal(sve2.poProfilu.get("99-SUA13-01|2").status, "djelomicno", "svi nestovi kvačeni, ali 2 kom CypNest nije nestao");
+});
+
+test("stanje rezanja po pločama (novi izvoz): kvačica po ploči, komada izrezano, smanjen broj ploča", () => {
+  const pr = [{ kljuc: "99-VP10A|1.5", naziv: "99-VP10A", debljina: 1.5, econ: "99-001", oznaka: "99-001", ukupno: 30, grupa: "profil" }];
+  const n = (ploca) => [{ debljina: 1.5, podaci: { format: "ploce", nestovi: [
+    { nest: "Result1", otisak: "p1", ponavljanja: ploca, dijelovi: [{ dio: "99-001", poPloci: 10, qty: 10 * ploca, nenestano: 0 }] },
+    { nest: "Result2", otisak: "p2", ponavljanja: 1, dijelovi: [{ dio: "99-001", poPloci: 5, qty: 5, nenestano: 0 }] },
+  ] } }];
+  const kv = [{ debljina: 1.5, nest: "Result1", otisak: "p1", ploca: 1 }, { debljina: 1.5, nest: "Result1", otisak: "p1", ploca: 3 }];
+  const r = P.stanjeRezanja(pr, n(3), kv).poProfilu.get("99-VP10A|1.5");
+  assert.deepEqual(r.komadi[""], { ploca: 4, izrezanih: 2, kom: 35, izrezanoKom: 20, bezKomada: false });
+  assert.equal(r.ploca, 4);
+  assert.equal(r.status, "djelomicno");
+  const sve = P.stanjeRezanja(pr, n(3), [...kv, { debljina: 1.5, nest: "Result1", otisak: "p1", ploca: 2 }, { debljina: 1.5, nest: "Result2", otisak: "p2", ploca: 1 }]).poProfilu.get("99-VP10A|1.5");
+  assert.equal(sve.status, "izrezano");
+  assert.equal(sve.komadi[""].izrezanoKom, 35);
+  const manje = P.stanjeRezanja(pr, n(2), kv).poProfilu.get("99-VP10A|1.5");
+  assert.equal(manje.komadi[""].izrezanih, 1, "kvačica ploče 3 ne broji se kad nest ima 2 ploče");
+  const kvm = P.kvaciceMapa([...kv, { debljina: 1.5, nest: "Result1", otisak: "p1", ploca: 2, ponisteno: "x" }]);
+  assert.equal(P.izrezanoPloca(kvm, 1.5, { nest: "Result1", otisak: "p1", ponavljanja: 3 }), 2);
+  assert.equal(P.izrezanoPloca(kvm, 1.5, { nest: "Result1", otisak: "p1" }), 1, "bez broja ploča = 1 ploča");
+  assert.equal(P.plocaNesta({ ponavljanja: 0 }), 1);
+  // L1 i L2 istog profila na istoj ploči: profil broji ploču jednom
+  const prL = [{ kljuc: "99-VP10A|1.5", naziv: "99-VP10A", debljina: 1.5, econ: "99-001", ukupno: 4, grupa: "profil" }];
+  const nL = [{ debljina: 1.5, podaci: { format: "ploce", nestovi: [{ nest: "Result1", otisak: "q", ponavljanja: 2, dijelovi: [{ dio: "99-001-L1", poPloci: 2, qty: 4 }, { dio: "99-001-L2", poPloci: 2, qty: 4 }] }] } }];
+  const rL = P.stanjeRezanja(prL, nL, [{ debljina: 1.5, nest: "Result1", otisak: "q", ploca: 1 }]).poProfilu.get("99-VP10A|1.5");
+  assert.equal(rL.ploca, 2); assert.equal(rL.izrezanih, 1); assert.equal(rL.komadi.L1.ploca, 2);
+  // novi izvoz: u nestovima manje komada nego što treba → nije nestano, ni sve kvačeno ne daje "izrezano"
+  const malo = P.stanjeRezanja([{ ...pr[0], ukupno: 40 }], n(3), [1, 2, 3].map((p) => ({ debljina: 1.5, nest: "Result1", otisak: "p1", ploca: p })).concat([{ debljina: 1.5, nest: "Result2", otisak: "p2", ploca: 1 }])).poProfilu.get("99-VP10A|1.5");
+  assert.equal(malo.nenestano, 5); assert.equal(malo.status, "djelomicno");
 });
 
 test("savijeno: parovi L1+L2 (manji broj), škart, korekcija, poništeno, preimenovanje", () => {

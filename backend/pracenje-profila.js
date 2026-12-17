@@ -176,9 +176,82 @@ const crypto = require("crypto");
 const debljinaIzPosla = (v) => { const m = t(v).match(/^(\d+(?:[.,]\d+)?)\s*(?:_?mm)?_/i); return m ? debljinaIzTeksta(m[1]) : null; };
 const revizijaIzNaziva = (naziv) => { const m = t(naziv).match(/_rev\.?\s*(\d+)/i); return m ? Number(m[1]) : 0; };
 
+// Novi CypNest izvoz: kartica "Nest result info-Part list" s blokovima "Nest Result1/13" → redak Thickness | Material | Number of cuts |
+// Plate width | Plate length, pa Amount | Part name. Number of cuts = koliko se ploča s istim rasporedom reže (ponavljanja nesta); Amount =
+// komada na jednoj ploči. Ukupno po dijelu = Σ Amount × ploča (provjerava se prema kartici Summary-Part info).
+function parsirajNestPopis(XLSX, wb, imeLista, nazivDatoteke) {
+  const redovi = XLSX.utils.sheet_to_json(wb.Sheets[imeLista], { header: 1, defval: null, raw: true });
+  const nestovi = [];
+  const debljine = new Set();
+  const upozorenja = [];
+  let cur = null, zag = null, dio = null;
+  const stupac = (r, re) => (r || []).findIndex((v) => re.test(t(v)));
+  for (const r of redovi) {
+    const a = t(r?.[0]);
+    const m = a.match(/^Nest\s*Result\s*(\d+)/i);
+    if (m) { cur = { nest: `Result${Number(m[1])}`, broj: Number(m[1]), ponavljanja: 1, ploca: "", materijal: "", dijelovi: [] }; nestovi.push(cur); zag = null; dio = null; continue; }
+    if (!cur) continue;
+    if (stupac(r, /^number of cuts/i) >= 0) {
+      zag = { deb: stupac(r, /^thickness/i), mat: stupac(r, /^material/i), rez: stupac(r, /^number of cuts/i), sir: stupac(r, /^plate width/i), duz: stupac(r, /^plate length/i) };
+      dio = null;
+      continue;
+    }
+    if (stupac(r, /^amount$/i) >= 0 && stupac(r, /^part name/i) >= 0) { dio = { kol: stupac(r, /^amount$/i), ime: stupac(r, /^part name/i) }; zag = null; continue; }
+    if (zag) {
+      const d = zag.deb >= 0 ? debljinaIzTeksta(r[zag.deb]) : null;
+      cur.debljina = d;
+      if (d != null) debljine.add(d);
+      cur.materijal = zag.mat >= 0 ? t(r[zag.mat]) : "";
+      const c = zag.rez >= 0 ? broj(r[zag.rez]) : null;
+      if (Number.isInteger(c) && c >= 1) cur.ponavljanja = c;
+      else upozorenja.push(`${cur.nest}: broj ploča (Number of cuts) nije čitljiv — računa se 1.`);
+      const w = zag.sir >= 0 ? broj(r[zag.sir]) : null, l = zag.duz >= 0 ? broj(r[zag.duz]) : null;
+      cur.ploca = w && l ? `${Math.round(w)}×${Math.round(l)}` : "";
+      zag = null;
+      continue;
+    }
+    if (dio) {
+      const ime = t(r?.[dio.ime]);
+      const q = broj(r?.[dio.kol]);
+      if (!ime || !(q > 0)) continue;
+      const bio = cur.dijelovi.find((x) => x.dio === ime);
+      if (bio) { bio.poPloci += q; bio.qty = bio.poPloci * cur.ponavljanja; }
+      else cur.dijelovi.push({ dio: ime, nasa: "", poPloci: q, qty: q * cur.ponavljanja, nenestano: 0, nestano: null });
+    }
+  }
+  const puni = nestovi.filter((n) => n.dijelovi.length);
+  if (!puni.length) throw new Error("Kartica „Nest result info-Part list” nema nijednog nesta s dijelovima.");
+  for (const n of puni) {
+    // otisak = raspored ploče (dijelovi × komada, dimenzija ploče); novi nesting pod istim ResultN s drugim rasporedom → stare kvačice ne vrijede
+    n.otisak = crypto.createHash("sha256").update([n.ploca, ...n.dijelovi.map((x) => `${x.dio}×${x.poPloci}`).sort()].join("\n")).digest("hex").slice(0, 16);
+  }
+  puni.sort((a, b) => a.broj - b.broj);
+  // provjera prema sažetku (ukupno komada po dijelu i ukupno ploča)
+  const sazetak = (wb.SheetNames || []).find((x) => /^summary.*part/i.test(x));
+  if (sazetak) {
+    const sr = XLSX.utils.sheet_to_json(wb.Sheets[sazetak], { header: 1, defval: null, raw: true });
+    const hi = sr.findIndex((r) => stupac(r, /^part name/i) >= 0 && stupac(r, /^amount$/i) >= 0);
+    if (hi >= 0) {
+      const ci = stupac(sr[hi], /^part name/i), ca = stupac(sr[hi], /^amount$/i);
+      const izracun = new Map();
+      for (const n of puni) for (const d of n.dijelovi) izracun.set(d.dio, (izracun.get(d.dio) || 0) + d.qty);
+      const razl = [];
+      for (const r of sr.slice(hi + 1)) { const ime = t(r?.[ci]); const q = broj(r?.[ca]); if (ime && q != null && (izracun.get(ime) || 0) !== q) razl.push(`${ime} (sažetak ${q}, nestovi ${izracun.get(ime) || 0})`); }
+      if (razl.length) upozorenja.push(`Količine iz nestova ne odgovaraju sažetku: ${razl.slice(0, 5).join(", ")}${razl.length > 5 ? "…" : ""}.`);
+    }
+  }
+  const debljina = (debljine.size === 1 ? [...debljine][0] : null) ?? debljinaIzPosla(nazivDatoteke);
+  if (debljina == null) throw new Error("Nije moguće odrediti debljinu nesta (Thickness / naziv datoteke).");
+  if (debljine.size > 1) upozorenja.push(`U datoteci su nestovi različitih debljina (${[...debljine].join(", ")} mm).`);
+  for (const n of puni) delete n.debljina;
+  return { debljina, rev: revizijaIzNaziva(nazivDatoteke), job: "", format: "ploce", nestovi: puni, upozorenja };
+}
+
 function parsirajNest(XLSX, wb, nazivDatoteke = "") {
+  const popis = (wb.SheetNames || []).find((x) => /^\s*nest\s*result\s*info/i.test(x));
+  if (popis) return parsirajNestPopis(XLSX, wb, popis, nazivDatoteke);
   const listovi = (wb.SheetNames || []).map((ime) => ({ ime, m: ime.match(/^\s*Result\s*(\d+)/i) })).filter((x) => x.m);
-  if (!listovi.length) throw new Error("Excel nema kartica „Result1…” — nije izvoz nestova iz CypNesta (stari izvoz s jednom karticom po debljini nije podržan).");
+  if (!listovi.length) throw new Error("Excel nema kartice „Nest result info-Part list” ni kartica „Result1…” — nije izvoz nestova iz CypNesta.");
   const nestovi = [];
   const debljine = new Set();
   let job = "";
@@ -206,7 +279,8 @@ function parsirajNest(XLSX, wb, nazivDatoteke = "") {
   const debljina = debljinaIzPosla(job) ?? (debljine.size === 1 ? [...debljine][0] : null) ?? debljinaIzPosla(nazivDatoteke);
   if (debljina == null) throw new Error("Nije moguće odrediti debljinu nesta (Job Name / Thickness / naziv datoteke).");
   if (debljine.size > 1) upozorenja.push(`U datoteci su dijelovi različitih debljina (${[...debljine].join(", ")} mm).`);
-  return { debljina, rev: revizijaIzNaziva(nazivDatoteke), job, nestovi, upozorenja };
+  // stari izvoz (kartica po nestu): broj ploča po nestu se ne vidi — nest se kvači jednom
+  return { debljina, rev: revizijaIzNaziva(nazivDatoteke), job, format: "result", nestovi, upozorenja };
 }
 
 // Dio iz nesta → profili projekta: [{ kljuc, komad }]. "99-050-L1" = komad L1 profila s ECON 99-050; spojni "99-SUA_Flat-Pattern1_SUA13-01_Sheet"

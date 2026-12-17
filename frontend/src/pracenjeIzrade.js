@@ -30,20 +30,42 @@ export function povezaniDio(dio, nasa, profili, zamjene = {}) {
   return rez;
 }
 
-// Ključ kvačice: isti nest (debljina + ResultN) s istim sadržajem (otisak).
+// Ključ kvačice: isti nest (debljina + ResultN) s istim sadržajem (otisak). Nest se reže na više ploča (ponavljanja) — kvačica po ploči.
 export const kljucNesta = (debljina, nest, otisak) => `${Number(debljina)}|${nest}|${otisak}`;
-export const kvaciceMapa = (kvacice) => new Map((kvacice || []).filter((k) => !k.ponisteno).map((k) => [kljucNesta(k.debljina, k.nest, k.otisak), k]));
+// ključ nesta → Map(broj ploče → kvačica)
+export function kvaciceMapa(kvacice) {
+  const m = new Map();
+  for (const k of kvacice || []) {
+    if (k.ponisteno) continue;
+    const kl = kljucNesta(k.debljina, k.nest, k.otisak);
+    if (!m.has(kl)) m.set(kl, new Map());
+    m.get(kl).set(Number(k.ploca) || 1, k);
+  }
+  return m;
+}
+export const plocaNesta = (n) => (Number.isInteger(n?.ponavljanja) && n.ponavljanja >= 1 ? n.ponavljanja : 1);
+// izrezanih ploča nesta (samo ploče 1…ponavljanja; kvačice viška nakon smanjenja broja ploča ne broje se)
+export function izrezanoPloca(kv, debljina, n) {
+  const p = kv.get(kljucNesta(debljina, n.nest, n.otisak));
+  if (!p) return 0;
+  let c = 0;
+  for (let i = 1; i <= plocaNesta(n); i++) if (p.has(i)) c++;
+  return c;
+}
 
-// Stanje rezanja po profilu: { kljuc → { komadi: { "": {nestova, izrezanih} | L1…}, nestova, izrezanih, nenestano, status } } i popis
-// dijelova iz nesta koji nisu profili (Lim-Typ, daske, spojevi — samo prikaz). status: "nema" (nije u nijednom nestu), "ceka", "djelomicno",
-// "izrezano" (svi nestovi u kojima se pojavljuje svaki komad su kvačeni). nenestano = komada koje CypNest nije uspio nestati (prvi broj U-N-F).
+// Stanje rezanja po profilu: { kljuc → { komadi: { "": {ploca, izrezanih, kom, izrezanoKom} | L1…}, ploca, izrezanih, nenestano, status } } i
+// popis dijelova iz nesta koji nisu profili (Lim-Typ, daske, spojevi — samo prikaz). Broji se po pločama: nest s 14 ploča = 14 kvačica.
+// status: "nema" (nije u nijednom nestu), "ceka", "djelomicno", "izrezano" (sve ploče svih nestova u kojima je svaki komad su kvačene).
+// kom / izrezanoKom = komada u nestovima / na izrezanim pločama (novi izvoz zna komada po ploči; stari samo cijeli nest).
+// nenestano = komada koje CypNest nije uspio nestati (stari izvoz, prvi broj U-N-F).
 export function stanjeRezanja(profili, nestDatoteke, kvacice, zamjene = {}) {
   const kv = kvaciceMapa(kvacice);
-  const st = new Map((profili || []).map((p) => [p.kljuc, { komadi: {}, nestova: 0, izrezanih: 0, nenestano: 0, status: "nema" }]));
+  const st = new Map((profili || []).map((p) => [p.kljuc, { komadi: {}, ploca: 0, izrezanih: 0, nenestano: 0, status: "nema" }]));
   const ostali = new Map();
   for (const f of nestDatoteke || []) {
     for (const n of f.podaci?.nestovi || []) {
-      const izrezan = kv.has(kljucNesta(f.debljina, n.nest, n.otisak));
+      const ploca = plocaNesta(n);
+      const izrezano = izrezanoPloca(kv, f.debljina, n);
       const uNestu = new Set();
       for (const d of n.dijelovi || []) {
         const veze = povezaniDio(d.dio, d.nasa, profili, zamjene);
@@ -51,21 +73,27 @@ export function stanjeRezanja(profili, nestDatoteke, kvacice, zamjene = {}) {
         for (const v of veze) {
           const s = st.get(v.kljuc);
           if (!s) continue;
-          const k = s.komadi[v.komad] || (s.komadi[v.komad] = { nestova: 0, izrezanih: 0 });
+          const k = s.komadi[v.komad] || (s.komadi[v.komad] = { ploca: 0, izrezanih: 0, kom: 0, izrezanoKom: 0, bezKomada: false });
+          // komada znamo samo iz novog izvoza (komada po ploči); stari izvoz ima Qty za cijeli posao na svakom nestu → ne zbraja se
+          if (d.poPloci != null) { k.kom += d.poPloci * ploca; k.izrezanoKom += d.poPloci * izrezano; } else k.bezKomada = true;
+          // ploča se profilu broji jednom po nestu (L1 i L2 na istoj ploči = jedna ploča), komadu također jednom
+          if (!uNestu.has(v.kljuc)) { uNestu.add(v.kljuc); s.ploca += ploca; s.izrezanih += izrezano; }
           const id = `${v.kljuc}|${v.komad}`;
           if (uNestu.has(id)) continue;
           uNestu.add(id);
-          k.nestova++; if (izrezan) k.izrezanih++;
+          k.ploca += ploca; k.izrezanih += izrezano;
           if (d.nenestano > s.nenestano) s.nenestano = d.nenestano;
         }
       }
     }
   }
-  for (const s of st.values()) {
+  const ukupnoProfila = new Map((profili || []).map((p) => [p.kljuc, Number(p.ukupno) || 0]));
+  for (const [kljuc, s] of st) {
     const komadi = Object.values(s.komadi);
-    s.nestova = komadi.reduce((a, k) => a + k.nestova, 0);
-    s.izrezanih = komadi.reduce((a, k) => a + k.izrezanih, 0);
-    s.status = !komadi.length ? "nema" : komadi.every((k) => k.izrezanih === k.nestova) ? "izrezano" : s.izrezanih ? "djelomicno" : "ceka";
+    // novi izvoz, profil bez komada (L1…): u nestovima manje komada nego treba (SheetMetal Ukupno) → nije sve nestano
+    const cijeli = s.komadi[""];
+    if (cijeli && !cijeli.bezKomada && komadi.length === 1 && cijeli.kom < (ukupnoProfila.get(kljuc) || 0)) s.nenestano = Math.max(s.nenestano, ukupnoProfila.get(kljuc) - cijeli.kom);
+    s.status = !komadi.length ? "nema" : komadi.every((k) => k.izrezanih === k.ploca) ? "izrezano" : s.izrezanih ? "djelomicno" : "ceka";
     // CypNest nije nestao sve komade (prvi broj Unnest-Nesting-Finished): profil nije potpuno izrezan ni kad su svi nestovi kvačeni
     if (s.status === "izrezano" && s.nenestano > 0) s.status = "djelomicno";
   }

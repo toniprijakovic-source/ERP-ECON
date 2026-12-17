@@ -60,5 +60,22 @@ provjeri("točno podudaranje (razmaci, crtice, FB/Typ, (99))", v["FB-Typ A1-TK (
 provjeri("po dijelovima naziva: C3-TK-MF-IT → C3-MF-IT, C3-TK-IT → C3-IT", v["FB-Typ C3-TK-MF-IT (99)"] === "s4" && v["FB-Typ C3-TK-IT (99)"] === "s3");
 provjeri("dvije stranice istog naziva ili nepoznat tip → bez prijedloga", !v["Typ D (99)"] && !v["Typ X (99)"]);
 
+console.log("— Nest: novi izvoz (Nest result info-Part list)");
+{
+  const wb = XLSX.utils.book_new();
+  const Z = ["Thickness(mm)", "Material", "Number of cuts", "Plate width(mm)", "Plate length(mm)", "Nest Result Thumbnail"];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Nest result info-Part list"], ["Nest Result1/3"], Z, ["1.25", "DX51D", "14", "1250.00", "2500.00"], ["Amount", "Part name"], ["2", "99-041"], ["10", "99-054"], ["1", "99-054"],
+    ["Nest Result2/3"], Z, ["1.25", "DX51D", "x", "1500", "3000"], ["Amount", "Part name"], ["3", "99-053-L2"], ["Nest Result3/3"], Z, ["1.25", "DX51D", "2", "1250", "2500"]]), "Nest result info-Part list");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Summary-Part info"], ["Gas", "Thickness(mm)", "Material", "Marker", "Amount", "Contour Qty", "x", "y", "z", "Part name"], ["N2", "1.25", "", "0", "28", "", "", "", "", "99-041"], ["N2", "1.25", "", "0", "150", "", "", "", "", "99-054"], ["N2", "1.25", "", "0", "3", "", "", "", "", "99-053-L2"]]), "Summary-Part info");
+  const n = P.parsirajNest(XLSX, XLSX.read(XLSX.write(wb, { type: "buffer", bookType: "xlsx" })), "1,25_199-01_rev2.xlsx");
+  const r1 = n.nestovi[0];
+  provjeri("format ploce, debljina 1,25, revizija 2, nest bez dijelova preskočen", n.format === "ploce" && n.debljina === 1.25 && n.rev === 2 && n.nestovi.length === 2, JSON.stringify(n).slice(0, 300));
+  provjeri("Number of cuts = 14 ploča 1250×2500, Amount po ploči × ploče = ukupno", r1.ponavljanja === 14 && r1.ploca === "1250×2500" && r1.dijelovi[0].poPloci === 2 && r1.dijelovi[0].qty === 28);
+  provjeri("isti dio dvaput na ploči → zbrojen (11 po ploči)", r1.dijelovi.length === 2 && r1.dijelovi[1].poPloci === 11 && r1.dijelovi[1].qty === 154);
+  provjeri("nečitljiv broj ploča → 1 + upozorenje", n.nestovi[1].ponavljanja === 1 && n.upozorenja.some((u) => /Result2: broj ploča/.test(u)));
+  provjeri("razlika prema sažetku → upozorenje (99-054 150 / 154)", n.upozorenja.some((u) => u.includes("99-054 (sažetak 150, nestovi 154)")), n.upozorenja.join(" | "));
+  provjeri("otisak ovisi o rasporedu (komada po ploči)", !!r1.otisak && r1.otisak !== n.nestovi[1].otisak);
+}
+
 console.log(`\nRezultat: ${ok} prošlo, ${lose} palo.`);
 process.exit(lose ? 1 : 0);

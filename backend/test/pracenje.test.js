@@ -137,12 +137,60 @@ const most = (vrsta, naziv, bajtovi) => h("PUT", `/api/most/kupaonice/datoteka?v
   r = await h("POST", "/api/pracenje/kvacica", { projektId: "p1", debljina: 1.5, nest: "Result2", datumRezanja: "2026-12-18" }, L);
   const kvNova = r.j?.kvacice?.find((k) => k.otisak === novi2.otisak);
   provjeri("kvačica novog sadržaja Result2", r.s === 200 && !!kvNova);
+  r = await h("PUT", "/api/pracenje/postavka", { projektId: "", vrsta: "globalno", kljuc: "primatelji", vrijednost: ["v1"] }, V);
+  r = await h("GET", "/api/pracenje/projekt/p1", undefined, L);
+  provjeri("prava: operater ne smije odznačiti, osoba sa zvonca smije", r.j.prava.odznacuje === false);
   r = await h("POST", `/api/pracenje/kvacica/${kvNova.id}/ponisti`, {}, C);
-  provjeri("tuđu kvačicu ne poništava tko nije upisao i ne mijenja projekte → 403", r.s === 403);
+  provjeri("odznačavanje: tko nije na zvoncu → 403", r.s === 403);
   r = await h("POST", `/api/pracenje/kvacica/${kvNova.id}/ponisti`, {}, L);
-  provjeri("operater poništava svoju kvačicu", r.s === 200 && !r.j.kvacice.some((k) => k.id === kvNova.id));
+  provjeri("operater ne može odznačiti ni svoju kvačicu odmah → 403", r.s === 403 && /Postavki upozorenja/.test(r.j?.error || ""), kratko(r));
+  r = await h("POST", `/api/pracenje/kvacica/${kvNova.id}/ponisti`, {}, V);
+  provjeri("osoba iz Postavki upozorenja odznačava", r.s === 200 && !r.j.kvacice.some((k) => k.id === kvNova.id) && r.j.prava.odznacuje === true);
+  r = await h("PUT", "/api/pracenje/postavka", { projektId: "", vrsta: "globalno", kljuc: "primatelji", vrijednost: ["v1", "l1"] }, V);
+
+  console.log("— Novi izvoz nesta (ploče)");
+  const NOVI = (ploca1 = 3) => excel([
+    ["Nest result info-Part list", [["Nest result info-Part list"], ["Nest Result1/2"], ["Thickness(mm)", "Material", "Number of cuts", "Plate width(mm)", "Plate length(mm)", "Nest Result Thumbnail"], ["2.00", "DX51D", String(ploca1), "1250.00", "2500.00"], ["Amount", "Part name"], ["4", "99-004"], ["1", "Lim-X"],
+      ["Nest Result2/2"], ["Thickness(mm)", "Material", "Number of cuts", "Plate width(mm)", "Plate length(mm)", "Nest Result Thumbnail"], ["2.00", "DX51D", "1", "1500.00", "3000.00"], ["Amount", "Part name"], ["2", "99-004"]]],
+    ["Summary-Part info", [["Summary-Part info"], ["Gas", "Thickness(mm)", "Material", "Marker", "Amount", "Contour Qty", "Marking contour Qty", "Bounding box width(mm)", "Bounding box length(mm)", "Part name"], ["N2", "2.00", "DX51D", "0", String(4 * ploca1 + 2), "1", "1", "1", "1", "99-004"], ["N2", "2.00", "DX51D", "0", String(ploca1), "1", "1", "1", "1", "Lim-X"]]],
+  ]);
+  r = await most("nest", "2,00_199-01.xlsx", NOVI());
+  provjeri("novi izvoz → aktivna, 2 nesta, 2 mm, bez upozorenja", r.s === 200 && r.j.stanje === "aktivna" && /^2 nestova, 2 mm\.$/.test(r.j.poruka), kratko(r));
+  r = await h("GET", "/api/pracenje/projekt/p1", undefined, L);
+  const f2 = r.j.nestovi.find((x) => x.debljina === 2);
+  provjeri("nest Result1: 3 ploče 1250×2500, 4 kom po ploči = 12", f2?.podaci?.format === "ploce" && f2.podaci.nestovi[0].ponavljanja === 3 && f2.podaci.nestovi[0].ploca === "1250×2500" && f2.podaci.nestovi[0].dijelovi[0].qty === 12, JSON.stringify(f2?.podaci?.nestovi?.[0]));
+  r = await h("POST", "/api/pracenje/kvacica", { projektId: "p1", debljina: 2, nest: "Result1", ploca: 2, datumRezanja: "2026-12-18" }, L);
+  provjeri("kvačica ploče 2/3", r.s === 200 && r.j.kvacice.some((k) => k.debljina === 2 && k.nest === "Result1" && k.ploca === 2), kratko(r));
+  r = await h("POST", "/api/pracenje/kvacica", { projektId: "p1", debljina: 2, nest: "Result1", ploca: 2, datumRezanja: "2026-12-18" }, L);
+  provjeri("ista ploča dvaput → jedna kvačica", r.s === 200 && r.j.kvacice.filter((k) => k.debljina === 2).length === 1);
+  r = await h("POST", "/api/pracenje/kvacica", { projektId: "p1", debljina: 2, nest: "Result1", ploca: 4, datumRezanja: "2026-12-18" }, L);
+  provjeri("ploča 4 kad nest ima 3 → 400", r.s === 400, kratko(r));
+  r = await h("POST", "/api/pracenje/kvacica", { projektId: "p1", debljina: 2, nest: "Result1", ploca: 1.5, datumRezanja: "2026-12-18" }, L);
+  provjeri("ploča mora biti cijeli broj → 400", r.s === 400);
+  r = await h("POST", "/api/pracenje/kvacica", { projektId: "p1", debljina: 2, nest: "Result1", datumRezanja: "2026-12-18" }, L);
+  provjeri("stara stranica (bez broja ploče) za nest s više ploča → 400 osvježite", r.s === 400 && /osvježite stranicu/i.test(r.j?.error || ""), kratko(r));
+  r = await h("POST", "/api/pracenje/kvacica", { projektId: "p1", debljina: 2, nest: "Result2", datumRezanja: "2026-12-18" }, L);
+  provjeri("bez broja ploče za nest s jednom pločom = ploča 1", r.s === 200 && r.j.kvacice.some((k) => k.debljina === 2 && k.nest === "Result2" && k.ploca === 1));
+  r = await h("POST", "/api/pracenje/kvacica", { projektId: "p1", debljina: 2, nest: "Result1", ploca: 1, datumRezanja: "2026-12-18" }, L);
+  provjeri("ploča 1 nesta Result1", r.s === 200 && r.j.kvacice.filter((k) => k.debljina === 2 && k.nest === "Result1").map((k) => k.ploca).sort().join() === "1,2");
+  r = await h("POST", "/api/pracenje/kvacica", { projektId: "p1", debljina: 2, nest: "Result1", ploce: [1, 2, 3, 3], datumRezanja: "2026-12-18" }, L);
+  provjeri("sve preostale ploče odjednom (ploce) → 3 kvačice, bez dvostrukih", r.s === 200 && r.j.kvacice.filter((k) => k.debljina === 2 && k.nest === "Result1").map((k) => k.ploca).sort().join() === "1,2,3", kratko(r));
+  r = await h("POST", "/api/pracenje/kvacica", { projektId: "p1", debljina: 2, nest: "Result1", ploce: [3, 9], datumRezanja: "2026-12-18" }, L);
+  provjeri("ploce s nepostojećom pločom → 400, ništa upisano", r.s === 400);
+  const kv3 = (await h("GET", "/api/pracenje/projekt/p1", undefined, V)).j.kvacice.find((k) => k.debljina === 2 && k.ploca === 3);
+  r = await h("POST", `/api/pracenje/kvacica/${kv3.id}/ponisti`, {}, V);
+  provjeri("osoba sa zvonca odznačava ploču 3", r.s === 200 && r.j.kvacice.filter((k) => k.debljina === 2 && k.nest === "Result1").length === 2);
+  r = await most("nest", "2,00_199-01.xlsx", NOVI(5));
+  provjeri("isti naziv, više ploča (5) → nova datoteka aktivna", r.s === 200 && r.j.stanje === "aktivna", kratko(r));
+  r = await h("GET", "/api/pracenje/projekt/p1", undefined, L);
+  const f3 = r.j.nestovi.find((x) => x.debljina === 2);
+  provjeri("isti raspored ploče → isti otisak, kvačice ostaju (2 od 5)", f3.podaci.nestovi[0].ponavljanja === 5 && f3.podaci.nestovi[0].otisak === f2.podaci.nestovi[0].otisak && r.j.kvacice.filter((k) => k.debljina === 2 && k.nest === "Result1").length === 2);
+  const DRUGI = excel([["Nest result info-Part list", [["Nest Result1/1"], ["Thickness(mm)", "Material", "Number of cuts", "Plate width(mm)", "Plate length(mm)"], ["2.00", "DX51D", "5", "1250.00", "2500.00"], ["Amount", "Part name"], ["6", "99-004"]]]]);
+  r = await most("nest", "2,00_199-01_rev1.xlsx", DRUGI);
+  provjeri("nova revizija s drugim rasporedom → upozorenje o 3 kvačice koje više ne vrijede", r.s === 200 && r.j.stanje === "aktivna" && /POZOR: 3 kvačica/.test(r.j.poruka), kratko(r));
   r = await h("GET", "/api/pracenje/nestovi", undefined, L);
-  provjeri("aktivni nestovi svih projekata (za Plan rezanja)", r.s === 200 && r.j.nestovi.length === 1 && r.j.nestovi[0].projektId === "p1" && r.j.nestovi[0].broj === 2);
+  const n15 = r.j?.nestovi?.find((x) => x.debljina === 1.5), n20 = r.j?.nestovi?.find((x) => x.debljina === 2);
+  provjeri("aktivni nestovi svih projekata (za Plan rezanja), s brojem ploča", r.s === 200 && r.j.nestovi.length === 2 && n15?.projektId === "p1" && n15.broj === 2 && n15.ploca === 2 && n20?.ploca === 5, kratko(r));
 
   console.log("— Zapisi savijanja");
   const zp = (id, extra = {}) => ({ zahtjevId: id, projektId: "p1", kljuc: "99-VP10A|1.5", komad: "L1", vrsta: "savijeno", kolicina: 10, operaterId: "b1", datumRada: "2026-12-17", izvor: "qr", ...extra });
