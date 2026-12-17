@@ -4,7 +4,7 @@ import {
   Plus, Pencil, Trash2, X, Search, AlertTriangle, CheckCircle2, ArrowRight,
   Clock, ChevronRight, Save, PackageCheck, PackageMinus, Settings, Layers,
   ChevronDown, ChevronUp, ChevronLeft, FolderInput, Eye, UserCog, CalendarRange,
-  Database, Download, Upload, AlertCircle, Copy, GripVertical, FileText, Scissors, Printer, Bell, Menu, Inbox, Sun, Moon, ShieldCheck, Container, Mail, HistoryIcon, HardHat, Lightbulb, Gauge, Camera
+  Database, Download, Upload, AlertCircle, Copy, GripVertical, FileText, Scissors, Printer, Bell, Menu, Inbox, Sun, Moon, ShieldCheck, Container, Mail, HistoryIcon, HardHat, Lightbulb, Gauge, Camera, QrCode, ScanLine, RotateCcw
 } from "lucide-react";
 import logoEcon from "./assets/logo-econ.jpg";
 import QRCode from "qrcode";
@@ -29,6 +29,7 @@ import { stanjeKioska, kioskoviBezSignala, NAZIV_VRSTE_KIOSKA } from "./kioskPra
 import { sazmiSliku, adresaUtovara, tokenIzUpita, grupirajPoDatumu, stanjeSlike, NAZIV_STANJA as NAZIV_STANJA_SLIKE } from "./utovarFotografije";
 import { parsirajOznake, sazetakPozicija, rasporediNaljepnice, adresaMontaze, tokenMontazeIzUpita } from "./montazaOznake";
 import { sadrzajKarticeOperatera, karticeZaIspis, normalizirajKod } from "./karticaOperatera";
+import { brojStranica, nazivDijela, tipNaljepnice, oznakaBO, procitajKodDijela, dijeloviPB, naljepnicePB, stanjeDijelova, prepoznajSken, znakIzTipke, jeTipkaZaBroj } from "./kupaonicaDijelovi";
 import { ZAVRSNI_NS, IZVORI_NS, MJERE_NS, BOJA_STATUSA_NS, prazniPodaciNs, novaAktivnost, kasneAktivnosti, sljedeciRok, nedostajeZaOcjenu, filtrirajNs, sazetakNs, zadaniNositelj, vrijemeHr } from "./nesukladnosti";
 import { napraviPdfNesukladnosti } from "./pdfNesukladnosti";
 import { imaTermine, sortiraniTermini, rokIzTermina, stanjaTermina, projektSEfektivnimRokom, rokoviDijelova, posloviPoTerminima, redoviKalendara, grupirajPoTjednima, pocetakTjedna, dodajDane as dodajDaneISO } from "./terminiIsporuke";
@@ -55,7 +56,7 @@ import { napraviPdfAkonto, nazivPdfAkonto } from "./pdfAkonto";
 import { napraviPdfObracuna, nazivDatotekePdfObracuna, zaglavljeLista } from "./pdfObracuna";
 import { kandidati as kandidatiFaktureIzvoz, predloziKonplast as predloziKonplastIzvoza, konplastZaProjekt as konplastZaProjektIzvoz, zadnjiRechnungProjekta, zahlungsziel as zahlungszielIzvoza, danaZahlungsziel as danaZahlungszielIzvoza, oznakaDokumenta as oznakaDokumentaIzvoza, predlozeneOtpremnice as predlozeneOtpremniceIzvoza, isporukaRechnunga as isporukaRechnungaIzvoza, erstellt as erstelltIzvoza, brojAbschlaga as brojAbschlagaIzvoza, IZVOZ_POCETAK } from "./izvozRacuni";
 import { napraviPdfRechnunga, NAZIVI_POREZA as NAZIVI_POREZA_IZVOZ } from "./pdfRechnungIzvoz";
-import { tjedniPlana, legendaPlana, prijedlogIzTypena, noviIzPrijedloga } from "./planKupaonica";
+import { tjedniPlana, legendaPlana, prijedlogIzTypena, noviIzPrijedloga, kodProjekta } from "./planKupaonica";
 import { napraviPdfPlanaKupaonica, nazivPdfPlanaKupaonica } from "./pdfPlanKupaonica";
 import { odjeljciTransporta, sazetakUpitaTransporta, napraviPdfUpitaTransporta } from "./pdfUpitaTransporta";
 import { VRSTE_OBAVIJESTI, jeSubota, sljedeceSubote, datumObavijesti, naslovObavijesti, provjeriObavijest, imenaObveznih, poredajObavijesti, jeProsla, kratkiOpis, nazivPdfObavijesti, VREMENA_RADA, rastaviRadnoVrijeme, spojiRadnoVrijeme, provjeriRadnoVrijeme } from "./obavijestiRadnogVremena";
@@ -2918,6 +2919,14 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [mbKartica, setMbKartica] = useState(() => new URLSearchParams(window.location.search).get("mb") || ""); // matični broj iz skenirane naljepnice
   const [savKod, setSavKod] = useState(() => new URLSearchParams(window.location.search).get("sav") || ""); // QR lista savijanja (praćenje izrade profila)
+  const [dioKod, setDioKod] = useState(() => new URLSearchParams(window.location.search).get("dio") || ""); // naljepnica dijela kupaonice skenirana mobitelom
+  const [stanicaOtvorena, setStanicaOtvorena] = useState(() => new URLSearchParams(window.location.search).get("stanica") === "1"); // računalo uz prešu sa skenerom
+  // skeniranje dijelova kupaonica vraća novi popis projekata (kvačica "spremno" postavljena na poslužitelju) — vidi objaviProjekte
+  useEffect(() => {
+    const preuzmi = (e) => { if (Array.isArray(e.detail)) setDb((prev) => (prev ? { ...prev, projekti: e.detail } : prev)); };
+    window.addEventListener("erp-projekti", preuzmi);
+    return () => window.removeEventListener("erp-projekti", preuzmi);
+  }, []);
   const [backupOpen, setBackupOpen] = useState(false);
   const [prijedloziOtvoreno, setPrijedloziOtvoreno] = useState(false);
   const [potrebnaPrijava, setPotrebnaPrijava] = useState(false);
@@ -3397,7 +3406,7 @@ export default function App() {
   if (urlParametri.get("mb") && urlParametri.get("prijava") !== "1" && (potrebnaPrijava || !prijavljenId)) {
     return <JavnaKarticaMaticnog broj={urlParametri.get("mb")} />;
   }
-  const zeliPrijavu = urlParametri.get("prijava") === "1" || !!urlParametri.get("mb") || !!urlParametri.get("nesukladnost") || !!urlParametri.get("projekt");
+  const zeliPrijavu = urlParametri.get("prijava") === "1" || !!urlParametri.get("mb") || !!urlParametri.get("nesukladnost") || !!urlParametri.get("projekt") || !!urlParametri.get("sav") || !!urlParametri.get("dio") || urlParametri.get("stanica") === "1";
   if ((potrebnaPrijava || !prijavljenId) && !zeliPrijavu) {
     return <KioskView onPrijava={() => { window.location.href = `${window.location.pathname}?prijava=1`; }} />;
   }
@@ -3572,6 +3581,8 @@ export default function App() {
       {backupOpen && <BackupModal db={db} update={update} showToast={showToast} onClose={() => setBackupOpen(false)} />}
       {prijedloziOtvoreno && <PrijedloziModal db={db} mojId={zaposlenik?.id} jeUpravitelj={["poz-direktor", "poz-administrator"].includes(mojaPozicija?.id)} moduli={NAV} aktivniModul={aktivnaStranica} spremi={spremiCiljano} showToast={showToast} onClose={() => setPrijedloziOtvoreno(false)} />}
       {savKod && <SavijanjeQrModal kod={savKod} db={db} showToast={showToast} onClose={() => { setSavKod(""); window.history.replaceState(null, "", window.location.pathname); }} />}
+      {dioKod && <DioQrModal kod={dioKod} db={db} showToast={showToast} onClose={() => { setDioKod(""); window.history.replaceState(null, "", window.location.pathname); }} />}
+      {stanicaOtvorena && <SkenerStanica db={db} showToast={showToast} onClose={() => { setStanicaOtvorena(false); window.history.replaceState(null, "", window.location.pathname); }} />}
       {mbKartica && <MaticniBrojKarticaModal broj={mbKartica} db={db} update={update} showToast={showToast} mozeIzdati={dopusteniKljucevi.includes("skladiste") && dozvolaZaKarticu(mojaPozicija, "skladiste", "izdatnice").izmjene} onClose={() => { setMbKartica(""); window.history.replaceState(null, "", window.location.pathname); }} />}
 
       {toast && (
@@ -13397,10 +13408,329 @@ function TypenaufstellungModal({ projekt, stavkePod, stavkeKomplet, mozeMijenjat
 // se tada mijenja samo brisanjem/izmjenom te otpremnice, ne ovdje.
 // Padajući izbornik "Prikaz" (pamti se u pregledniku): bez otpremljenih (zadano) / sve / samo otpremljene. Otpremljen = na otpremnici ili
 // "zatvoreno bez otpremnice" (npr. otpremljeno izvan ERP-a) — takav komad ima sivu (zaključanu) kvačicu i napomenu.
+/* ============================== DIJELOVI KUPAONICA: NALJEPNICE, SKENIRANJE, TKO JE EVIDENTIRAO ============================== */
+// Naljepnica po dijelu proizvodnog broja (POD, MK-1 … MK-n, KROV) s B&O oznakom, tipom i QR-om (kupaonicaDijelovi.js). Skeniranje upisuje gotovost
+// na poslužitelju (backend/kupaonice-dijelovi.js), koji sam postavlja "spremno za otpremu" i pečat tko/kada na retku isporuke PB-a.
+// Operater stanice sa skenerom (s kartice): { id, ime, dan } — vrijedi do kraja dana ili do sljedeće kartice. Odvojeno od operatera
+// zapamćenog u obrascu savijanja (KLJUC_OPERATERA), da odabir u padajućem izborniku ne promijeni na čije ime idu skenovi.
+const KLJUC_OPERATERA_STANICE = "erp_stanica_operater";
+const procitajOperateraStanice = () => { try { const o = JSON.parse(localStorage.getItem(KLJUC_OPERATERA_STANICE) || "null"); return o && o.dan === danasMjesno() && o.id ? o : null; } catch { return null; } };
+// Poslužitelj vraća novi popis projekata kad skeniranje promijeni "spremno" — korijen aplikacije ga preuzima (bez ponovnog učitavanja).
+const objaviProjekte = (projekti) => { if (Array.isArray(projekti)) window.dispatchEvent(new CustomEvent("erp-projekti", { detail: projekti })); };
+const posaljiDijelove = async (zapisi) => { const r = await potrosniApi("POST", "/api/kupaonice/dijelovi", { zapisi }); objaviProjekte(r.projekti); return r; };
+const ponistiDio = async (id) => { const r = await potrosniApi("POST", `/api/kupaonice/dijelovi/${encodeURIComponent(id)}/ponisti`, {}); objaviProjekte(r.projekti); return r; };
+const vrijemeKratko = (iso) => { if (!iso) return ""; const d = new Date(iso); return `${d.toLocaleDateString("hr-HR", { day: "2-digit", month: "2-digit" })} ${d.toLocaleTimeString("hr-HR", { hour: "2-digit", minute: "2-digit" })}`; };
+const tkoZapisa = (z) => (z ? z.operaterIme || z.upisao || "" : "");
+const opisDijela = (projekt, pb, dio) => {
+  if (!projekt || !pb) return nazivDijela(dio);
+  const d = dijeloviPB(projekt, pb).find((x) => x.dio === dio);
+  return `${oznakaBO(projekt, pb) || `PB ${pb.broj}`} · ${[d?.tip, nazivDijela(dio)].filter(Boolean).join(", ")}`;
+};
+
+function useDijeloviKupaonica(projektIds) {
+  const kljuc = [...new Set((projektIds || []).filter(Boolean))].sort().join(",");
+  const [verzija, setVerzija] = useState(0);
+  const [stanje, setStanje] = useState({ zapisi: [], prava: null, greska: "", ucitano: false });
+  useEffect(() => {
+    let ziv = true;
+    if (!kljuc) { setStanje({ zapisi: [], prava: null, greska: "", ucitano: true }); return undefined; }
+    potrosniApi("GET", `/api/kupaonice/dijelovi?projekti=${encodeURIComponent(kljuc)}`)
+      .then((r) => { if (ziv) setStanje({ zapisi: r.zapisi || [], prava: r.prava || null, greska: "", ucitano: true }); })
+      .catch((e) => { if (ziv) setStanje((s) => ({ ...s, greska: e.message, ucitano: true })); });
+    return () => { ziv = false; };
+  }, [kljuc, verzija]);
+  return { ...stanje, ucitaj: () => setVerzija((v) => v + 1) };
+}
+
+// Ispis 70×48 mm na pisaču naljepnica: B&O oznaka PB-a krupno, "Typ X, MK-n", RN i QR (jedna naljepnica = jedna stranica ispisa).
+async function ispisiNaljepniceKupaonica(popis, nazivTvrtke) {
+  if (!popis.length) return;
+  const qr = {};
+  for (const n of popis) if (!qr[n.qr]) qr[n.qr] = await QRCode.toDataURL(n.qr, { margin: 0, scale: 8, errorCorrectionLevel: "M" });
+  const css = "@page{size:70mm 48mm;margin:0}html,body{margin:0;padding:0}.n{width:70mm;height:48mm;box-sizing:border-box;padding:2.5mm;display:flex;gap:2.5mm;align-items:center;page-break-after:always;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#000}.n:last-child{page-break-after:auto}.n img{width:30mm;height:30mm;flex:none;image-rendering:pixelated}.t{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:space-between;overflow-wrap:anywhere}.bo{font-size:15pt;font-weight:700;line-height:1.1}.tip{font-size:13pt;font-weight:700;line-height:1.15}.r{font-size:9pt;color:#222}.f{font-size:7pt;color:#333}";
+  const tijelo = popis.map((n) => `<div class="n"><img src="${qr[n.qr]}" alt=""><div class="t"><div class="bo">${escHtml(n.bo || `PB ${n.broj}`)}</div><div class="tip">${escHtml([n.tip, n.naziv].filter(Boolean).join(", "))}</div><div><div class="r">${escHtml(n.rn)}${n.bo ? ` · PB ${escHtml(n.broj)}` : ""}${n.redni ? ` · ${escHtml(n.redni)}` : ""}</div>${nazivTvrtke ? `<div class="f">${escHtml(nazivTvrtke)}</div>` : ""}</div></div></div>`).join("");
+  ispisiUOkviru(`<!doctype html><html><head><meta charset="utf-8"><title>Naljepnice kupaonica</title><style>${css}</style></head><body>${tijelo}</body></html>`);
+}
+
+// Pečat kvačice "spremno za otpremu": tko i kada (skeniranjem ili ručno).
+const PecatSpremno = ({ r }) => (r?.isporuceno && r.spremnoTko ? <div style={{ fontSize: 10, color: "var(--ink-soft)", lineHeight: 1.2, marginTop: 2 }} title={r.spremnoIzvor === "sken" ? "Postavljeno skeniranjem naljepnica" : "Označeno ručno"}>{r.spremnoTko} · {vrijemeKratko(r.spremnoVrijeme)}</div> : null);
+
+// Sažetak skeniranih dijelova jednog PB-a (Pod ✓, MK 3/4, krov) s popisom tko/kada u oblačiću.
+function DijeloviPBSazetak({ projekt, pb, zapisi }) {
+  const s = stanjeDijelova(projekt, pb, zapisi);
+  if (!s.imaZapisa) return <span style={{ color: "var(--ink-faint)" }}>—</span>;
+  const naslov = s.dijelovi.filter((d) => d.zapis).map((d) => `${d.naziv}: ${tkoZapisa(d.zapis)} ${vrijemeKratko(d.zapis.upisano)}`).concat(s.krovIsporucen ? [`Krov isporučen ${fmtDate(s.krovIsporucen.datum)} (${s.krovIsporucen.upisao})`] : []).join("\n");
+  return (
+    <div title={naslov} style={{ lineHeight: 1.3 }}>
+      {s.pod && <div>Pod ✓</div>}
+      {s.stranicaUkupno > 0 && <div style={{ color: s.stranicaGotovo === s.stranicaUkupno ? "var(--green)" : undefined, fontWeight: s.stranicaGotovo === s.stranicaUkupno ? 600 : undefined }}>MK {s.stranicaGotovo}/{s.stranicaUkupno}</div>}
+      {s.krovIsporucen ? <div>Krov isporučen {fmtDate(s.krovIsporucen.datum)}</div> : s.krovGotov ? <div>Krov gotov</div> : null}
+    </div>
+  );
+}
+
+function NaljepniceKupaonicaModal({ projekt, odabrani, mozeMijenjati, nazivTvrtke, onClose, showToast }) {
+  const [grupe, setGrupe] = useState({ pod: true, stranice: true, krov: true });
+  const [samoOdabrani, setSamoOdabrani] = useState(odabrani.length > 0);
+  const pbIds = samoOdabrani ? odabrani : (projekt.proizvodniBrojevi || []).map((pb) => pb.id);
+  const popis = useMemo(() => naljepnicePB(projekt, pbIds, grupe, window.location.origin), [projekt, pbIds.join(","), grupe]); // eslint-disable-line react-hooks/exhaustive-deps
+  const komplet = projekt.stavkeKomplet || [];
+  const brojPB = (sid) => (projekt.proizvodniBrojevi || []).filter((pb) => pb.stranicaId === sid).length;
+  // poslužitelj u istoj transakciji preračuna "spremno" kompleta svih PB-ova tog tipa (npr. 4 → 5 stranica: komplet bez MK-5 više nije spreman)
+  const postaviBroj = async (sid, n) => {
+    try { const r = await potrosniApi("PUT", "/api/kupaonice/broj-stranica", { projektId: projekt.id, stavkaId: sid, broj: n }); objaviProjekte(r.projekti); if (r.promjene?.length) showToast(`Broj stranica spremljen; promijenjeno „spremno” za ${r.promjene.length} kompleta.`); }
+    catch (e) { showToast(e.message, 7000); }
+  };
+  return (
+    <Modal title={`Naljepnice dijelova — ${projekt.sifra}`} onClose={onClose} wide footer={<>
+      <Btn variant="ghost" onClick={onClose}>Zatvori</Btn>
+      <Btn variant="primary" icon={Printer} disabled={!popis.length} onClick={() => ispisiNaljepniceKupaonica(popis, nazivTvrtke).catch(() => showToast("Greška pri pripremi naljepnica."))}>Ispiši ({popis.length})</Btn>
+    </>}>
+      <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 10 }}>
+        Za svaki proizvodni broj: POD, stranice MK-1 … MK-n i KROV — naljepnice 70×48 mm za pisač naljepnica, poredane po datumu isporuke. Skeniranjem naljepnice (skener uz prešu ili mobitel) dio se evidentira kao gotov, s imenom i vremenom. Komplet stranica je spreman za otpremu kad su skenirane sve stranice; krov nije uvjet (isporučuje se kasnije, bilježi se „Krov isporučen”).
+      </div>
+      {!kodProjekta(projekt) && <div style={{ fontSize: 12.5, color: "var(--warning)", marginBottom: 10 }}>Naziv projekta nema kod kupca „(500-xx)” — na naljepnici će umjesto B&amp;O oznake (500-080-301) pisati „PB broj”.</div>}
+      <div className="label" style={{ marginBottom: 6 }}>Broj stranica (MK) po tipu kompleta</div>
+      <table className="erp-table" style={{ marginBottom: 12 }}>
+        <thead><tr><th>Tip kompleta</th><th style={{ width: 150 }}>Proizvodnih brojeva</th><th style={{ width: 130 }}>Stranica (MK)</th></tr></thead>
+        <tbody>{komplet.map((s) => (
+          <tr key={s.id}>
+            <td>{tipNaljepnice(s.oznaka) || "(bez oznake)"}</td>
+            <td className="f-mono">{brojPB(s.id)}</td>
+            <td><select className="select" disabled={!mozeMijenjati} value={brojStranica(s)} title="Broj MK stranica u kompletu tog tipa (npr. Typ 3: 5)" onChange={(e) => postaviBroj(s.id, Number(e.target.value))}>{Array.from({ length: 9 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}</select></td>
+          </tr>
+        ))}</tbody>
+      </table>
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center", fontSize: 13, marginBottom: 8 }}>
+        {[["pod", "Pod"], ["stranice", "Stranice (MK)"], ["krov", "Krov"]].map(([k, naziv]) => (
+          <label key={k} style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={grupe[k]} onChange={(e) => setGrupe((g) => ({ ...g, [k]: e.target.checked }))} /> {naziv}</label>
+        ))}
+        {odabrani.length > 0 && <label style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={samoOdabrani} onChange={(e) => setSamoOdabrani(e.target.checked)} /> samo označeni proizvodni brojevi ({odabrani.length})</label>}
+      </div>
+      <div style={{ fontSize: 12.5 }}><strong>{popis.length}</strong> naljepnica za {new Set(popis.map((n) => n.pbId)).size} proizvodnih brojeva{popis[0] ? <> · prva: <span className="f-mono">{popis[0].bo || `PB ${popis[0].broj}`}</span> {[popis[0].tip, popis[0].naziv].filter(Boolean).join(", ")}</> : null}</div>
+    </Modal>
+  );
+}
+
+// Krov se isporučuje kasnije i skupno za više kupaonica, bez otpremnice — samo evidencija s datumom.
+function KrovIsporucenModal({ projekt, pbIds, zapisi, onClose, showToast, onSpremljeno }) {
+  const [datum, setDatum] = useState(danasMjesno());
+  const [radi, setRadi] = useState(false);
+  const pbs = (projekt.proizvodniBrojevi || []).filter((pb) => pbIds.includes(pb.id) && pb.stranicaId);
+  const vec = new Set(zapisi.filter((z) => z.dio === "krov" && z.vrsta === "isporuceno").map((z) => z.pbId));
+  const za = pbs.filter((pb) => !vec.has(pb.id));
+  const spremi = async () => {
+    if (!za.length || radi) return;
+    setRadi(true);
+    try {
+      const r = await posaljiDijelove(za.map((pb) => ({ zahtjevId: uid("krov"), projektId: projekt.id, pbId: pb.id, dio: "krov", vrsta: "isporuceno", izvor: "rucno", datum })));
+      showToast(`Krov isporučen: ${r.novih} kupaonica.`);
+      onSpremljeno(); onClose();
+    } catch (e) { showToast(e.message, 7000); } finally { setRadi(false); }
+  };
+  return (
+    <Modal title="Krov isporučen" onClose={onClose} footer={<><Btn variant="ghost" onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={!za.length || radi} onClick={spremi}>{radi ? "Spremam…" : `Spremi (${za.length})`}</Btn></>}>
+      <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 10 }}>Bez otpremnice — aplikacija samo bilježi da je krov isporučen, kada i tko je to upisao.</div>
+      <Field label="Datum isporuke krova"><input className="input" type="date" value={datum} onChange={(e) => setDatum(e.target.value)} /></Field>
+      <div style={{ fontSize: 12.5 }}>Proizvodni brojevi: <span className="f-mono">{za.map((pb) => pb.broj).join(", ") || "—"}</span>{vec.size > 0 && pbs.some((pb) => vec.has(pb.id)) && <div style={{ color: "var(--ink-soft)", marginTop: 4 }}>Već upisano (preskače se): {pbs.filter((pb) => vec.has(pb.id)).map((pb) => pb.broj).join(", ")}</div>}</div>
+    </Modal>
+  );
+}
+
+// Popis skeniranja projekta (najnovije prvo) s poništenjem: svoj zapis unutar 30 min, tuđi tko mijenja Isporuke kupaonica.
+function EvidencijaDijelova({ projekt, zapisi, prava, mojId, onPromjena, showToast }) {
+  const redovi = [...zapisi].sort((a, b) => String(b.upisano).localeCompare(String(a.upisano)));
+  const smije = (z) => prava?.uredjuje || (prava?.evidentira && z.upisaoId === mojId && Date.now() - Date.parse(z.upisano) < 30 * 60000);
+  const ponisti = async (z) => {
+    if (!window.confirm(`Poništiti zapis „${opisDijela(projekt, (projekt.proizvodniBrojevi || []).find((pb) => pb.id === z.pbId), z.dio)}”?`)) return;
+    try { await ponistiDio(z.id); showToast("Zapis poništen."); onPromjena(); } catch (e) { showToast(e.message, 7000); }
+  };
+  return (
+    <div style={{ overflowX: "auto", marginTop: 6 }}>
+      <table className="erp-table" style={{ minWidth: 720 }}>
+        <thead><tr><th style={{ width: 110 }}>Vrijeme</th><th>Dio</th><th style={{ width: 110 }}>Što</th><th>Operater / tko</th><th style={{ width: 70 }}>Način</th><th style={{ width: 80 }} /></tr></thead>
+        <tbody>{redovi.map((z) => {
+          const pb = (projekt.proizvodniBrojevi || []).find((x) => x.id === z.pbId);
+          return (
+            <tr key={z.id}>
+              <td className="f-mono" style={{ fontSize: 11.5 }}>{vrijemeKratko(z.upisano)}</td>
+              <td style={{ fontSize: 12 }}>{opisDijela(projekt, pb, z.dio)}</td>
+              <td style={{ fontSize: 12 }}>{z.vrsta === "isporuceno" ? `isporučen ${fmtDate(z.datum)}` : "gotovo"}</td>
+              <td style={{ fontSize: 12 }}>{tkoZapisa(z)}{z.operaterIme && z.upisao && z.operaterIme !== z.upisao ? <span style={{ color: "var(--ink-faint)" }}> (prijava: {z.upisao})</span> : null}</td>
+              <td style={{ fontSize: 11 }}>{{ sken: "skener", qr: "mobitel", rucno: "ručno" }[z.izvor] || z.izvor}</td>
+              <td>{smije(z) && <Btn variant="ghost" size="sm" onClick={() => ponisti(z)}>Poništi</Btn>}</td>
+            </tr>
+          );
+        })}</tbody>
+      </table>
+    </div>
+  );
+}
+
+// Naljepnica skenirana mobitelom (?dio=…): prikaz dijela i evidencija gotovosti uz odabir operatera. Bez prijave nema upisa.
+function DioQrModal({ kod, db, showToast, onClose }) {
+  const k = procitajKodDijela(kod);
+  const projekt = k ? (db.projekti || []).find((p) => p.id === k.projektId) : null;
+  const pb = projekt ? (projekt.proizvodniBrojevi || []).find((x) => x.id === k.pbId) : null;
+  const { zapisi, prava, ucitano, greska, ucitaj } = useDijeloviKupaonica(projekt && pb ? [projekt.id] : []);
+  const [operaterId, setOperaterId] = useState(() => { try { return localStorage.getItem(KLJUC_OPERATERA) || ""; } catch { return ""; } });
+  const [radi, setRadi] = useState(false);
+  const zahtjev = useRef(uid("qr"));
+  if (!k || !projekt || !pb) return <Modal title="Naljepnica kupaonice" onClose={onClose} footer={<Btn onClick={onClose}>Zatvori</Btn>}><div style={{ fontSize: 13 }}>Naljepnica nije prepoznata ili proizvodni broj više ne postoji u projektu.</div></Modal>;
+  const dio = dijeloviPB(projekt, pb).find((d) => d.dio === k.dio);
+  const s = stanjeDijelova(projekt, pb, zapisi);
+  const zapis = zapisi.find((z) => z.pbId === pb.id && z.dio === k.dio && z.vrsta === "gotovo") || null;
+  const operateri = operateriSavijanja(db);
+  const evidentiraj = async () => {
+    if (!operaterId) { showToast("Odaberite tko je izradio dio."); return; }
+    setRadi(true);
+    try {
+      try { localStorage.setItem(KLJUC_OPERATERA, operaterId); } catch { /* bez pamćenja */ }
+      const r = await posaljiDijelove([{ zahtjevId: zahtjev.current, projektId: projekt.id, pbId: pb.id, dio: k.dio, vrsta: "gotovo", operaterId, izvor: "qr" }]);
+      zahtjev.current = uid("qr");
+      showToast(r.vec?.length ? `Već evidentirano: ${tkoZapisa(r.vec[0])}, ${vrijemeKratko(r.vec[0].upisano)}` : "Evidentirano.");
+      ucitaj();
+    } catch (e) { showToast(e.message, 7000); } finally { setRadi(false); }
+  };
+  return (
+    <Modal title={`${oznakaBO(projekt, pb) || `PB ${pb.broj}`} — ${projekt.sifra}`} onClose={onClose} footer={<Btn onClick={onClose}>Zatvori</Btn>}>
+      <div style={{ fontSize: 24, fontWeight: 700 }}>{[dio?.tip, nazivDijela(k.dio)].filter(Boolean).join(", ")}</div>
+      <div style={{ fontSize: 13, color: "var(--ink-soft)", marginBottom: 12 }}>{projekt.naziv} · PB {pb.broj}{s.stranicaUkupno ? ` · stranice ${s.stranicaGotovo}/${s.stranicaUkupno}` : ""}{s.pod ? " · pod gotov" : ""}</div>
+      {!dio ? <div style={{ fontSize: 13, color: "var(--rust)" }}>Ovaj dio više ne postoji za taj proizvodni broj (promijenjen tip ili broj stranica) — ispišite novu naljepnicu.</div>
+        : !ucitano ? <div style={{ fontSize: 13, color: "var(--ink-soft)" }}>Učitavanje…</div>
+        : greska ? <div style={{ fontSize: 13, color: "var(--rust)" }}>{greska}</div>
+        : zapis ? <div className="card" style={{ padding: 12, background: "var(--surface-alt)", fontSize: 15 }}><CheckCircle2 size={16} color="var(--green)" style={{ verticalAlign: "-3px" }} /> Gotovo — <strong>{tkoZapisa(zapis)}</strong>, {vrijemeKratko(zapis.upisano)}</div>
+        : !prava?.evidentira ? <div style={{ fontSize: 13, color: "var(--ink-soft)" }}>Još nije evidentirano. Vaša pozicija ne evidentira gotovost (treba Savijanje profila ili Isporuke kupaonica s izmjenama).</div>
+        : (
+          <div>
+            <Field label="Tko je izradio"><select className="select" style={{ fontSize: 18, height: 48 }} value={operaterId} onChange={(e) => setOperaterId(e.target.value)}><option value="">— odaberite —</option>{operateri.map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}</select></Field>
+            <Btn variant="primary" icon={CheckCircle2} disabled={radi} style={{ width: "100%", justifyContent: "center", fontSize: 20, padding: 14, marginTop: 8 }} onClick={evidentiraj}>{radi ? "Spremam…" : "Evidentiraj gotovo"}</Btn>
+          </div>
+        )}
+    </Modal>
+  );
+}
+
+// Stanica sa skenerom (računalo uz prešu): operater skenira svoju karticu, zatim QR listu savijanja (upis komada, Enter sprema) ili naljepnicu
+// dijela kupaonice (odmah evidentira gotovo). Ručni skener tipka kao američka tipkovnica — znakovi se čitaju iz fizičkih tipaka (kupaonicaDijelovi.js),
+// a tipkanje skenera ne završava u poljima za unos (početak koda je slovo; znamenke i Enter ostaju čovjeku dok skener ne počne).
+function SkenerStanica({ db, showToast, onClose }) {
+  const [operaterSt, setOperaterSt] = useState(procitajOperateraStanice); // { id, ime, dan }
+  const operaterId = operaterSt?.id || "";
+  const nespremljeno = useRef(false); // u otvorenom unosu savijanja upisani su komadi koji još nisu spremljeni
+  const [poruka, setPoruka] = useState({ vrsta: "info", naslov: "Skenirajte svoju karticu operatera", detalj: "Zatim skenirajte profil s QR liste savijanja ili naljepnicu stranice / poda / krova." });
+  const [savKod, setSavKod] = useState(null); // { kod, n } — otvoren unos savijanja
+  const [povijest, setPovijest] = useState([]); // zapisi dijelova s ove stanice (za poništenje)
+  const [zadnjiTekst, setZadnjiTekst] = useState("");
+  const buf = useRef({ tekst: "", zadnje: 0, aktivno: false });
+  const obradi = useRef(null);
+  obradi.current = async (tekst) => {
+    const r = prepoznajSken(tekst);
+    if (!r) return;
+    setZadnjiTekst(r.vrsta === "operater" ? "kartica operatera" : tekst); // kod kartice (kiosk kod) se ne prikazuje
+    if (r.vrsta === "operater") {
+      // kiosk kodove preglednik stanice ne vidi (samo uz pravo mijenjanja zaposlenika) — karticu prepoznaje poslužitelj
+      try {
+        const z = await potrosniApi("POST", "/api/kupaonice/operater", { kod: r.kod });
+        const o = { id: z.id, ime: `${z.ime} ${z.prezime}`.trim(), dan: danasMjesno() };
+        try { localStorage.setItem(KLJUC_OPERATERA_STANICE, JSON.stringify(o)); } catch { /* bez pamćenja */ }
+        setOperaterSt(o);
+        setPoruka({ vrsta: "ok", naslov: `Operater: ${o.ime}`, detalj: "Sada skenirajte profil ili naljepnicu dijela." });
+      } catch (e) { setPoruka({ vrsta: "greska", naslov: "Kartica nije prepoznata", detalj: e.message }); }
+      return;
+    }
+    if (r.vrsta === "maticni") { setPoruka({ vrsta: "greska", naslov: "To je naljepnica materijala", detalj: "Matični broj se ovdje ne evidentira." }); return; }
+    if (r.vrsta === "nepoznato") { setPoruka({ vrsta: "greska", naslov: "Kod nije prepoznat", detalj: `Pročitano: ${r.tekst.slice(0, 90)} — ako su znakovi krivi, skener treba biti na američkoj tipkovnici s Enterom na kraju.` }); return; }
+    const op = procitajOperateraStanice();
+    if (!op) { setOperaterSt(null); setPoruka({ vrsta: "greska", naslov: "Najprije skenirajte svoju karticu operatera", detalj: "Bez kartice se ne zna tko je radio." }); return; }
+    const opId = op.id;
+    if (nespremljeno.current) { setPoruka({ vrsta: "greska", naslov: "Upisani komadi nisu spremljeni", detalj: "Pritisnite Enter (ili obrišite broj) u otvorenom unosu savijanja, pa skenirajte ponovno." }); return; }
+    if (r.vrsta === "savijanje") { setSavKod({ kod: r.kod, n: Date.now() }); setPoruka({ vrsta: "info", naslov: "Savijanje — upišite broj komada i pritisnite Enter", detalj: `Operater: ${op.ime}` }); return; }
+    if (r.vrsta === "dio") {
+      setSavKod(null);
+      const projekt = (db.projekti || []).find((p) => p.id === r.projektId);
+      const pb = projekt ? (projekt.proizvodniBrojevi || []).find((x) => x.id === r.pbId) : null;
+      const opis = opisDijela(projekt, pb, r.dio);
+      setPoruka({ vrsta: "info", naslov: opis, detalj: "Spremam…" });
+      try {
+        const odg = await posaljiDijelove([{ zahtjevId: uid("sk"), projektId: r.projektId, pbId: r.pbId, dio: r.dio, vrsta: "gotovo", operaterId: opId, izvor: "sken" }]);
+        if (odg.vec?.length) { setPoruka({ vrsta: "upozorenje", naslov: `Već evidentirano: ${opis}`, detalj: `${tkoZapisa(odg.vec[0])} · ${vrijemeKratko(odg.vec[0].upisano)}` }); return; }
+        const spremno = (odg.promjene || []).filter((c) => c.isporuceno).map((c) => (c.grupa === "stavkePod" ? "pod je spreman za otpremu" : "komplet stranica je spreman za otpremu"));
+        setPoruka({ vrsta: "ok", naslov: `✓ ${opis} — gotovo`, detalj: [op.ime, ...spremno].join(" · ") });
+        if (odg.upisani?.[0]) setPovijest((p) => [{ ...odg.upisani[0], opis }, ...p].slice(0, 40));
+      } catch (e) { setPoruka({ vrsta: "greska", naslov: `Nije spremljeno: ${opis}`, detalj: e.message }); }
+    }
+  };
+  useEffect(() => {
+    const naTipku = (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey || /^(Shift|Caps)/.test(e.code)) return;
+      const b = buf.current;
+      const sada = performance.now();
+      if (b.aktivno && sada - b.zadnje > 400) { b.aktivno = false; b.tekst = ""; }
+      if (e.code === "Enter" || e.code === "NumpadEnter") {
+        if (b.aktivno) { e.preventDefault(); e.stopPropagation(); const t = b.tekst; b.aktivno = false; b.tekst = ""; obradi.current(t); }
+        return;
+      }
+      if (!b.aktivno && jeTipkaZaBroj(e.code)) return;
+      const z = znakIzTipke(e.code, e.shiftKey);
+      if (!z) return;
+      e.preventDefault(); e.stopPropagation();
+      b.aktivno = true; b.tekst += z; b.zadnje = sada;
+    };
+    window.addEventListener("keydown", naTipku, true);
+    return () => window.removeEventListener("keydown", naTipku, true);
+  }, []);
+  const kraj = () => { try { localStorage.removeItem(KLJUC_OPERATERA_STANICE); } catch { /* */ } setOperaterSt(null); setPoruka({ vrsta: "info", naslov: "Skenirajte svoju karticu operatera", detalj: "" }); };
+  const ponisti = async (z) => {
+    try { await ponistiDio(z.id); setPovijest((p) => p.map((x) => (x.id === z.id ? { ...x, ponisteno: true } : x))); setPoruka({ vrsta: "upozorenje", naslov: `Poništeno: ${z.opis}`, detalj: "" }); } catch (e) { showToast(e.message, 7000); }
+  };
+  const boje = { ok: ["var(--green)", "rgba(46,125,50,0.10)"], greska: ["var(--rust)", "rgba(183,65,14,0.10)"], upozorenje: ["var(--warning)", "var(--warning-soft)"], info: ["var(--ink)", "var(--surface-alt)"] }[poruka.vrsta] || ["var(--ink)", "var(--surface-alt)"];
+  return (
+    <>
+      <div style={{ position: "fixed", inset: 0, zIndex: 45, background: "var(--bg, var(--surface))", overflowY: "auto", padding: "20px 24px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, gap: 12 }}>
+          <strong className="f-display" style={{ fontSize: 18 }}><ScanLine size={18} style={{ verticalAlign: "-3px" }} /> Stanica sa skenerom</strong>
+          <Btn onClick={onClose}>Zatvori</Btn>
+        </div>
+        <div className="card" style={{ padding: 18, marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>Operater</div>
+            <div style={{ fontSize: 32, fontWeight: 700, color: operaterSt ? "var(--ink)" : "var(--rust)" }}>{operaterSt ? operaterSt.ime : "Skenirajte karticu"}</div>
+          </div>
+          {operaterSt && <Btn variant="ghost" onClick={kraj}>Kraj smjene</Btn>}
+        </div>
+        <div className="card" style={{ padding: 20, marginBottom: 14, borderColor: boje[0], background: boje[1] }}>
+          <div style={{ fontSize: 28, fontWeight: 700, color: boje[0] }}>{poruka.naslov}</div>
+          {poruka.detalj && <div style={{ fontSize: 16, marginTop: 6 }}>{poruka.detalj}</div>}
+        </div>
+        {povijest.length > 0 && (
+          <div className="card" style={{ padding: 12, marginBottom: 14 }}>
+            <div className="label" style={{ marginBottom: 6 }}>Evidentirano na ovoj stanici</div>
+            <table className="erp-table"><tbody>{povijest.map((z) => (
+              <tr key={z.id} style={{ opacity: z.ponisteno ? 0.5 : 1 }}>
+                <td className="f-mono" style={{ width: 110 }}>{vrijemeKratko(z.upisano)}</td>
+                <td style={{ textDecoration: z.ponisteno ? "line-through" : undefined }}>{z.opis}</td>
+                <td>{z.operaterIme}</td>
+                <td style={{ width: 110 }}>{!z.ponisteno && Date.now() - Date.parse(z.upisano) < 30 * 60000 && <Btn variant="ghost" size="sm" icon={RotateCcw} onClick={() => ponisti(z)}>Poništi</Btn>}</td>
+              </tr>
+            ))}</tbody></table>
+          </div>
+        )}
+        <div style={{ fontSize: 12, color: "var(--ink-soft)", lineHeight: 1.5 }}>
+          Redoslijed: kartica operatera → profil s QR liste (upišite komade, Enter sprema) ili naljepnica dijela kupaonice (sprema se odmah). Operater vrijedi do kraja dana ili do sljedeće kartice. Krivo skenirano poništite unutar 30 minuta.
+          {zadnjiTekst && <div style={{ marginTop: 6 }}>Zadnje pročitano: <span className="f-mono">{zadnjiTekst.slice(0, 120)}</span></div>}
+        </div>
+      </div>
+      {savKod && <SavijanjeQrModal key={savKod.n} kod={savKod.kod} db={db} showToast={showToast} operaterId={operaterId} onUnos={(v) => { nespremljeno.current = v; }} onClose={() => { nespremljeno.current = false; setSavKod(null); }} />}
+    </>
+  );
+}
+
 const PRIKAZ_ISPORUKA_KLJUC = "erp_isporuke_kupaonica_prikaz";
 function IsporukeKupaonicaView({ db, patchProjekt, mozeMijenjati = true, showToast = () => {}, refetchKljuc }) {
   const [prikaz, setPrikaz] = useState(() => { try { return localStorage.getItem(PRIKAZ_ISPORUKA_KLJUC) || "neotpremljene"; } catch { return "neotpremljene"; } });
   const promijeniPrikaz = (v) => { setPrikaz(v); try { localStorage.setItem(PRIKAZ_ISPORUKA_KLJUC, v); } catch { /* preglednik ne da spremiti — vrijedi do osvježavanja */ } };
+  const dijeloviKup = useDijeloviKupaonica(db.projekti.filter((p) => p.koristiNormativ && (p.proizvodniBrojevi || []).length && p.status !== "Arhiviran").map((p) => p.id));
   const sviRedovi = [];
   const redovi = sviRedovi;
   db.projekti.forEach((p) => {
@@ -13454,11 +13784,12 @@ function IsporukeKupaonicaView({ db, patchProjekt, mozeMijenjati = true, showToa
                   <td>{projekt.sifra} — {projekt.naziv}</td>
                   <td className="f-mono" style={{ fontWeight: 600 }}>{pbBroj || "—"}</td>
                   <td>{stavka?.oznaka || "(bez oznake)"}</td>
-                  <td>{i.grupa === "stavkePod" ? "Pod" : "Stranica"}</td>
+                  <td>{i.grupa === "stavkePod" ? "Pod" : "Stranica"}{(() => { const pb = (projekt.proizvodniBrojevi || []).find((x) => x.id === i.proizvodniBrojId); if (!pb) return null; const st = stanjeDijelova(projekt, pb, dijeloviKup.zapisi); return i.grupa === "stavkePod" ? null : st.stranicaGotovo > 0 || st.krovGotov || st.krovIsporucen ? <div style={{ fontSize: 10.5, color: "var(--ink-soft)" }}>MK {st.stranicaGotovo}/{st.stranicaUkupno}{st.krovIsporucen ? " · krov isporučen" : st.krovGotov ? " · krov gotov" : ""}</div> : null; })()}</td>
                   <td className="f-mono">{i.komada}</td>
                   <td>{fmtDate(i.datum) || "—"}</td>
                   <td>
                     <input type="checkbox" checked={!!i.isporuceno || zatvoreno} disabled={!!i.uOtpremniciId || zatvoreno || !mozeMijenjati} title={otpremnica ? `Uključeno u otpremnicu ${otpremnica.broj} — status se mijenja preko te otpremnice` : zatvoreno ? "Zatvoreno bez otpremnice — vraća se u rasporedu isporuka u detaljima projekta" : ""} onChange={(e) => azurirajIsporuku(projekt.id, i.id, { isporuceno: e.target.checked })} />
+                    <PecatSpremno r={i} />
                   </td>
                   <td style={{ fontSize: 11 }}>
                     {otpremnica ? <span style={{ color: "var(--ink-soft)" }}>U otpremnici {otpremnica.broj}</span>
@@ -15745,8 +16076,9 @@ function PracenjeIzradeKartica({ projekt, db, showToast }) {
 }
 
 // Obrazac jednog zapisa (savijeno / škart / početno / korekcija) — u povijesti profila i na QR unosu.
-function ZapisSavijanjaObrazac({ projektId, profil, komadi, pocetniKomad = "", db, showToast, onSpremljeno, veliko = false, vrste = ["savijeno", "skart_savijanja"] }) {
-  const [operaterId, setOperaterId] = useState(() => { try { return localStorage.getItem(KLJUC_OPERATERA) || ""; } catch { return ""; } });
+function ZapisSavijanjaObrazac({ projektId, profil, komadi, pocetniKomad = "", db, showToast, onSpremljeno, veliko = false, vrste = ["savijeno", "skart_savijanja"], operaterIzvana = "", onUnos }) {
+  const [operaterId, setOperaterId] = useState(() => { if (operaterIzvana) return operaterIzvana; try { return localStorage.getItem(KLJUC_OPERATERA) || ""; } catch { return ""; } });
+  useEffect(() => { if (operaterIzvana) setOperaterId(operaterIzvana); }, [operaterIzvana]); // stanica sa skenerom: operater s kartice
   const imaKomade = komadi.some((k) => k);
   const [komad, setKomad] = useState(() => (komadi.includes(pocetniKomad) ? pocetniKomad : komadi.length === 1 ? komadi[0] : ""));
   const krivKomadSQr = !!pocetniKomad && !komadi.includes(pocetniKomad);
@@ -15757,6 +16089,8 @@ function ZapisSavijanjaObrazac({ projektId, profil, komadi, pocetniKomad = "", d
   const [radi, setRadi] = useState(false);
   const zahtjev = useRef(uid("zs"));
   const operateri = operateriSavijanja(db);
+  useEffect(() => { onUnos?.(kolicina !== "" || skart !== ""); }, [kolicina, skart]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onUnos?.(false), []); // eslint-disable-line react-hooks/exhaustive-deps
   const spremi = async () => {
     const n = Number(kolicina), s = Number(skart || 0);
     if (!operaterId && vrsta === "savijeno") { showToast("Odaberite operatera."); return; }
@@ -15764,7 +16098,7 @@ function ZapisSavijanjaObrazac({ projektId, profil, komadi, pocetniKomad = "", d
     if (!Number.isInteger(s) || s < 0) { showToast("Škart mora biti cijeli broj."); return; }
     if (imaKomade && !komad) { showToast("Odaberite komad profila (L1, L2…)."); return; }
     setRadi(true);
-    try { localStorage.setItem(KLJUC_OPERATERA, operaterId); } catch { /* bez pamćenja */ }
+    if (!operaterIzvana) { try { localStorage.setItem(KLJUC_OPERATERA, operaterId); } catch { /* bez pamćenja */ } }
     const osnova = { projektId, kljuc: profil.kljuc, komad, operaterId, datumRada: datum, izvor: veliko ? "qr" : "rucno" };
     const zapisi = [{ ...osnova, zahtjevId: zahtjev.current, vrsta, kolicina: n }];
     if (s > 0 && vrsta === "savijeno") zapisi.push({ ...osnova, zahtjevId: `${zahtjev.current}-s`, vrsta: "skart_savijanja", kolicina: s });
@@ -15782,7 +16116,7 @@ function ZapisSavijanjaObrazac({ projektId, profil, komadi, pocetniKomad = "", d
     <div>
       <div style={{ display: "grid", gridTemplateColumns: veliko ? "1fr" : "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
         <Field label="Operater">
-          <select className="select" style={vel} value={operaterId} onChange={(e) => setOperaterId(e.target.value)}>
+          <select className="select" style={vel} value={operaterId} disabled={!!operaterIzvana} title={operaterIzvana ? "Operater s kartice (stanica sa skenerom)" : undefined} onChange={(e) => setOperaterId(e.target.value)}>
             <option value="">— odaberite —</option>
             {operateri.map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
           </select>
@@ -15794,7 +16128,7 @@ function ZapisSavijanjaObrazac({ projektId, profil, komadi, pocetniKomad = "", d
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{komadi.map((k) => <Btn key={k} variant={komad === k ? "primary" : "ghost"} style={veliko ? { fontSize: 18, padding: "10px 18px" } : undefined} onClick={() => setKomad(k)}>{k}</Btn>)}</div>
           </Field>
         )}
-        <Field label={vrsta === "korekcija" ? "Količina (+/−)" : "Savinuto komada"}><input className="input f-mono" style={vel} type="number" inputMode="numeric" step="1" value={kolicina} onChange={(e) => setKolicina(e.target.value)} autoFocus={veliko} /></Field>
+        <Field label={vrsta === "korekcija" ? "Količina (+/−)" : "Savinuto komada"}><input className="input f-mono" style={vel} type="number" inputMode="numeric" step="1" value={kolicina} onChange={(e) => setKolicina(e.target.value)} autoFocus={veliko} onKeyDown={veliko ? (e) => { if (e.key === "Enter" && !radi) { e.preventDefault(); spremi(); } } : undefined} /></Field>
         {vrsta === "savijeno" && <Field label="Škart (nije obavezno)"><input className="input f-mono" style={vel} type="number" inputMode="numeric" min="0" step="1" value={skart} onChange={(e) => setSkart(e.target.value)} /></Field>}
         <Field label="Datum rada">
           <div style={{ display: "flex", gap: 6 }}>
@@ -15911,7 +16245,7 @@ function PracenjeQrListaModal({ projekt, izr, verzija, onClose }) {
 }
 
 // Unos savijanja nakon skeniranja QR koda (?sav=…): velike tipke za tablet kod preše; operater se pamti na uređaju.
-function SavijanjeQrModal({ kod, db, showToast, onClose }) {
+function SavijanjeQrModal({ kod, db, showToast, onClose, operaterId = "", onUnos }) {
   const k = procitajKodSavijanja(kod);
   const projekt = k ? (db.projekti || []).find((x) => x.id === k.projektId) : null;
   const { podaci: p, greska, ucitaj } = usePracenjeProjekta(projekt?.id || "");
@@ -15934,7 +16268,7 @@ function SavijanjeQrModal({ kod, db, showToast, onClose }) {
         <div className="card" style={{ padding: 8 }}><div style={{ fontSize: 11, color: "var(--ink-soft)" }}>Savijeno{k.komad ? ` ${k.komad}` : ""}</div><div className="f-mono" style={{ fontSize: 22, fontWeight: 700 }}>{k.komad ? s?.komadi?.[k.komad] || 0 : s?.savijeno || 0}</div></div>
         <div className="card" style={{ padding: 8 }}><div style={{ fontSize: 11, color: "var(--ink-soft)" }}>Rezanje</div><div style={{ fontSize: 13, fontWeight: 600, color: STATUS_REZANJA[r?.status || "nema"][1], marginTop: 4 }}>{STATUS_REZANJA[r?.status || "nema"][0]}</div></div>
       </div>
-      {p.prava?.savijanje ? <ZapisSavijanjaObrazac projektId={projekt.id} profil={profil} komadi={komadiProfila(r)} pocetniKomad={k.komad} db={db} showToast={showToast} onSpremljeno={ucitaj} veliko /> : <div style={{ fontSize: 13, color: "var(--rust)" }}>Vaša pozicija ne upisuje savijanje (Proizvodnja → Savijanje profila).</div>}
+      {p.prava?.savijanje ? <ZapisSavijanjaObrazac projektId={projekt.id} profil={profil} komadi={komadiProfila(r)} pocetniKomad={k.komad} db={db} showToast={showToast} onSpremljeno={ucitaj} veliko operaterIzvana={operaterId} onUnos={onUnos} /> : <div style={{ fontSize: 13, color: "var(--rust)" }}>Vaša pozicija ne upisuje savijanje (Proizvodnja → Savijanje profila).</div>}
       <div className="label" style={{ margin: "14px 0 6px" }}>Zadnji zapisi</div>
       <ZapisiProfila zapisi={zapisi} db={db} showToast={showToast} onPromjena={ucitaj} profilNaziv={profil.naziv} />
     </Modal>
@@ -15949,6 +16283,7 @@ function SavijanjeProfilaStranica({ db, showToast }) {
   const setProjektId = (id) => { if (redovi.some((r) => r.oznaka.trim() || r.kolicina) && !window.confirm("Promjena projekta briše neupisane retke. Nastaviti?")) return; setProjektIdSirovo(id); setRedovi([prazanRed()]); };
   const projekt = projekti.find((x) => x.id === projektId);
   const { podaci: p, ucitaj } = usePracenjeProjekta(projektId);
+  const [stanica, setStanica] = useState(false);
   const izr = useMemo(() => (p && projekt ? izracunPracenja(p, projekt, db.praznici) : null), [p, projekt, db.praznici]);
   const [datum, setDatum] = useState(danasMjesno());
   const prazanRed = () => ({ id: uid("dr"), oznaka: "", kljuc: "", komad: "", kolicina: "", operaterId: (() => { try { return localStorage.getItem(KLJUC_OPERATERA) || ""; } catch { return ""; } })(), napomena: "" });
@@ -15996,6 +16331,8 @@ function SavijanjeProfilaStranica({ db, showToast }) {
       <div className="card" style={{ padding: 14, marginBottom: 14 }}>
         <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 10 }}>
           <Field label="Datum rada"><input className="input" type="date" value={datum} onChange={(e) => setDatum(e.target.value)} /></Field>
+          <Btn icon={ScanLine} onClick={() => setStanica(true)} title="Cijeli zaslon za računalo uz prešu: kartica operatera, QR lista savijanja i naljepnice dijelova kupaonica">Stanica sa skenerom</Btn>
+          {stanica && <SkenerStanica db={db} showToast={showToast} onClose={() => { setStanica(false); ucitaj(); }} />}
           <Field label="Projekt (kupaonice)"><select className="select" value={projektId} onChange={(e) => setProjektId(e.target.value)}>{projekti.map((x) => <option key={x.id} value={x.id}>{x.sifra} — {x.naziv}</option>)}</select></Field>
           <div style={{ fontSize: 12, color: "var(--ink-soft)", paddingBottom: 8 }}>{!p ? "Učitavanje…" : !izr ? "Projekt nema popis profila (SheetMetal Excel)." : `${profili.length} profila · upišite oznaku kao na profilu (npr. 99-8, 99-008-L1 ili naziv profila)`}</div>
         </div>
@@ -16243,6 +16580,10 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
   const koristiNormativ = !!projekt.koristiNormativ;
   const izracunNorm = useMemo(() => izracunTipskogProjekta({ stavkePod, stavkeKomplet }, normativProjekta(db, projekt)), [stavkePod, stavkeKomplet, db.normativi, projekt.id]);
   const patchProjekt = (patch) => patchProjektAsync(projekt.id, patch);
+  const dijeloviKup = useDijeloviKupaonica(projekt.koristiNormativ ? [projekt.id] : []);
+  const [naljepniceOtvoreno, setNaljepniceOtvoreno] = useState(false);
+  const [krovOtvoreno, setKrovOtvoreno] = useState(false);
+  const [evidencijaOtvorena, setEvidencijaOtvorena] = useState(false);
   const dodajStavku = (grupa) => patchProjekt({ [grupa]: [...(projekt[grupa] || []), { id: uid("stv"), oznaka: "", masaJed: 0, komada: 0 }] });
   const azurirajStavku = (grupa, id, patch) => patchProjekt({ [grupa]: (projekt[grupa] || []).map((s) => (s.id === id ? { ...s, ...patch } : s)) });
   // proizvodni brojevi koji su koristili obrisani tip ostaju, ali bez tog tipa (u tablici se on ponovno odabere)
@@ -16651,10 +16992,13 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
                 <Btn size="sm" variant="ghost" disabled={pbOdabrani.length === 0} onClick={postaviGrupniDatumPB}>Postavi datum</Btn>
                 <span style={{ color: "var(--ink-faint)" }}>·</span>
                 <Btn size="sm" variant="ghost" icon={Trash2} disabled={pbOdabrani.length === 0} onClick={obrisiOznacenePB}>Obriši označene{pbOdabrani.length > 0 ? ` (${pbOdabrani.length})` : ""}</Btn>
+                <span style={{ color: "var(--ink-faint)" }}>·</span>
+                <Btn size="sm" variant="ghost" icon={QrCode} onClick={() => setNaljepniceOtvoreno(true)}>Naljepnice (QR)</Btn>
+                <Btn size="sm" variant="ghost" disabled={pbOdabrani.length === 0 || !dijeloviKup.prava?.uredjuje} title={dijeloviKup.prava?.uredjuje ? "Krov označenih kupaonica isporučen (bez otpremnice)" : "Bilježi tko mijenja Isporuke kupaonica"} onClick={() => setKrovOtvoreno(true)}>Krov isporučen{pbOdabrani.length > 0 ? ` (${pbOdabrani.length})` : ""}</Btn>
               </div>
               <div style={{ overflowX: "auto" }}>
-                <table className="erp-table" style={{ minWidth: 1060 }}>
-                  <thead><tr><th style={{ width: 28 }} /><th style={{ width: 110 }}>Proizvodni broj</th><th style={{ minWidth: 200 }}>Pod</th><th style={{ minWidth: 200 }}>Stranica</th><th style={{ width: 140 }}>Datum isporuke</th><th style={{ width: 70, textAlign: "center" }}>Pod isporučen</th><th style={{ width: 80, textAlign: "center" }}>Stranica isporučena</th><th style={{ width: 120 }} /><th style={{ width: 36 }} /><th style={{ width: 36 }} /></tr></thead>
+                <table className="erp-table" style={{ minWidth: 1200 }}>
+                  <thead><tr><th style={{ width: 28 }} /><th style={{ width: 110 }}>Proizvodni broj</th><th style={{ minWidth: 200 }}>Pod</th><th style={{ minWidth: 200 }}>Stranica</th><th style={{ width: 140 }}>Datum isporuke</th><th style={{ width: 90, textAlign: "center" }}>Pod isporučen</th><th style={{ width: 100, textAlign: "center" }}>Stranica isporučena</th><th style={{ width: 120 }}>Skenirano</th><th style={{ width: 120 }} /><th style={{ width: 36 }} /><th style={{ width: 36 }} /></tr></thead>
                   <tbody>
                     {[...proizvodniBrojevi].sort((a, b) => (datumPB(isporuke, a.id) || "9999").localeCompare(datumPB(isporuke, b.id) || "9999") || usporediPrirodno(a.broj, b.broj)).map((pb) => {
                       const retci = retciPB(isporuke, pb.id);
@@ -16676,8 +17020,9 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
                           <td>{izbornik(GRUPA_POD, stavkePod, pb.podId)}</td>
                           <td>{izbornik(GRUPA_STRANICA, stavkeKomplet, pb.stranicaId)}</td>
                           <td><input className="input" type="date" disabled={zakljucan(retci.pod) && zakljucan(retci.stranica)} value={datum} onChange={(e) => patchProjekt(pbPostaviDatum(projekt, [pb.id], e.target.value))} /></td>
-                          <td style={{ textAlign: "center" }}><input type="checkbox" disabled={!retci.pod || zakljucan(retci.pod)} checked={!!retci.pod?.isporuceno} title={zakljucan(retci.pod) ? "Uključeno u otpremnicu — status se mijenja preko te otpremnice" : ""} onChange={(e) => patchProjekt(pbPostaviIsporuceno(projekt, pb.id, GRUPA_POD, e.target.checked))} /></td>
-                          <td style={{ textAlign: "center" }}><input type="checkbox" disabled={!retci.stranica || zakljucan(retci.stranica)} checked={!!retci.stranica?.isporuceno} title={zakljucan(retci.stranica) ? "Uključeno u otpremnicu — status se mijenja preko te otpremnice" : ""} onChange={(e) => patchProjekt(pbPostaviIsporuceno(projekt, pb.id, GRUPA_STRANICA, e.target.checked))} /></td>
+                          <td style={{ textAlign: "center" }}><input type="checkbox" disabled={!retci.pod || zakljucan(retci.pod)} checked={!!retci.pod?.isporuceno} title={zakljucan(retci.pod) ? "Uključeno u otpremnicu — status se mijenja preko te otpremnice" : ""} onChange={(e) => patchProjekt(pbPostaviIsporuceno(projekt, pb.id, GRUPA_POD, e.target.checked))} /><PecatSpremno r={retci.pod} /></td>
+                          <td style={{ textAlign: "center" }}><input type="checkbox" disabled={!retci.stranica || zakljucan(retci.stranica)} checked={!!retci.stranica?.isporuceno} title={zakljucan(retci.stranica) ? "Uključeno u otpremnicu — status se mijenja preko te otpremnice" : ""} onChange={(e) => patchProjekt(pbPostaviIsporuceno(projekt, pb.id, GRUPA_STRANICA, e.target.checked))} /><PecatSpremno r={retci.stranica} /></td>
+                          <td style={{ fontSize: 11 }}><DijeloviPBSazetak projekt={projekt} pb={pb} zapisi={dijeloviKup.zapisi} /></td>
                           <td style={{ fontSize: 11 }}>{otpremniceBr.length > 0 ? <span style={{ color: "var(--ink-soft)" }}>U otpremnici {otpremniceBr.join(", ")}</span> : kasni ? <span style={{ color: "var(--rust)", fontWeight: 600 }}>Kasni</span> : null}{zatvorene.length > 0 && <div style={{ color: "var(--ink-soft)" }}>{zatvorene.find((r) => r.zatvorenoNapomena)?.zatvorenoNapomena || "Zatvoreno bez otpremnice"} <button className="btn btn-ghost" style={{ padding: "0 4px", fontSize: 11 }} title="Vrati komad među one koji idu na otpremnicu" onClick={() => patchProjekt({ isporuke: vratiZatvoreneIsporuke(isporuke, zatvorene.map((r) => r.id)) })}>Vrati</button></div>}</td>
                           <td><button className="btn btn-icon btn-ghost" title="Kopiraj proizvodni broj (isti pod, stranica i datum, novi broj)" onClick={() => { setPbPocetno({ izBroja: pb.broj, podId: pb.podId || "", stranicaId: pb.stranicaId || "", datum }); setPbDodajOtvoren(true); }}><Copy size={14} color="var(--ink-soft)" /></button></td>
                           <td><button className="btn btn-icon btn-ghost" disabled={zakljucan(retci.pod) || zakljucan(retci.stranica)} onClick={() => potvrdiBrisanje(() => primijeniPB(pbObrisi(projekt, pb.id)), `proizvodni broj ${pb.broj}`)}><Trash2 size={14} color={zakljucan(retci.pod) || zakljucan(retci.stranica) ? "var(--ink-faint)" : "var(--rust)"} /></button></td>
@@ -16688,8 +17033,16 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
                 </table>
               </div>
               <div style={{ marginTop: 8, fontSize: 11.5, color: "var(--ink-soft)" }}>
-                Isporučeno: pod {proizvodniBrojevi.filter((pb) => retciPB(isporuke, pb.id).pod?.isporuceno).length}/{proizvodniBrojevi.length} · stranica {proizvodniBrojevi.filter((pb) => retciPB(isporuke, pb.id).stranica?.isporuceno).length}/{proizvodniBrojevi.length}. Označeno „isporučeno“ znači spremno za otpremu — otpremnica se izrađuje iz označenih dijelova.
+                Isporučeno: pod {proizvodniBrojevi.filter((pb) => retciPB(isporuke, pb.id).pod?.isporuceno).length}/{proizvodniBrojevi.length} · stranica {proizvodniBrojevi.filter((pb) => retciPB(isporuke, pb.id).stranica?.isporuceno).length}/{proizvodniBrojevi.length}. Označeno „isporučeno“ znači spremno za otpremu — otpremnica se izrađuje iz označenih dijelova. Skeniranjem naljepnica kvačica se postavlja sama (pod: naljepnica POD; stranica: sve MK naljepnice).
               </div>
+              {dijeloviKup.zapisi.length > 0 && (
+                <div style={{ marginTop: 8 }}>
+                  <Btn variant="ghost" size="sm" onClick={() => setEvidencijaOtvorena((v) => !v)}>{evidencijaOtvorena ? "Sakrij" : "Prikaži"} evidenciju skeniranja ({dijeloviKup.zapisi.length})</Btn>
+                  {evidencijaOtvorena && <EvidencijaDijelova projekt={projekt} zapisi={dijeloviKup.zapisi} prava={dijeloviKup.prava} mojId={mojId} onPromjena={dijeloviKup.ucitaj} showToast={showToast} />}
+                </div>
+              )}
+              {naljepniceOtvoreno && <NaljepniceKupaonicaModal projekt={projekt} odabrani={pbOdabrani} mozeMijenjati={mozeUredjivati || !!dijeloviKup.prava?.uredjuje} nazivTvrtke={db.postavkeTvrtke?.naziv} showToast={showToast} onClose={() => setNaljepniceOtvoreno(false)} />}
+              {krovOtvoreno && <KrovIsporucenModal projekt={projekt} pbIds={pbOdabrani} zapisi={dijeloviKup.zapisi} showToast={showToast} onSpremljeno={dijeloviKup.ucitaj} onClose={() => setKrovOtvoreno(false)} />}
             </>
           )}
         </div>

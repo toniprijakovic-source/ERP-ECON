@@ -12,6 +12,9 @@ const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const { zadrziPlanskeDatume } = require("./kupaonice-plan");
+const { zadrziSpremno } = require("./kupaonice-dijelovi-logika");
+// Pečat kvačice "spremno za otpremu" (kupaonice-dijelovi-logika.js): ime onoga tko sprema i vrijeme poslužitelja.
+const pecatSpremno = async (zaposlenikId) => { const z = ((await ucitajKljuc("zaposlenici")) || []).find((x) => x.id === zaposlenikId); return { vrijeme: new Date().toISOString(), tko: z ? `${z.ime || ""} ${z.prezime || ""}`.trim() : "", tkoId: zaposlenikId || "" }; };
 require("dotenv").config();
 
 const app = express();
@@ -948,6 +951,7 @@ app.put("/api/projekti/:id/patch", autentikacija, async (req, res) => {
   if (!pisivo.has("projekti")) return res.status(403).json({ error: "Vaša pozicija nema ovlaštenje za mijenjanje projekata." });
 
   const patch = req.body.patch && typeof req.body.patch === "object" ? req.body.patch : {};
+  const pecat = await pecatSpremno(req.zaposlenikId); // prije zaključavanja — unutar transakcije ne tražiti drugu vezu iz poola
 
   const client = await pool.connect();
   try {
@@ -958,8 +962,9 @@ app.put("/api/projekti/:id/patch", autentikacija, async (req, res) => {
       await client.query("ROLLBACK");
       return res.status(404).json({ error: "Projekt nije pronađen." });
     }
-    // Datumi isporuke i rok koje je postavio plan proizvodnje kupaonica ne vraćaju se iz prozora učitanog prije plana (kupaonice-plan.js).
-    const rezultat = trenutno.map((p) => (p.id === req.params.id ? zadrziPlanskeDatume(p, { ...p, ...patch }) : p));
+    // Datumi isporuke i rok koje je postavio plan proizvodnje kupaonica ne vraćaju se iz prozora učitanog prije plana (kupaonice-plan.js),
+    // a ni kvačica "spremno za otpremu" koju je u međuvremenu postavilo skeniranje ili netko drugi (kupaonice-dijelovi-logika.js).
+    const rezultat = trenutno.map((p) => (p.id === req.params.id ? zadrziSpremno(p, zadrziPlanskeDatume(p, { ...p, ...patch }), pecat) : p));
 
     await client.query(
       `INSERT INTO app_data (key, value, updated_at) VALUES ('projekti', $1, now())
@@ -1868,6 +1873,7 @@ app.put("/api/projekti/patch", autentikacija, async (req, res) => {
   const pozicija = await ucitajPozicijuZaposlenika(req.zaposlenikId);
   const { pisivo } = izracunajDozvoljeneKljuceve(pozicija);
   if (!pisivo.has("projekti")) return res.status(403).json({ error: "Vaša pozicija nema ovlaštenje za mijenjanje projekata." });
+  const pecat = await pecatSpremno(req.zaposlenikId); // prije zaključavanja (vidi /api/projekti/:id/patch)
 
   const upsert = Array.isArray(req.body.upsert) ? req.body.upsert : [];
   const remove = Array.isArray(req.body.remove) ? req.body.remove : [];
@@ -1882,8 +1888,8 @@ app.put("/api/projekti/patch", autentikacija, async (req, res) => {
     const postojeciIds = new Set(trenutno.map((p) => p.id));
     const rezultat = trenutno
       .filter((p) => !removeSet.has(p.id))
-      .map((p) => (upsertMap.has(p.id) ? zadrziPlanskeDatume(p, upsertMap.get(p.id)) : p));
-    upsert.forEach((p) => { if (!postojeciIds.has(p.id)) rezultat.push(p); });
+      .map((p) => (upsertMap.has(p.id) ? zadrziSpremno(p, zadrziPlanskeDatume(p, upsertMap.get(p.id)), pecat) : p));
+    upsert.forEach((p) => { if (!postojeciIds.has(p.id)) rezultat.push(zadrziSpremno(null, p, pecat)); });
 
     await client.query(
       `INSERT INTO app_data (key, value, updated_at) VALUES ('projekti', $1, now())
@@ -2823,6 +2829,7 @@ const faktureIzvoz = require("./fakture-izvoz").registrirajFaktureIzvoz(app, { p
 // Plan proizvodnje kupaonica (PDF kupca → datumi isporuka) i Typenaufstellung (most ili ručno), vidi kupaonice-plan.js.
 // Praćenje izrade profila kupaonica (SheetMetal Excel, nestovi, kvačice lasera, savijanje) — datoteke prima preko kupaonice-plan.js.
 const pracenje = require("./pracenje").registrirajPracenje(app, { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc });
+const dijeloviKupaonica = require("./kupaonice-dijelovi").registrirajDijeloveKupaonica(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, ucitajKljuc, pravaPracenja: pracenje.prava });
 const planKupaonica = require("./kupaonice-plan").registrirajPlanKupaonica(app, { pool, express, autentikacija, mostAutentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc, primiPracenje: pracenje.primiDatoteku, pravaPracenja: pracenje.prava });
 
 // Zajednički error handler: greške iz ruta (vidi omotač async ruta gore) i neispravan JSON u tijelu zahtjeva vraćaju se kao JSON,
@@ -2849,6 +2856,7 @@ app.listen(PORT, () => {
   montaza.pripremi();
   nesukladnosti.pripremi();
   pracenje.pripremi();
+  dijeloviKupaonica.pripremi();
   pracenje.pokreniZvonce();
   dokumentiZ.pripremi();
   ulazniRacuni.pripremi();

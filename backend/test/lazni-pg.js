@@ -55,6 +55,8 @@ const prKv = [];
 const prZap = [];
 let prBrojac = 0;
 const prVrijeme = () => new Date(Date.now() + ++prBrojac).toISOString();
+// Tablica kupaonice_dijelovi (kupaonice-dijelovi.js): gotovost dijelova kupaonica po naljepnici (pod, stranice, krov).
+const kupDijelovi = [];
 
 const klon = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 async function query(sql, params = []) {
@@ -250,6 +252,18 @@ async function query(sql, params = []) {
   if (/FROM pracenje_zapisi WHERE datum_rada >= \$1 AND datum_rada <= \$2/.test(s)) return odgovor(prZap.filter((x) => x.datum_rada >= params[0] && x.datum_rada <= params[1]).sort((a, b) => b.upisano.localeCompare(a.upisano)).map(klon));
   if (/FROM pracenje_zapisi WHERE id = \$1/.test(s)) return odgovor(prZap.filter((x) => x.id === params[0]).map(klon));
   if (/^\s*UPDATE pracenje_zapisi SET ponisteno/.test(s)) { const x = prZap.find((y) => y.id === params[0] && !y.ponisteno); if (x) Object.assign(x, { ponisteno: new Date().toISOString(), ponistio: params[1] }); return odgovor(x ? [{}] : []); }
+  // Tablica kupaonice_dijelovi (kupaonice-dijelovi.js).
+  if (/^\s*INSERT INTO kupaonice_dijelovi/.test(s)) {
+    const [id, zahtjev_id, projekt_id, pb_id, dio, vrsta, operater_id, upisao, upisao_id, izvor, datum, tekst] = params;
+    if (kupDijelovi.some((x) => x.zahtjev_id === zahtjev_id)) throw new Error("duplicate key value violates unique constraint kupaonice_dijelovi_zahtjev_id_key");
+    if (kupDijelovi.some((x) => !x.ponisteno && x.projekt_id === projekt_id && x.pb_id === pb_id && x.dio === dio && x.vrsta === vrsta)) throw new Error("duplicate key value violates unique constraint idx_kupaonice_dijelovi_aktivni");
+    kupDijelovi.push({ id, zahtjev_id, projekt_id, pb_id, dio, vrsta, operater_id, upisao, upisao_id, izvor, datum, tekst, upisano: prVrijeme(), ponisteno: null, ponistio: "" });
+    return odgovor([{}]);
+  }
+  if (/FROM kupaonice_dijelovi WHERE zahtjev_id = \$1/.test(s)) return odgovor(kupDijelovi.filter((x) => x.zahtjev_id === params[0]).map((x) => ({ id: x.id })));
+  if (/FROM kupaonice_dijelovi WHERE projekt_id = ANY\(\$1\) AND ponisteno IS NULL ORDER BY upisano/.test(s)) return odgovor(kupDijelovi.filter((x) => params[0].includes(x.projekt_id) && !x.ponisteno).sort((a, b) => a.upisano.localeCompare(b.upisano)).map(klon));
+  if (/FROM kupaonice_dijelovi WHERE id = \$1/.test(s)) return odgovor(kupDijelovi.filter((x) => x.id === params[0]).map(klon));
+  if (/^\s*UPDATE kupaonice_dijelovi SET ponisteno/.test(s)) { const x = kupDijelovi.find((y) => y.id === params[0] && !y.ponisteno); if (x) Object.assign(x, { ponisteno: new Date().toISOString(), ponistio: params[1] }); return odgovor(x ? [{}] : []); }
   // Tablica kupaonice_datoteke (kupaonice-plan.js).
   if (/^\s*INSERT INTO kupaonice_datoteke/.test(s)) {
     const [id, vrsta, projekt_id, naziv, hash, izvor, putanja, primio, datum, stanje, poruka, podaci, rezultat] = params;
