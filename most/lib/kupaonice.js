@@ -7,6 +7,8 @@
 //   • narudžba kupca (samo projekti kupca B&O Prelog, oznaka narudzbaIzPdfa iz ERP-a): svaki PDF u podmapi prve razine čiji naziv sadrži
 //     "narud" ("01 Narudžba", "Narudžba", "Narudžbenica"); ERP prepoznaje narudžbenicu, ostalo preskače (backend/kupaonice-narudzba.js).
 //     Ako ERP vrati grešku (npr. normativ bez €/kg), ista datoteka se ponovno šalje nakon 30 min — ERP je tada ponovno obradi.
+//   • praćenje izrade profila (backend/pracenje.js): SheetMetal_Kolicine.xlsx iz "02 Nacrti\Za proizvodnju\Stranice" i nestovi lasera
+//     (.xlsx) iz "02 Nacrti\Laser za limove" — samo te mape, bez podmapa (=OUT=, Stare revizije); datoteka se šalje tek kad se 2 min ne mijenja.
 //   • ista datoteka (veličina + vrijeme izmjene) šalje se jednom; ERP usto prepoznaje isti sadržaj. Greška se ponavlja nakon 30 min.
 //   • JEDINO PISANJE NA Z: (dogovor 10.12.2026.): u korijenu mape termina ostaje samo aktualni plan (najnoviji datum u nazivu — original
 //     kupca, A3 iz ERP-a i ostale izvedenice istog datuma); planske datoteke starijeg datuma premještaju se u "=OUT=". Ništa se ne prepisuje:
@@ -14,6 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { nadjiMapuProjekta } from "./mapa.js";
+import { normIme } from "./dokumenti.js";
 
 export const ZADANA_MAPA_TERMINA = "RN 180 - termini isporuke";
 const MAX_VELICINA = 20 * 1024 * 1024;
@@ -41,6 +44,24 @@ export function datotekePlana(korijeni, mapaTermina = ZADANA_MAPA_TERMINA) {
   return (korijeni || []).flatMap((k) => popis(path.join(k, mapaTermina), jePlan));
 }
 export const datotekeTypena = (mapaProjekta) => popis(mapaProjekta, jeTypen);
+// Podmapa po imenima razina bez obzira na broj ispred ("02 Nacrti" = "Nacrti"), velika slova i dijakritike.
+export function podmapa(mapa, razine) {
+  let tren = mapa;
+  for (const r of razine) {
+    let d;
+    try { d = fs.readdirSync(tren, { withFileTypes: true }).find((x) => x.isDirectory() && normIme(x.name) === normIme(r)); } catch { return null; }
+    if (!d) return null;
+    tren = path.join(tren, d.name);
+  }
+  return tren;
+}
+// "SheetMetal_Kolicine.xlsx", "SheetMetal_Kolicine_199-01.xlsx", "…_rev1.xlsx" — kopije ("(2)", "_STARO", "kopija") se ne šalju
+export const jeSheetMetal = (ime) => /^sheet\s*metal[_\s-]*koli[cč]in[a-zčć]*([_\s-]*\d+-\d+)?([_\s-]*rev\.?\s*\d+)?\.xlsx$/i.test(String(ime).normalize("NFC"));
+export const jeNest = (ime) => /\.xlsx$/i.test(ime) && !/^~\$/.test(ime);
+export const MIRNO_MS = 2 * 60_000;
+const mirna = (sada) => (d) => sada - Date.parse(d.izmijenjena) >= MIRNO_MS;
+export const datotekeSheetMetala = (mapaProjekta, sada = Date.now()) => { const m = podmapa(mapaProjekta, ["Nacrti", "Za proizvodnju", "Stranice"]); return m ? popis(m, jeSheetMetal).filter(mirna(sada)) : []; };
+export const datotekeNestova = (mapaProjekta, sada = Date.now()) => { const m = podmapa(mapaProjekta, ["Nacrti", "Laser za limove"]); return m ? popis(m, jeNest).filter(mirna(sada)) : []; };
 export const jeMapaNarudzbe = (ime) => /narud/i.test(ime) && !/^=OUT=$/i.test(ime);
 export const jePdfNarudzbe = (ime) => /\.pdf$/i.test(ime) && !/^~\$/.test(ime);
 export function datotekeNarudzbi(mapaProjekta) {
@@ -115,7 +136,8 @@ export async function obradiKupaonice(api, posalji, okolina, log = () => {}, { d
   const stanje = citajStanje(datotekaStanja);
   let promjena = false, poslano = 0;
   const salji = async (d, upit, opis) => {
-    if (!novaIliPromijenjena(stanje, d, sada)) return;
+    // datoteka viđena u probnom načinu šalje se kad se probni način isključi
+    if (!novaIliPromijenjena(stanje, d, sada) && !(stanje[d.putanja]?.probno && !okolina.probno)) return;
     if (okolina.probno) {
       if (!stanje[d.putanja]?.probno) log(`[PROBNO] ${opis} ${d.naziv} se ne šalje ERP-u.`);
       stanje[d.putanja] = { velicina: d.velicina, izmijenjena: d.izmijenjena, probno: true };
@@ -149,6 +171,8 @@ export async function obradiKupaonice(api, posalji, okolina, log = () => {}, { d
     try { mapa = nadjiMapuProjekta(okolina.korijen, String(p.sifra || "").trim(), p.mapa || ""); } catch { continue; }
     for (const d of datotekeTypena(mapa)) await salji(d, { vrsta: "typen", projektId: p.id }, `Typenaufstellung ${p.sifra}:`);
     if (p.narudzbaIzPdfa) for (const d of datotekeNarudzbi(mapa)) await salji(d, { vrsta: "narudzba", projektId: p.id }, `Narudžba ${p.sifra}:`);
+    for (const d of datotekeSheetMetala(mapa, sada)) await salji(d, { vrsta: "sheetmetal", projektId: p.id }, `SheetMetal ${p.sifra}:`);
+    for (const d of datotekeNestova(mapa, sada)) await salji(d, { vrsta: "nest", projektId: p.id }, `Nest ${p.sifra}:`);
   }
   if (promjena && datotekaStanja) {
     try { fs.writeFileSync(datotekaStanja, JSON.stringify(stanje, null, 1), "utf8"); } catch (e) { log(`Stanje kupaonica se ne može spremiti: ${e.message}`); }

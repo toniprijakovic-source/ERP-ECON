@@ -143,6 +143,9 @@ const KARTICE_MODULA = {
     // Stvarno utrošeni materijal programa s radnim nalogom projekta ide na projekt izdatnicom (najprije iz već izdanog namjenskog materijala).
     rezanje: { citanje: ["programiRezanja", "katalogProfila", "materijali", "radniNalozi", "zaposlenici", "evidencijaRada", "izdatnice", "maticnaKnjiga", "projekti"], pisanje: ["programiRezanja", "kapacitetiDana", "materijali", "izdatnice"] },
     isporuke: { citanje: ["projekti"], pisanje: ["projekti"] },
+    // Savijanje profila kupaonica (pracenje.js): dnevni unos i QR unos savijanja na tabletu kod preše. Zapisi su u tablici pracenje_zapisi,
+    // a iz app_data se samo čitaju projekti (popis profila, rokovi) i zaposlenici (operateri).
+    savijanje: { citanje: ["projekti", "zaposlenici"], pisanje: [] },
     // Obavijest o radnom vremenu (radna subota / produženo radno vrijeme s obveznim radnicima, PDF za oglasnu ploču) — obavijesti-radnog-vremena.js.
     // Izmjene po zadanom samo voditelj proizvodnje i uprava (IZMJENE_ZADANO_SAMO); ostali s modulom karticu vide.
     obavijesti: { citanje: ["obavijestiRadnogVremena", "zaposlenici"], pisanje: ["obavijestiRadnogVremena"] },
@@ -2818,7 +2821,9 @@ const obracunSituacija = require("./obracun").registrirajObracun(app, { pool, au
 // Financije → Fakture-IZVOZ: njemački Rechnung iz ERP-a (broj i knjiženje ostaju u Konplastu) + skenovi otpremnica + XRechnung (fakture-izvoz.js).
 const faktureIzvoz = require("./fakture-izvoz").registrirajFaktureIzvoz(app, { pool, express, autentikacija, mostAutentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, ucitajKljuc });
 // Plan proizvodnje kupaonica (PDF kupca → datumi isporuka) i Typenaufstellung (most ili ručno), vidi kupaonice-plan.js.
-const planKupaonica = require("./kupaonice-plan").registrirajPlanKupaonica(app, { pool, express, autentikacija, mostAutentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc });
+// Praćenje izrade profila kupaonica (SheetMetal Excel, nestovi, kvačice lasera, savijanje) — datoteke prima preko kupaonice-plan.js.
+const pracenje = require("./pracenje").registrirajPracenje(app, { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc });
+const planKupaonica = require("./kupaonice-plan").registrirajPlanKupaonica(app, { pool, express, autentikacija, mostAutentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc, primiPracenje: pracenje.primiDatoteku, pravaPracenja: pracenje.prava });
 
 // Zajednički error handler: greške iz ruta (vidi omotač async ruta gore) i neispravan JSON u tijelu zahtjeva vraćaju se kao JSON,
 // a poslužitelj ostaje živ.
@@ -2843,6 +2848,8 @@ app.listen(PORT, () => {
   utovar.pripremi();
   montaza.pripremi();
   nesukladnosti.pripremi();
+  pracenje.pripremi();
+  pracenje.pokreniZvonce();
   dokumentiZ.pripremi();
   ulazniRacuni.pripremi();
   izlazniRacuni.pripremi();

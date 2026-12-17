@@ -406,7 +406,7 @@ const SQL = {
 };
 
 function registrirajPlanKupaonica(app, d) {
-  const { pool, express, autentikacija, mostAutentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc } = d;
+  const { pool, express, autentikacija, mostAutentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc, primiPracenje, pravaPracenja } = d;
   const pripremi = async () => {
     try {
       await pool.query(`CREATE TABLE IF NOT EXISTS kupaonice_datoteke (
@@ -437,6 +437,8 @@ function registrirajPlanKupaonica(app, d) {
 
   // Obrada jedne datoteke (most ili ručno). Ista datoteka (sažetak sadržaja) se ne obrađuje dvaput.
   async function obradiDatoteku({ vrsta, naziv, projektId, putanja, izmijenjena, bajtovi, izvor, primio }) {
+    // SheetMetal_Kolicine.xlsx i nestovi lasera idu u praćenje izrade (pracenje.js) — ista ruta mosta, vlastite tablice
+    if ((vrsta === "sheetmetal" || vrsta === "nest") && primiPracenje) return primiPracenje({ vrsta, naziv, projektId, putanja, bajtovi, izvor, primio });
     if (!["plan", "typen", "narudzba"].includes(vrsta)) throw greska(400, "Nepoznata vrsta datoteke.");
     if (!Buffer.isBuffer(bajtovi) || !bajtovi.length) throw greska(400, "Datoteka je prazna.");
     naziv = tekst(naziv, 200) || "(bez naziva)";
@@ -573,6 +575,7 @@ function registrirajPlanKupaonica(app, d) {
     const pr = await prava(req);
     const q = izUpita(req.query);
     if (q.vrsta === "narudzba") throw greska(400, "Narudžbu iz PDF-a učitava most iz mape projekta.");
+    if ((q.vrsta === "sheetmetal" || q.vrsta === "nest") && !(pravaPracenja && (await pravaPracenja(req)).uredjuje)) throw greska(403, "Popis profila i nestove učitava tko mijenja projekte.");
     if (q.vrsta === "plan" ? !pr.uredjujePlan : !pr.mijenjaProjekte) throw greska(403, q.vrsta === "plan" ? "Plan učitava tko uređuje Isporuke kupaonica." : "Vaša pozicija nema ovlaštenje za mijenjanje projekata.");
     res.json(await obradiDatoteku({ ...q, putanja: "", bajtovi: req.body, izvor: "rucno", primio: await imeZaposlenika(req.zaposlenikId) }));
   }));

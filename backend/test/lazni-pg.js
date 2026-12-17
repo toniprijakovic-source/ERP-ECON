@@ -48,6 +48,13 @@ const izvozSkenovi = [];
 // Tablica kupaonice_datoteke (kupaonice-plan.js): planovi proizvodnje kupaonica i Typenaufstellung.
 const kupDatoteke = [];
 let kupBrojac = 0;
+// Tablice praćenja izrade (pracenje.js): datoteke (SheetMetal / nest), postavke, kvačice nestova, zapisi savijanja.
+const prDat = [];
+const prPost = new Map();
+const prKv = [];
+const prZap = [];
+let prBrojac = 0;
+const prVrijeme = () => new Date(Date.now() + ++prBrojac).toISOString();
 
 const klon = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 async function query(sql, params = []) {
@@ -215,6 +222,34 @@ async function query(sql, params = []) {
   if (/^\s*UPDATE dokumenti_z SET spremljeno_z = now\(\)/.test(s)) { const x = dokumentiZ.find((y) => y.id === params[0]); if (x) Object.assign(x, { spremljeno_z: new Date().toISOString(), z_putanja: params[1], z_status: params[2], z_greska: params[3], z_pokusaj: new Date().toISOString() }); return odgovor(x ? [x] : []); }
   if (/^\s*UPDATE dokumenti_z SET z_greska/.test(s)) { const x = dokumentiZ.find((y) => y.id === params[0]); if (x) Object.assign(x, { z_greska: params[1], z_status: "greska", z_pokusaj: new Date().toISOString(), pokusaja: x.pokusaja + 1 }); return odgovor(x ? [x] : []); }
   if (/^\s*UPDATE dokumenti_z SET pdf = NULL/.test(s)) return odgovor([]);
+  // Tablice praćenja izrade (pracenje.js).
+  if (/^\s*INSERT INTO pracenje_datoteke/.test(s)) {
+    const [id, projekt_id, vrsta, naziv, putanja, hash, izvor, primio, stanje, poruka, podaci, debljina, rev] = params;
+    prDat.push({ id, projekt_id, vrsta, naziv, putanja, hash, izvor, primio, stanje, poruka, podaci: JSON.parse(podaci), debljina: debljina == null ? null : String(debljina), rev, odlucio: "", odluceno: null, primljeno: prVrijeme() });
+    return odgovor([{}]);
+  }
+  if (/FROM pracenje_datoteke WHERE projekt_id = \$1 AND vrsta = \$2 AND hash = \$3/.test(s)) return odgovor(prDat.filter((x) => x.projekt_id === params[0] && x.vrsta === params[1] && x.hash === params[2]).map(klon));
+  if (/FROM pracenje_datoteke WHERE projekt_id = \$1 ORDER BY primljeno DESC/.test(s)) return odgovor(prDat.filter((x) => x.projekt_id === params[0]).sort((a, b) => b.primljeno.localeCompare(a.primljeno)).map(klon));
+  if (/^\s*UPDATE pracenje_datoteke SET stanje = \$2/.test(s)) { const x = prDat.find((y) => y.id === params[0] && y.stanje === params[3]); if (x) Object.assign(x, { stanje: params[1], odlucio: params[2], odluceno: new Date().toISOString() }); return odgovor(x ? [{}] : []); }
+  if (/FROM pracenje_datoteke WHERE vrsta = 'nest' AND stanje = 'aktivna'/.test(s)) return odgovor(prDat.filter((x) => x.vrsta === "nest" && x.stanje === "aktivna").map(klon));
+  if (/^\s*INSERT INTO pracenje_postavke/.test(s)) { prPost.set(`${params[0]}\u0000${params[1]}\u0000${params[2]}`, { projekt_id: params[0], vrsta: params[1], kljuc: params[2], vrijednost: JSON.parse(params[3]), izmijenio: params[4] }); return odgovor([{}]); }
+  if (/^\s*DELETE FROM pracenje_postavke/.test(s)) { const k = `${params[0]}\u0000${params[1]}\u0000${params[2]}`; const bio = prPost.delete(k); return odgovor(bio ? [{}] : []); }
+  if (/FROM pracenje_postavke WHERE projekt_id = \$1/.test(s)) return odgovor([...prPost.values()].filter((x) => x.projekt_id === params[0]).map(klon));
+  if (/^\s*INSERT INTO pracenje_kvacice/.test(s)) { const [id, projekt_id, debljina, nest, otisak, datum_rezanja, upisao, upisao_id] = params; if (prKv.some((x) => !x.ponisteno && x.projekt_id === projekt_id && Number(x.debljina) === Number(debljina) && x.nest === nest && x.otisak === otisak)) throw new Error("duplicate key value violates unique constraint idx_pracenje_kvacice_aktivna"); prKv.push({ id, projekt_id, debljina: String(debljina), nest, otisak, datum_rezanja, upisao, upisao_id, upisano: prVrijeme(), ponisteno: null, ponistio: "" }); return odgovor([{}]); }
+  if (/FROM pracenje_kvacice WHERE projekt_id = \$1/.test(s)) return odgovor(prKv.filter((x) => x.projekt_id === params[0]).map(klon));
+  if (/FROM pracenje_kvacice WHERE id = \$1/.test(s)) return odgovor(prKv.filter((x) => x.id === params[0]).map(klon));
+  if (/^\s*UPDATE pracenje_kvacice SET ponisteno/.test(s)) { const x = prKv.find((y) => y.id === params[0] && !y.ponisteno); if (x) Object.assign(x, { ponisteno: new Date().toISOString(), ponistio: params[1] }); return odgovor(x ? [{}] : []); }
+  if (/^\s*INSERT INTO pracenje_zapisi/.test(s)) {
+    const [id, zahtjev_id, projekt_id, kljuc, komad, vrsta, kolicina, operater_id, datum_rada, upisao, izvor, tekst, verzija_id, upisao_id] = params;
+    if (prZap.some((x) => x.zahtjev_id === zahtjev_id)) throw new Error("duplicate key value violates unique constraint pracenje_zapisi_zahtjev_id_key");
+    prZap.push({ id, zahtjev_id, projekt_id, kljuc, komad, vrsta, kolicina, operater_id, datum_rada, upisao, izvor, tekst, verzija_id, upisao_id, upisano: prVrijeme(), ponisteno: null, ponistio: "" });
+    return odgovor([{}]);
+  }
+  if (/FROM pracenje_zapisi WHERE zahtjev_id = \$1/.test(s)) return odgovor(prZap.filter((x) => x.zahtjev_id === params[0]).map((x) => ({ id: x.id })));
+  if (/FROM pracenje_zapisi WHERE projekt_id = \$1 ORDER BY upisano DESC/.test(s)) return odgovor(prZap.filter((x) => x.projekt_id === params[0]).sort((a, b) => b.upisano.localeCompare(a.upisano)).map(klon));
+  if (/FROM pracenje_zapisi WHERE datum_rada >= \$1 AND datum_rada <= \$2/.test(s)) return odgovor(prZap.filter((x) => x.datum_rada >= params[0] && x.datum_rada <= params[1]).sort((a, b) => b.upisano.localeCompare(a.upisano)).map(klon));
+  if (/FROM pracenje_zapisi WHERE id = \$1/.test(s)) return odgovor(prZap.filter((x) => x.id === params[0]).map(klon));
+  if (/^\s*UPDATE pracenje_zapisi SET ponisteno/.test(s)) { const x = prZap.find((y) => y.id === params[0] && !y.ponisteno); if (x) Object.assign(x, { ponisteno: new Date().toISOString(), ponistio: params[1] }); return odgovor(x ? [{}] : []); }
   // Tablica kupaonice_datoteke (kupaonice-plan.js).
   if (/^\s*INSERT INTO kupaonice_datoteke/.test(s)) {
     const [id, vrsta, projekt_id, naziv, hash, izvor, putanja, primio, datum, stanje, poruka, podaci, rezultat] = params;

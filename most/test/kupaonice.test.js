@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { obradiKupaonice, jePlan, jeTypen, premjestiStarijePlanove, datumPlana, datotekeNarudzbi } from "../lib/kupaonice.js";
+import { obradiKupaonice, jePlan, jeTypen, premjestiStarijePlanove, datumPlana, datotekeNarudzbi, datotekeSheetMetala, datotekeNestova, jeSheetMetal } from "../lib/kupaonice.js";
 
 let neuspjeh = 0;
 const provjeri = (uvjet, opis) => { console.log(`${uvjet ? "OK " : "NE!"} ${opis}`); if (!uvjet) neuspjeh++; };
@@ -132,6 +132,31 @@ try {
   await obradiKupaonice(apiN, posaljiN, okN, (x) => zapisN.push(x), { datotekaStanja: stanjeN, sada: t0 + 62 * 60_000 });
   await obradiKupaonice(apiN, posaljiN, okN, (x) => zapisN.push(x), { datotekaStanja: stanjeN, sada: t0 + 93 * 60_000 });
   provjeri(poslanoN.length === 4, "nakon upisa se više ne šalje: " + poslanoN.length);
+
+  // ---------------- praćenje izrade: SheetMetal i nestovi
+  provjeri(jeSheetMetal("SheetMetal_Kolicine.xlsx") && jeSheetMetal("Sheetmetal Kolicine_180-99.xlsx") && jeSheetMetal("SheetMetal_Količine_rev1.xlsx") && !jeSheetMetal("~$SheetMetal_Kolicine.xlsx") && !jeSheetMetal("Kolicine.xlsx") && !jeSheetMetal("SheetMetal_Kolicine (2).xlsx") && !jeSheetMetal("SheetMetal_Kolicine_STARO.xlsx"), "naziv SheetMetal Excela (bez kopija)");
+  const kp = path.join(baza, "pracenje");
+  const pp = (rel, s) => { const f = path.join(kp, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
+  const P = "RN 180-920_Test (500-99)";
+  const sm = pp(`${P}/02 Nacrti/Za proizvodnju/Stranice/SheetMetal_Kolicine.xlsx`, "PK sm");
+  pp(`${P}/02 Nacrti/Za proizvodnju/Stranice/=OUT=/SheetMetal_Kolicine.xlsx`, "PK stari");
+  pp(`${P}/02 Nacrti/Za proizvodnju/Stare revizije/SheetMetal_Kolicine.xlsx`, "PK stara rev");
+  const n1 = pp(`${P}/02 Nacrti/Laser za limove/1,00_180-920.xlsx`, "PK nest");
+  pp(`${P}/02 Nacrti/Laser za limove/~$1,00_180-920.xlsx`, "lock");
+  pp(`${P}/02 Nacrti/Laser za limove/Lim10.DXF`, "dxf");
+  pp(`${P}/02 Nacrti/Laser za limove/stari/1,25_180-920.xlsx`, "PK podmapa");
+  const staro = new Date(Date.now() - 10 * 60_000);
+  for (const f of [sm, n1]) fs.utimesSync(f, staro, staro);
+  provjeri(datotekeSheetMetala(path.join(kp, P)).map((d) => d.naziv).join() === "SheetMetal_Kolicine.xlsx", "SheetMetal samo iz Stranice (bez =OUT= i Stare revizije)");
+  provjeri(datotekeNestova(path.join(kp, P)).map((d) => d.naziv).join() === "1,00_180-920.xlsx", "nestovi: .xlsx iz Laser za limove (bez ~$, DXF i podmapa)");
+  provjeri(datotekeSheetMetala(path.join(kp, "nema")).length === 0, "projekt bez mape → ništa");
+  const n2 = pp(`${P}/02 Nacrti/Laser za limove/1,25_180-920.xlsx`, "PK upravo spremljen");
+  provjeri(!datotekeNestova(path.join(kp, P)).some((d) => d.naziv === "1,25_180-920.xlsx"), "datoteka mijenjana prije manje od 2 min se još ne šalje");
+  fs.utimesSync(n2, staro, staro);
+  const poslanoP = [];
+  const apiP = async () => ({ projekti: [{ id: "pp1", sifra: "RN 180-920", mapa: "" }] });
+  await obradiKupaonice(apiP, async (ruta) => { poslanoP.push(decodeURIComponent(ruta)); return { id: "x", stanje: "aktivna", poruka: "ok" }; }, { korijen: [kp], postavke: {}, probno: false }, () => {}, { datotekaStanja: path.join(baza, "st-p.json") });
+  provjeri(poslanoP.filter((r) => /vrsta=sheetmetal/.test(r) && /projektId=pp1/.test(r)).length === 1 && poslanoP.filter((r) => /vrsta=nest/.test(r)).length === 2, "most šalje 1 SheetMetal i 2 nesta: " + poslanoP.length);
 } catch (e) {
   console.error(e);
   neuspjeh++;

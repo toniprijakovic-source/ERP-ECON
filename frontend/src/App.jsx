@@ -48,6 +48,7 @@ import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, naprav
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
 import { kontaktiPartnera, webPartnera, imaStareKontakte, glavniKontakt, prezimeOsobe, kontaktiZaSpremanje } from "./kontakti";
+import { stanjeRezanja, savijenoPoProfilu, ugradjenoPoProfilu, upozorenjaRokova, rokoviStranica, razlikeVerzija, kvaciceMapa, kljucNesta, kljucZapisa, komadiProfila, kodSavijanja, procitajKodSavijanja, nadjiProfilPoOznaci, predloziVezeTipova, GRUPA_PROFIL, GRUPA_SPOJNI } from "./pracenjeIzrade";
 import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna, dostupniStatusi, ugovorenaVrijednost, noviAvans, iznosAvansa, postotakAvansa, zbrojAvansa, odbitakAvansa, prijasnjiAvansi, zahlungsspezifikacija, zaglavljeSProjektom } from "./obracunSituacija";
 import { napraviPdfAkonto, nazivPdfAkonto } from "./pdfAkonto";
 import { napraviPdfObracuna, nazivDatotekePdfObracuna, zaglavljeLista } from "./pdfObracuna";
@@ -2334,7 +2335,7 @@ const KARTICE_MODULA = {
   transporti: { kartice: [{ key: "upiti", naziv: "Upiti za transport" }, { key: "narudzbe", naziv: "Narudžbe za transport" }] },
   kontrola: { kartice: [{ key: "maticna", naziv: "Matična knjiga" }, { key: "ugradeni", naziv: "Ugrađeni materijal" }, { key: "nesukladnosti", naziv: "Nesukladnosti" }] },
   nabava: { kartice: [{ key: "narudzbenice", naziv: "Narudžbenice" }, { key: "upiti", naziv: "Upiti materijala" }, { key: "ulazniracuni", naziv: "Ulazni računi" }, { key: "postavke", naziv: "Postavke tvrtke" }] },
-  proizvodnja: { kartice: [{ key: "tablica", naziv: "Tablica" }, { key: "gantogram", naziv: "Plan proizvodnje" }, { key: "rezanje", naziv: "Plan rezanja" }, { key: "isporuke", naziv: "Isporuke kupaonica" }, { key: "obavijesti", naziv: "Obavijest o radnom vremenu" }] },
+  proizvodnja: { kartice: [{ key: "tablica", naziv: "Tablica" }, { key: "gantogram", naziv: "Plan proizvodnje" }, { key: "rezanje", naziv: "Plan rezanja" }, { key: "isporuke", naziv: "Isporuke kupaonica" }, { key: "savijanje", naziv: "Savijanje profila" }, { key: "obavijesti", naziv: "Obavijest o radnom vremenu" }] },
   projekti: { kartice: [{ key: "projekti", naziv: "Projekti" }, { key: "kalendar", naziv: "Kalendar isporuka" }, { key: "potvrde", naziv: "Potvrde narudžbe" }, { key: "zavrseni", naziv: "Arhivirani projekti" }] },
   ponude: { kartice: [{ key: "ponude", naziv: "Ponude" }, { key: "laser", naziv: "Ponude - Laser" }] },
   otpremnice: { kartice: [{ key: "otpremnice", naziv: "Otpremnice" }, { key: "cmr", naziv: "CMR" }, { key: "statistika", naziv: "Statistika isporuka" }] },
@@ -2913,6 +2914,7 @@ export default function App() {
   const [otvoriPonudu, setOtvoriPonudu] = useState(null); // { id, laser } — ponuda koju treba otvoriti pri dolasku na Ponude (npr. iz projekta)
   const [toast, setToast] = useState(null);
   const [mbKartica, setMbKartica] = useState(() => new URLSearchParams(window.location.search).get("mb") || ""); // matični broj iz skenirane naljepnice
+  const [savKod, setSavKod] = useState(() => new URLSearchParams(window.location.search).get("sav") || ""); // QR lista savijanja (praćenje izrade profila)
   const [backupOpen, setBackupOpen] = useState(false);
   const [prijedloziOtvoreno, setPrijedloziOtvoreno] = useState(false);
   const [potrebnaPrijava, setPotrebnaPrijava] = useState(false);
@@ -3566,6 +3568,7 @@ export default function App() {
       {cekaBrisanje && <ConfirmDelete label={cekaBrisanje.naziv} onCancel={() => setCekaBrisanje(null)} onConfirm={() => { const akcija = cekaBrisanje.akcija; setCekaBrisanje(null); akcija(); }} />}
       {backupOpen && <BackupModal db={db} update={update} showToast={showToast} onClose={() => setBackupOpen(false)} />}
       {prijedloziOtvoreno && <PrijedloziModal db={db} mojId={zaposlenik?.id} jeUpravitelj={["poz-direktor", "poz-administrator"].includes(mojaPozicija?.id)} moduli={NAV} aktivniModul={aktivnaStranica} spremi={spremiCiljano} showToast={showToast} onClose={() => setPrijedloziOtvoreno(false)} />}
+      {savKod && <SavijanjeQrModal kod={savKod} db={db} showToast={showToast} onClose={() => { setSavKod(""); window.history.replaceState(null, "", window.location.pathname); }} />}
       {mbKartica && <MaticniBrojKarticaModal broj={mbKartica} db={db} update={update} showToast={showToast} mozeIzdati={dopusteniKljucevi.includes("skladiste") && dozvolaZaKarticu(mojaPozicija, "skladiste", "izdatnice").izmjene} onClose={() => { setMbKartica(""); window.history.replaceState(null, "", window.location.pathname); }} />}
 
       {toast && (
@@ -11269,6 +11272,7 @@ function PlanRezanjaView({ db, update, showToast, mojaPozicija, refetchKljuc }) 
   const [noveStavkeMaterijala, setNoveStavkeMaterijala] = useState([]);
   const [kapForm, setKapForm] = useState({ datum: addDays(todayISO(), 1), sati: 15 });
   const [materijalModalId, setMaterijalModalId] = useState(null);
+  const [nestoviProgram, setNestoviProgram] = useState(null); // program laser limova čiji se nestovi (praćenje izrade) kvače
   const [podijeliModalId, setPodijeliModalId] = useState(null);
   // Gantogram računa preostalo vrijeme programa koji je u tijeku, pa se osvježava svake minute.
   const [, setMinutniTik] = useState(0);
@@ -11703,7 +11707,7 @@ function PlanRezanjaView({ db, update, showToast, mojaPozicija, refetchKljuc }) 
                     return (
                       <tr key={p.id} style={jeAktivan ? { background: "var(--danger-soft)", boxShadow: "inset 3px 0 0 var(--rust)" } : undefined}>
                         <td className="f-mono" style={jeAktivan ? { color: "var(--rust)", fontWeight: 700 } : undefined}>{p.brojPrograma}{jeAktivan && <div style={{ fontFamily: "var(--font-body)", fontSize: 10.5, fontWeight: 600 }}>● u radu</div>}{p.autoPodijeljen && !jeAktivan && <div style={{ fontFamily: "var(--font-body)", fontSize: 10.5, color: "var(--ink-faint)" }}>nastavak nakon odjave</div>}</td>
-                        <td style={{ fontSize: 12.5 }}>{radniNalogLabel(p.radniNalogId)}</td>
+                        <td style={{ fontSize: 12.5 }}>{radniNalogLabel(p.radniNalogId)}{p.stroj === "laserLimovi" && debljinaIzPrograma(p.brojPrograma) != null && <div><button type="button" style={STIL_LINK_GUMBA} onClick={() => setNestoviProgram(p)}>Nestovi (kvačice)</button></div>}</td>
                         <td>
                           <Btn size="sm" variant="ghost" onClick={() => setMaterijalModalId(p.id)}>
                             {stavke.length === 0 ? "Dodaj materijal" : `${stavke.length} stavk${stavke.length === 1 ? "a" : "e"}${stavke.every((s) => s.finalizirano) ? " ✓" : ""}`}
@@ -11748,6 +11752,7 @@ function PlanRezanjaView({ db, update, showToast, mojaPozicija, refetchKljuc }) 
         </div>
       </div>
 
+      {nestoviProgram && <NestoviProgramaModal program={nestoviProgram} db={db} showToast={showToast} onClose={() => setNestoviProgram(null)} />}
       {materijalModalId && (
         <MaterijalProgramaModal
           program={db.programiRezanja.find((p) => p.id === materijalModalId)}
@@ -13348,6 +13353,7 @@ function IsporukeKupaonicaView({ db, patchProjekt, mozeMijenjati = true, showToa
   return (
     <div>
       <PlanKupcaPanel showToast={showToast} refetchKljuc={refetchKljuc} />
+      <PracenjeSazetakIsporuka />
       {sviRedovi.length > 0 && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, fontSize: 12.5 }}>
           <span style={{ color: "var(--ink-soft)" }}>Prikaz</span>
@@ -13739,12 +13745,14 @@ function ProizvodnjaPage({ db, update, patchProjekt, showToast, mojaPozicija, mo
         {dozvKartice.some((k) => k.key === "gantogram") && <div className={`nav-tab ${prikaz === "gantogram" ? "active" : ""}`} onClick={() => setPrikaz("gantogram")}><CalendarRange size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Plan proizvodnje</div>}
         {dozvKartice.some((k) => k.key === "rezanje") && <div className={`nav-tab ${prikaz === "rezanje" ? "active" : ""}`} onClick={() => setPrikaz("rezanje")}>Plan rezanja</div>}
         {dozvKartice.some((k) => k.key === "isporuke") && <div className={`nav-tab ${prikaz === "isporuke" ? "active" : ""}`} onClick={() => setPrikaz("isporuke")}><PackageCheck size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Isporuke kupaonica</div>}
+        {dozvKartice.some((k) => k.key === "savijanje") && <div className={`nav-tab ${prikaz === "savijanje" ? "active" : ""}`} onClick={() => setPrikaz("savijanje")}>Savijanje profila</div>}
         {dozvKartice.some((k) => k.key === "obavijesti") && <div className={`nav-tab ${prikaz === "obavijesti" ? "active" : ""}`} onClick={() => setPrikaz("obavijesti")}><Bell size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Obavijest o radnom vremenu</div>}
       </div>
 
       {prikaz === "gantogram" && <PlanProizvodnjeView db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozePlan} otvoriProjekt={otvoriProjekt} />}
       {prikaz === "rezanje" && <PlanRezanjaView db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} refetchKljuc={refetchKljuc} />}
       {prikaz === "isporuke" && <IsporukeKupaonicaView db={db} patchProjekt={patchProjekt} mozeMijenjati={mozeIsporuke} showToast={showToast} refetchKljuc={refetchKljuc} />}
+      {prikaz === "savijanje" && <SavijanjeProfilaStranica db={db} showToast={showToast} />}
       {prikaz === "obavijesti" && <ObavijestiRadnogVremenaView db={db} spremiCiljano={spremiCiljano} mozeMijenjati={mozeObavijesti} showToast={showToast} />}
 
       {prikaz === "tablica" && (
@@ -15214,6 +15222,837 @@ function SpojniVisakOtpremnicaModal({ projekt, db, update, showToast, v, onClose
   );
 }
 
+/* ============================== PRAĆENJE IZRADE PROFILA KUPAONICA ============================== */
+// Popis profila iz SheetMetal_Kolicine.xlsx (most ga šalje iz 02 Nacrti\Za proizvodnju\Stranice), nestovi lasera (02 Nacrti\Laser za limove),
+// kvačice izrezanih nestova (Plan rezanja), savijanje (QR lista + tablet kod preše, dnevni unos) i upozorenja prema rokovima isporuke stranica.
+// Podaci: backend/pracenje.js (vlastite tablice); izračuni: pracenjeIzrade.js.
+const STATUS_REZANJA = { nema: ["nije u nestu", "var(--ink-faint)"], ceka: ["čeka rezanje", "var(--warning)"], djelomicno: ["djelomično", "var(--warning)"], izrezano: ["izrezano", "var(--green)"] };
+const fmtDeb = (d) => (d == null || d === "" ? "—" : `${String(d).replace(".", ",")} mm`);
+const adresaSavijanja = (kod) => `${window.location.origin}${window.location.pathname}?sav=${encodeURIComponent(kod)}`;
+const VRSTE_ZAPISA_PR = { savijeno: "savijeno", skart_savijanja: "škart savijanja", pocetno: "početno stanje", korekcija: "korekcija", ostalo: "ostalo (izvan kupaonica)" };
+const imeZap = (db, id) => { const z = (db.zaposlenici || []).find((x) => x.id === id); return z ? `${z.prezime} ${z.ime}` : ""; };
+const operateriSavijanja = (db) => izborZaposlenika(db).filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danasMjesno())).sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr"));
+const KLJUC_OPERATERA = "erp_operater_savijanja";
+
+function usePracenjeProjekta(projektId) {
+  const [podaci, setPodaci] = useState(null);
+  const [greska, setGreska] = useState("");
+  const tekuci = useRef(projektId);
+  tekuci.current = projektId;
+  const ucitaj = async () => {
+    const id = projektId;
+    if (!id) return;
+    try { const r = await potrosniApi("GET", `/api/pracenje/projekt/${encodeURIComponent(id)}`); if (tekuci.current === id) { setPodaci(r); setGreska(""); } } catch (e) { if (tekuci.current === id) setGreska(e.message); }
+  };
+  useEffect(() => { setPodaci(null); setGreska(""); ucitaj(); }, [projektId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // odgovor akcije (kvačica, postavka…) za projekt koji više nije prikazan se odbacuje
+  const postavi = (r) => { if (!r || tekuci.current === projektId) setPodaci(r); };
+  return { podaci, setPodaci: postavi, greska, ucitaj };
+}
+function izracunPracenja(p, projekt, praznici) {
+  if (!p?.aktivna?.podaci) return null;
+  const pod = p.aktivna.podaci;
+  const rez = stanjeRezanja(pod.profili, p.nestovi, p.kvacice, p.postavke.zamjene);
+  const sav = savijenoPoProfilu(p.zapisi, p.postavke.preimenovanja);
+  const ugr = ugradjenoPoProfilu(projekt, pod, p.postavke.veze);
+  const upoz = upozorenjaRokova({ projekt, podaci: pod, veze: p.postavke.veze, rezanje: rez, savijeno: sav, danas: danasMjesno(), praznici: praznici || [], pragRezanje: p.globalno?.pragRezanje ?? 2, pragSavijanje: p.globalno?.pragSavijanje ?? 1 });
+  return { pod, rez, sav, ugr, upoz };
+}
+const RazinaRoka = ({ r }) => r.razina === "ok" ? <Badge status="Gotovo" label="profili spremni" /> : r.razina === "kriticno" ? <Badge status="Kasni" label={r.kritRez ? "nije izrezano" : "nije savijeno"} /> : <Badge status="U tijeku" label={`fali ${r.fali.length} ${brojOblik(r.fali.length, "profil", "profila", "profila")}`} />;
+const opisDana = (dana) => (dana === Infinity || dana == null ? "" : dana < 0 ? `kasni ${-dana} d` : dana === 0 ? "danas" : `za ${dana} ${brojOblik(dana, "radni dan", "radna dana", "radnih dana")}`);
+
+// Postavke upozorenja (za sve projekte): pragovi u radnim danima i do 2 osobe koje dobivaju jutarnje zvonce.
+function PostavkeUpozorenjaModal({ globalno, db, showToast, onSpremljeno, onClose }) {
+  const [pragRezanje, setPragRezanje] = useState(String(globalno?.pragRezanje ?? 2));
+  const [pragSavijanje, setPragSavijanje] = useState(String(globalno?.pragSavijanje ?? 1));
+  const [primatelji, setPrimatelji] = useState(() => [...(globalno?.primatelji || []), "", ""].slice(0, 2));
+  const [radi, setRadi] = useState(false);
+  const zaposleni = izborZaposlenika(db).filter((z) => z.status === "Aktivan" && z.prijavaUAplikaciju).sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr"));
+  const spremi = async () => {
+    setRadi(true);
+    try {
+      await potrosniApi("PUT", "/api/pracenje/postavka", { projektId: "", vrsta: "globalno", kljuc: "pragRezanje", vrijednost: Number(pragRezanje) });
+      await potrosniApi("PUT", "/api/pracenje/postavka", { projektId: "", vrsta: "globalno", kljuc: "pragSavijanje", vrijednost: Number(pragSavijanje) });
+      await potrosniApi("PUT", "/api/pracenje/postavka", { projektId: "", vrsta: "globalno", kljuc: "primatelji", vrijednost: primatelji.filter(Boolean) });
+      showToast("Postavke upozorenja spremljene.");
+      onSpremljeno?.(); onClose();
+    } catch (e) { showToast(e.message, 7000); }
+    finally { setRadi(false); }
+  };
+  const posaljiSada = async () => {
+    try { const r = await potrosniApi("POST", "/api/pracenje/zvonce", {}); showToast(r.bezPrimatelja ? "Nema odabranih osoba — spremite postavke." : r.poslano ? `Zvonce poslano (${r.projekata} projekata).` : "Nijedan projekt nema kritičan rok — zvonce nije potrebno."); } catch (e) { showToast(e.message, 7000); }
+  };
+  return (
+    <Modal title="Postavke upozorenja — praćenje izrade" onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="ghost" onClick={posaljiSada}>Pošalji zvonce sada</Btn><Btn variant="primary" icon={Save} disabled={radi} onClick={spremi}>Spremi</Btn></>}>
+      <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 10 }}>Vrijedi za sve projekte kupaonica. Rok je kritičan ako profil nije izrezan, a isporuka stranice je za najviše ovoliko radnih dana — ili ako fali savijenih profila, a isporuka je za najviše ovoliko radnih dana. Svako jutro (nakon 6:00) odabrane osobe dobiju zadatak u zvoncu za projekte s kritičnim rokom.</div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <Field label="Rezanje — radnih dana prije isporuke"><input className="input f-mono" type="number" min="0" max="30" value={pragRezanje} onChange={(e) => setPragRezanje(e.target.value)} /></Field>
+        <Field label="Savijanje — radnih dana prije isporuke"><input className="input f-mono" type="number" min="0" max="30" value={pragSavijanje} onChange={(e) => setPragSavijanje(e.target.value)} /></Field>
+      </div>
+      {[0, 1].map((i) => (
+        <Field key={i} label={`Jutarnje zvonce — ${i + 1}. osoba`}>
+          <select className="select" value={primatelji[i] || ""} onChange={(e) => setPrimatelji((p) => p.map((x, j) => (j === i ? e.target.value : x)))}>
+            <option value="">— nitko —</option>
+            {zaposleni.map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
+          </select>
+        </Field>
+      ))}
+    </Modal>
+  );
+}
+
+// Isporuke kupaonica: profili koji fale za rokove isporuke stranica (praćenje izrade), po projektu.
+function PracenjeSazetakIsporuka() {
+  const [s, setS] = useState(null);
+  useEffect(() => { potrosniApi("GET", "/api/pracenje/sazetak").then(setS).catch(() => setS({ projekti: [] })); }, []);
+  const s2 = (s?.projekti || []).filter((p) => p.upozorenja.length || p.nepovezanih);
+  if (!s2.length) return null;
+  const krit = s2.some((p) => p.upozorenja.some((u) => u.razina === "kriticno"));
+  return (
+    <div className="card" style={{ padding: "10px 14px", marginBottom: 12, background: krit ? "var(--danger-soft)" : "var(--warning-soft)", borderColor: krit ? "var(--danger-line)" : "var(--warning-line)" }}>
+      <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Profili za rokove isporuke (praćenje izrade)</div>
+      {s2.map((p) => (
+        <div key={p.projektId} style={{ fontSize: 12.5, marginTop: 2 }}>
+          <strong>{p.sifra}</strong>{p.upozorenja[0] ? <>: isporuka {fmtDate(p.upozorenja[0].datum)} ({opisDana(p.upozorenja[0].dana)}) — fali {p.upozorenja[0].fali} {brojOblik(p.upozorenja[0].fali, "profil", "profila", "profila")}{p.upozorenja[0].nijeIzrezano ? `, ${p.upozorenja[0].nijeIzrezano} nije izrezano` : ""}{p.upozorenja[0].razina === "kriticno" ? <span style={{ color: "var(--rust)", fontWeight: 600 }}> · kritično</span> : ""}{p.upozorenja.length > 1 ? ` · još ${p.upozorenja.length - 1} ${brojOblik(p.upozorenja.length - 1, "rok", "roka", "rokova")}` : ""}</> : null}
+          {p.nepovezanih ? <span style={{ color: "var(--ink-soft)" }}> · {p.nepovezanih} tipova nije povezano sa stranicama</span> : null}
+        </div>
+      ))}
+      <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 4 }}>Detalji: projekt → kartica Praćenje izrade → Po rokovima.</div>
+    </div>
+  );
+}
+
+function PracenjeIzradeKartica({ projekt, db, showToast }) {
+  const { podaci: p, setPodaci, greska, ucitaj } = usePracenjeProjekta(projekt.id);
+  const [pogled, setPogled] = useState("profili");
+  const [filtar, setFiltar] = useState({ debljina: "", grupa: "", trazi: "", nedovrseno: false });
+  const [povijestKljuc, setPovijestKljuc] = useState(null);
+  const [qrOtvoren, setQrOtvoren] = useState(false);
+  const [radi, setRadi] = useState(false);
+  const [datumRezanja, setDatumRezanja] = useState(danasMjesno());
+  const [preimenuj, setPreimenuj] = useState({});
+  const [postavkeOtvorene, setPostavkeOtvorene] = useState(false);
+  const smRef = useRef(null);
+  const nestRef = useRef(null);
+  const izr = useMemo(() => (p ? izracunPracenja(p, projekt, db.praznici) : null), [p, projekt, db.praznici]);
+  if (!p) return <div className="card" style={{ padding: 14, marginBottom: 16, fontSize: 13, color: greska ? "var(--rust)" : "var(--ink-soft)" }}>{greska || "Učitavanje praćenja izrade…"}</div>;
+  const pr = p.prava || {};
+  const ucitajDatoteku = async (vrsta, f) => {
+    if (!f) return;
+    setRadi(true);
+    const r = await kupaoniceApi("PUT", `/api/kupaonice/datoteka?vrsta=${vrsta}&projektId=${encodeURIComponent(projekt.id)}&naziv=${encodeURIComponent(f.name)}`, undefined, f);
+    setRadi(false);
+    if (r.status !== 200) { showToast(r.podaci.error || `Greška ${r.status}`); return; }
+    showToast(r.podaci.ponovljeno ? `${f.name} je već učitan.` : `${f.name}: ${r.podaci.poruka}`, 8000);
+    ucitaj();
+  };
+  const salji = async (metoda, ruta, tijelo, poruka) => {
+    setRadi(true);
+    try { const r = await potrosniApi(metoda, ruta, tijelo); if (r?.aktivna !== undefined) setPodaci(r); else await ucitaj(); if (poruka) showToast(poruka); return true; }
+    catch (e) { showToast(e.message, 7000); await ucitaj(); return false; }
+    finally { setRadi(false); }
+  };
+  const postavka = (vrsta, kljuc, vrijednost) => salji("PUT", "/api/pracenje/postavka", { projektId: projekt.id, vrsta, kljuc, vrijednost });
+  const odlukaVerzije = async (odluka) => {
+    const preimenovanja = odluka === "prihvati" ? Object.fromEntries(Object.entries(preimenuj).filter(([, n]) => n)) : {};
+    if (await salji("POST", `/api/pracenje/projekt/${encodeURIComponent(projekt.id)}/verzija/${encodeURIComponent(p.ceka.id)}`, { odluka, preimenovanja }, odluka === "prihvati" ? "Nova verzija popisa profila prihvaćena." : "Nova verzija odbijena.")) setPreimenuj({});
+  };
+  const kvaci = (datoteka, n, kv) => (kv
+    ? salji("POST", `/api/pracenje/kvacica/${encodeURIComponent(kv.id)}/ponisti`, {})
+    : salji("POST", "/api/pracenje/kvacica", { projektId: projekt.id, debljina: datoteka.debljina, nest: n.nest, datumRezanja, datotekaId: datoteka.id }));
+  const aktivnostNesta = (f, aktivna) => salji("POST", `/api/pracenje/datoteka/${encodeURIComponent(f.id)}/aktivnost`, { projektId: projekt.id, aktivna }, aktivna ? `${f.naziv} je ponovno aktivna.` : `${f.naziv} je isključena.`);
+
+  const glava = (
+    <div className="card" style={{ padding: 14, marginBottom: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ minWidth: 0 }}>
+          <strong className="f-display" style={{ fontSize: 14 }}>Praćenje izrade profila</strong>
+          <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 3 }}>
+            {p.aktivna ? <>Popis profila: <strong>{p.aktivna.naziv}</strong> · {fmtVrijemeKup(p.aktivna.primljeno)} · {p.aktivna.izvor === "most" ? "most (Z:)" : p.aktivna.primio}</> : "Popis profila još nije učitan."}
+            {p.nestovi.length > 0 && <> · nestovi: {p.nestovi.map((n) => `${fmtDeb(n.debljina)}${n.rev ? ` rev${n.rev}` : ""}`).join(", ")}</>}
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {izr && <Btn size="sm" icon={Printer} onClick={() => setQrOtvoren(true)}>QR lista za savijanje</Btn>}
+          {pr.uredjuje && <Btn size="sm" icon={Upload} disabled={radi} onClick={() => smRef.current?.click()}>Učitaj SheetMetal Excel</Btn>}
+          {pr.uredjuje && <Btn size="sm" icon={Upload} disabled={radi} onClick={() => nestRef.current?.click()}>Učitaj nest</Btn>}
+          {pr.uredjuje && <Btn size="sm" variant="ghost" icon={Settings} onClick={() => setPostavkeOtvorene(true)}>Postavke upozorenja</Btn>}
+          <Btn size="sm" variant="ghost" disabled={radi} onClick={ucitaj}>Osvježi</Btn>
+          <input ref={smRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={(e) => { ucitajDatoteku("sheetmetal", e.target.files?.[0]); e.target.value = ""; }} />
+          <input ref={nestRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={(e) => { ucitajDatoteku("nest", e.target.files?.[0]); e.target.value = ""; }} />
+        </div>
+      </div>
+      {!p.aktivna && (
+        <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 10, lineHeight: 1.5 }}>
+          Spremite <strong>SheetMetal_Kolicine.xlsx</strong> u mapu projekta <span className="f-mono">02 Nacrti\Za proizvodnju\Stranice</span> — most ga učita za nekoliko minuta. Nestove lasera spremajte u <span className="f-mono">02 Nacrti\Laser za limove</span> (npr. <span className="f-mono">1,00_{String(projekt.sifra || "").replace(/^RN\s*/i, "")}.xlsx</span>).
+          {p.povijest[0]?.stanje === "greska" && <div style={{ color: "var(--rust)", marginTop: 4 }}>Zadnja datoteka ({p.povijest[0].naziv}): {p.povijest[0].poruka}</div>}
+        </div>
+      )}
+    </div>
+  );
+
+  // ---------------- nova verzija čeka potvrdu
+  let novaVerzija = null;
+  if (p.ceka) {
+    const raz = razlikeVerzija(p.aktivna?.podaci, p.ceka.podaci);
+    const sNapretkom = raz.maknuti.filter((x) => (izr?.sav.get(x.kljuc)?.savijeno || 0) > 0 || izr?.rez.poProfilu.get(x.kljuc)?.izrezanih > 0);
+    const lista = (naslov, stavke, fn) => stavke.length > 0 && <div style={{ marginTop: 6 }}><strong style={{ fontSize: 12.5 }}>{naslov} ({stavke.length}):</strong> <span style={{ fontSize: 12 }}>{stavke.slice(0, 40).map(fn).join(", ")}{stavke.length > 40 ? " …" : ""}</span></div>;
+    novaVerzija = (
+      <div className="card" style={{ padding: 14, marginBottom: 12, background: "var(--warning-soft)", borderColor: "var(--warning-line)" }}>
+        <strong style={{ fontSize: 13.5 }}>Nova verzija popisa profila čeka potvrdu: {p.ceka.naziv}</strong>
+        <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>{fmtVrijemeKup(p.ceka.primljeno)} · {p.ceka.poruka}</div>
+        {raz.bezRazlika ? <div style={{ fontSize: 12.5, marginTop: 6 }}>Profili, količine i tipovi su isti kao u aktivnoj verziji.</div> : <>
+          {lista("Dodani profili", raz.dodani, (x) => `${x.naziv} (${fmtDeb(x.debljina)}, ${x.ukupno} kom)`)}
+          {lista("Maknuti profili", raz.maknuti, (x) => `${x.naziv} (${fmtDeb(x.debljina)})`)}
+          {lista("Promijenjene količine", raz.kolicina, (x) => `${x.naziv}: ${x.staro} → ${x.novo}`)}
+          {lista("Promijenjene ECON oznake", raz.econ, (x) => `${x.naziv}: ${x.staro || "—"} → ${x.novo || "—"}`)}
+          {lista("Tipovi kupaonica", raz.tipovi, (x) => `${x.tip}: ${x.staro} → ${x.novo} kom`)}
+        </>}
+        {sNapretkom.length > 0 && (
+          <div style={{ marginTop: 10 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 600 }}>Maknuti profili koji su već izrezani ili savijeni — prenijeti napredak na profil iz nove verzije?</div>
+            {sNapretkom.map((x) => (
+              <div key={x.kljuc} style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 4, flexWrap: "wrap", fontSize: 12.5 }}>
+                <span className="f-mono" style={{ minWidth: 160 }}>{x.naziv} ({fmtDeb(x.debljina)})</span>
+                <select className="select" style={{ maxWidth: 320 }} value={preimenuj[x.kljuc] || ""} disabled={!pr.uredjuje} onChange={(e) => setPreimenuj({ ...preimenuj, [x.kljuc]: e.target.value })}>
+                  <option value="">— ne prenositi (ostaje kao višak) —</option>
+                  {p.ceka.podaci.profili.filter((n) => n.debljina === x.debljina).map((n) => <option key={n.kljuc} value={n.kljuc}>{n.naziv} · {n.econ}</option>)}
+                </select>
+              </div>
+            ))}
+          </div>
+        )}
+        {pr.uredjuje ? (
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            <Btn size="sm" variant="primary" disabled={radi} onClick={() => odlukaVerzije("prihvati")}>Prihvati novu verziju</Btn>
+            <Btn size="sm" disabled={radi} onClick={() => odlukaVerzije("odbij")}>Odbij</Btn>
+          </div>
+        ) : <div style={{ fontSize: 12, marginTop: 8, color: "var(--ink-soft)" }}>Potvrđuje tko mijenja projekte.</div>}
+      </div>
+    );
+  }
+  const postavkeModal = postavkeOtvorene && <PostavkeUpozorenjaModal globalno={p.globalno} db={db} showToast={showToast} onSpremljeno={ucitaj} onClose={() => setPostavkeOtvorene(false)} />;
+  if (!izr) return <div>{glava}{novaVerzija}{postavkeModal}</div>;
+
+  const { pod, rez, sav, ugr, upoz } = izr;
+  const veze = p.postavke.veze || {};
+  const nepovezani = pod.tipovi.filter((tp) => !veze[tp.tip]);
+  const problemi = upoz.filter((r) => r.razina !== "ok");
+  const debljine = [...new Set(pod.profili.map((x) => x.debljina))].sort((a, b) => a - b);
+  const preostalo = (x) => Math.max(0, x.ukupno - (sav.get(x.kljuc)?.savijeno || 0));
+  const profiliPrikaz = pod.profili
+    .filter((x) => (filtar.debljina === "" || String(x.debljina) === filtar.debljina) && (!filtar.grupa || x.grupa === filtar.grupa) && (!filtar.nedovrseno || preostalo(x) > 0 || rez.poProfilu.get(x.kljuc)?.status !== "izrezano"))
+    .filter((x) => !filtar.trazi.trim() || `${x.naziv} ${x.econ} ${x.oznaka}`.toLowerCase().includes(filtar.trazi.trim().toLowerCase()))
+    .sort((a, b) => a.debljina - b.debljina || usporediPrirodno(a.oznaka || a.econ, b.oznaka || b.econ));
+  const sumPotrebno = pod.profili.reduce((a, x) => a + x.ukupno, 0);
+  const sumSavijeno = pod.profili.reduce((a, x) => a + Math.min(x.ukupno, sav.get(x.kljuc)?.savijeno || 0), 0);
+  const izrezanih = pod.profili.filter((x) => rez.poProfilu.get(x.kljuc)?.status === "izrezano").length;
+  const ukupnoKupaonica = pod.tipovi.reduce((a, x) => a + x.brojSklopova, 0);
+  const brojStr = (x) => (x.stranice || []).map((s) => s.pb || s.oznaka).join(", ");
+
+  const upozorenjaKartica = (problemi.length > 0 || nepovezani.length > 0) && (
+    <div className="card" style={{ padding: "10px 14px", marginBottom: 12, background: problemi.some((r) => r.razina === "kriticno") ? "var(--danger-soft)" : "var(--warning-soft)", borderColor: problemi.some((r) => r.razina === "kriticno") ? "var(--danger-line)" : "var(--warning-line)" }}>
+      {nepovezani.length > 0 && <div style={{ fontSize: 12.5, marginBottom: 4 }}><AlertTriangle size={13} /> {nepovezani.length} {brojOblik(nepovezani.length, "tip kupaonice nije povezan", "tipa kupaonica nisu povezana", "tipova kupaonica nije povezano")} sa stranicom — rokovi za njih se ne računaju. <button type="button" style={STIL_LINK_GUMBA} onClick={() => setPogled("tipovi")}>Tipovi i stranice</button></div>}
+      {problemi.slice(0, 3).map((r) => (
+        <div key={r.datum} style={{ fontSize: 12.5, marginTop: 2 }}>
+          <strong>{fmtDate(r.datum)}</strong> ({opisDana(r.dana)}, {brojStr(r)}): fali {r.fali.length} {brojOblik(r.fali.length, "profil", "profila", "profila")}{r.kritRez ? " — neki nisu ni izrezani" : ""}. <button type="button" style={STIL_LINK_GUMBA} onClick={() => setPogled("rokovi")}>Po rokovima</button>
+        </div>
+      ))}
+      {problemi.length > 3 && <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>…i još {problemi.length - 3} {brojOblik(problemi.length - 3, "rok", "roka", "rokova")} s profilima koji fale.</div>}
+    </div>
+  );
+
+  const nav = (
+    <div style={{ display: "flex", gap: 16, borderBottom: "1px solid var(--line)", marginBottom: 12, flexWrap: "wrap" }}>
+      {[["profili", `Profili (${pod.profili.length})`], ["rokovi", `Po rokovima${problemi.length ? ` (${problemi.length})` : ""}`], ["tipovi", `Tipovi i stranice${nepovezani.length ? ` (${nepovezani.length})` : ""}`], ["nestovi", `Nestovi (${p.nestovi.reduce((a, f) => a + (f.podaci?.nestovi?.length || 0), 0)})`], ["povijest", "Povijest"]].map(([k, n]) => (
+        <div key={k} className={`nav-tab ${pogled === k ? "active" : ""}`} onClick={() => setPogled(k)}>{n}</div>
+      ))}
+    </div>
+  );
+
+  let sadrzaj = null;
+  if (pogled === "profili") sadrzaj = (
+    <div className="card" style={{ padding: 14 }}>
+      <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 8 }}>
+        {ukupnoKupaonica} kupaonica u {pod.tipovi.length} tipova · izrezano {izrezanih}/{pod.profili.length} profila · savijeno {sumSavijeno}/{sumPotrebno} kom ({sumPotrebno ? Math.round((sumSavijeno / sumPotrebno) * 100) : 0} %)
+        {pod.razlike?.length > 0 && <span style={{ color: "var(--warning)" }}> · kartice Ukupno i Detaljno se razlikuju kod {pod.razlike.length} profila (vrijedi Ukupno)</span>}
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
+        <select className="select" style={{ width: 130 }} value={filtar.debljina} onChange={(e) => setFiltar({ ...filtar, debljina: e.target.value })}><option value="">Sve debljine</option>{debljine.map((d) => <option key={d} value={String(d)}>{fmtDeb(d)}</option>)}</select>
+        <select className="select" style={{ width: 150 }} value={filtar.grupa} onChange={(e) => setFiltar({ ...filtar, grupa: e.target.value })}><option value="">Svi profili</option><option value={GRUPA_PROFIL}>Profili stranica</option><option value={GRUPA_SPOJNI}>Spojni i ukrute</option></select>
+        <input className="input" style={{ maxWidth: 200 }} placeholder="Traži oznaku ili naziv…" value={filtar.trazi} onChange={(e) => setFiltar({ ...filtar, trazi: e.target.value })} />
+        <label style={{ fontSize: 12.5, display: "flex", alignItems: "center", gap: 5 }}><input type="checkbox" checked={filtar.nedovrseno} onChange={(e) => setFiltar({ ...filtar, nedovrseno: e.target.checked })} /> samo nedovršeni</label>
+      </div>
+      <div style={{ overflowX: "auto" }}>
+        <table className="erp-table" style={{ minWidth: 900 }}>
+          <thead><tr><th>Oznaka</th><th>ECON</th><th>Naziv profila</th><th>Deb.</th><th style={{ textAlign: "right" }}>Potrebno</th><th>Rezanje</th><th style={{ textAlign: "right" }}>Savijeno</th><th style={{ textAlign: "right" }}>Ugrađeno</th><th style={{ textAlign: "right" }}>Preostalo savijati</th></tr></thead>
+          <tbody>
+            {profiliPrikaz.map((x) => {
+              const r = rez.poProfilu.get(x.kljuc);
+              const s = sav.get(x.kljuc);
+              const [st, boja] = STATUS_REZANJA[r?.status || "nema"];
+              const komadi = s && Object.keys(s.komadi).some((k) => k) ? Object.entries(s.komadi).filter(([k]) => k).map(([k, v]) => `${k} ${v}`).join(" · ") : "";
+              return (
+                <tr key={x.kljuc} style={{ cursor: "pointer" }} onClick={() => setPovijestKljuc(x.kljuc)}>
+                  <td className="f-mono">{x.oznaka || "—"}</td>
+                  <td className="f-mono">{x.econ}{x.grupa === GRUPA_SPOJNI && <span style={{ fontSize: 10.5, color: "var(--ink-faint)", marginLeft: 4 }}>spojni</span>}</td>
+                  <td style={{ fontSize: 12.5 }}>{x.naziv}</td>
+                  <td className="f-mono">{fmtDeb(x.debljina)}</td>
+                  <td className="f-mono" style={{ textAlign: "right" }}>{x.ukupno}</td>
+                  <td style={{ fontSize: 12, color: boja }}>{st}{r?.nestova ? ` · ${r.izrezanih}/${r.nestova} nest.` : ""}{r?.nenestano ? <div style={{ color: "var(--rust)" }}>nije nestano {r.nenestano} kom</div> : null}</td>
+                  <td className="f-mono" style={{ textAlign: "right" }}>{s?.savijeno || 0}{komadi && <div style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>{komadi}</div>}{s?.skart ? <div style={{ fontSize: 10.5, color: "var(--rust)" }}>škart {s.skart}</div> : null}</td>
+                  <td className="f-mono" style={{ textAlign: "right" }}>{x.grupa === GRUPA_SPOJNI ? "—" : ugr.get(x.kljuc) || 0}</td>
+                  <td className="f-mono" style={{ textAlign: "right", color: preostalo(x) ? "inherit" : "var(--green)", fontWeight: preostalo(x) ? 400 : 600 }}>{preostalo(x) || "✓"}{(s?.savijeno || 0) > x.ukupno && <div style={{ fontSize: 10.5, color: "var(--warning)" }}>višak {(s?.savijeno || 0) - x.ukupno}</div>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {profiliPrikaz.length === 0 && <EmptyState text="Nema profila za ovaj filtar." />}
+      <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 6 }}>Klik na redak: povijest profila i ručni upis. Rezanje: profil je izrezan kad su kvačeni svi nestovi u kojima se pojavljuje (svaki komad L1/L2…). Savijeno: kod profila u komadima broje se gotovi parovi (L1+L2).</div>
+    </div>
+  );
+
+  if (pogled === "rokovi") {
+    const redovi = rokoviStranica(projekt, pod, veze);
+    const bezRoka = redovi.filter((r) => !r.datum && !r.spremno && !r.otpremljeno).length;
+    sadrzaj = (
+      <div className="card" style={{ padding: 14 }}>
+        <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 8 }}>
+          Za svaki rok isporuke stranica: potrebni profili do tog datuma (i za već spremne stranice) prema savijenim. Kritično: nije izrezano a rok je za najviše {p.globalno?.pragRezanje ?? 2} {brojOblik(p.globalno?.pragRezanje ?? 2, "radni dan", "radna dana", "radnih dana")}, ili fali savijenih a rok je za najviše {p.globalno?.pragSavijanje ?? 1} {brojOblik(p.globalno?.pragSavijanje ?? 1, "radni dan", "radna dana", "radnih dana")}.
+          {bezRoka > 0 && <> · {bezRoka} stranica bez datuma isporuke se ne računa.</>}
+        </div>
+        {upoz.length === 0 ? <EmptyState text="Nema otvorenih rokova isporuke stranica (povežite tipove sa stranicama i upišite rokove u Kupaonice)." /> : upoz.map((r) => (
+          <details key={r.datum} open={r.razina === "kriticno"} style={{ borderBottom: "1px solid var(--line)", padding: "8px 0" }}>
+            <summary style={{ cursor: "pointer", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: 13 }}>
+              <strong className="f-mono">{fmtDate(r.datum)}</strong>
+              <span style={{ fontSize: 12, color: r.dana <= 1 ? "var(--rust)" : "var(--ink-soft)" }}>{opisDana(r.dana)}</span>
+              <span style={{ fontSize: 12 }}>{r.stranice.length} {brojOblik(r.stranice.length, "stranica", "stranice", "stranica")}: {brojStr(r)}</span>
+              <RazinaRoka r={r} />
+            </summary>
+            {r.fali.length > 0 && (
+              <div style={{ overflowX: "auto", marginTop: 6 }}>
+                <table className="erp-table" style={{ minWidth: 560 }}>
+                  <thead><tr><th>ECON</th><th>Profil</th><th style={{ textAlign: "right" }}>Treba do roka</th><th style={{ textAlign: "right" }}>Savijeno</th><th style={{ textAlign: "right" }}>Fali</th><th>Rezanje</th></tr></thead>
+                  <tbody>{r.fali.map((f) => <tr key={f.kljuc}><td className="f-mono">{f.econ}</td><td style={{ fontSize: 12.5 }}>{f.naziv}</td><td className="f-mono" style={{ textAlign: "right" }}>{f.treba}</td><td className="f-mono" style={{ textAlign: "right" }}>{f.savijeno}</td><td className="f-mono" style={{ textAlign: "right", color: "var(--rust)", fontWeight: 600 }}>{f.fali}</td><td style={{ fontSize: 12, color: STATUS_REZANJA[f.rezStatus][1] }}>{STATUS_REZANJA[f.rezStatus][0]}</td></tr>)}</tbody>
+                </table>
+              </div>
+            )}
+          </details>
+        ))}
+      </div>
+    );
+  }
+
+  if (pogled === "tipovi") {
+    const prijedlog = predloziVezeTipova(pod.tipovi, projekt.stavkeKomplet || []);
+    const neSpremljeni = pod.tipovi.filter((tp) => !veze[tp.tip] && prijedlog[tp.tip]);
+    const redovi = rokoviStranica(projekt, pod, veze);
+    const naStranici = (sid) => redovi.filter((r) => r.stranicaId === sid).reduce((a, r) => a + r.komada, 0);
+    sadrzaj = (
+      <div className="card" style={{ padding: 14 }}>
+        <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 8 }}>Tip kupaonice iz Excela (Glavni sklop) povezuje se sa stranicom projekta (Kupaonice → stavke kompleta) — preko nje aplikacija zna proizvodne brojeve i rokove isporuke. Više tipova smije ići na istu stranicu.</div>
+        {pr.uredjuje && neSpremljeni.length > 0 && <Btn size="sm" variant="primary" disabled={radi} style={{ marginBottom: 10 }} onClick={async () => { let n = 0; for (const tp of neSpremljeni) if (await postavka("veza", tp.tip, prijedlog[tp.tip])) n++; showToast(n === neSpremljeni.length ? `Spremljeno ${n} ${brojOblik(n, "veza", "veze", "veza")}.` : `Spremljeno ${n} od ${neSpremljeni.length} veza — provjerite ostale.`, 6000); }}>Prihvati prijedloge ({neSpremljeni.length})</Btn>}
+        <div style={{ overflowX: "auto" }}>
+          <table className="erp-table" style={{ minWidth: 640 }}>
+            <thead><tr><th>Tip iz Excela</th><th style={{ textAlign: "right" }}>Kupaonica</th><th>Stranica u projektu</th><th>Provjera</th></tr></thead>
+            <tbody>{pod.tipovi.map((tp) => {
+              const sid = veze[tp.tip] ?? "";
+              const prij = !veze[tp.tip] && prijedlog[tp.tip];
+              const tipoviIste = pod.tipovi.filter((x) => veze[x.tip] && veze[x.tip] === sid);
+              const zbroj = tipoviIste.reduce((a, x) => a + x.brojSklopova, 0);
+              const naSt = sid ? naStranici(sid) : 0;
+              return (
+                <tr key={tp.tip}>
+                  <td style={{ fontSize: 12.5 }}>{tp.tip}</td>
+                  <td className="f-mono" style={{ textAlign: "right" }}>{tp.brojSklopova}</td>
+                  <td>
+                    <select className="select" disabled={!pr.uredjuje || radi} value={sid} onChange={(e) => postavka("veza", tp.tip, e.target.value || null)}>
+                      <option value="">— nije povezano —</option>
+                      {(projekt.stavkeKomplet || []).map((s) => <option key={s.id} value={s.id}>{String(s.oznaka || "").trim() || "(bez oznake)"}</option>)}
+                    </select>
+                    {prij && <div style={{ fontSize: 11, color: "var(--warning)" }}>prijedlog: {String((projekt.stavkeKomplet || []).find((s) => s.id === prij)?.oznaka || "").trim()}{pr.uredjuje && <> · <button type="button" style={STIL_LINK_GUMBA} disabled={radi} onClick={() => postavka("veza", tp.tip, prij)}>Prihvati</button></>}</div>}
+                  </td>
+                  <td style={{ fontSize: 12 }}>{!sid ? <span style={{ color: "var(--ink-faint)" }}>—</span> : zbroj === naSt ? <span style={{ color: "var(--green)" }}>✓ {naSt} {brojOblik(naSt, "stranica", "stranice", "stranica")}</span> : <span style={{ color: "var(--warning)" }}>Excel {zbroj} kupaonica, u projektu {naSt} stranica</span>}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  if (pogled === "nestovi") {
+    const kv = kvaciceMapa(p.kvacice);
+    const bezNesta = pod.profili.filter((x) => rez.poProfilu.get(x.kljuc)?.status === "nema");
+    const zamjene = p.postavke.zamjene || {};
+    sadrzaj = (
+      <div className="card" style={{ padding: 14 }}>
+        {p.nestovi.length === 0 ? <EmptyState text="Još nema nestova. Programer lasera sprema izvoz iz CypNesta u 02 Nacrti\Laser za limove (npr. 1,00_199-01.xlsx)." /> : <>
+          {pr.rezanje && <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, fontSize: 12.5 }}>Datum rezanja za nove kvačice: <input className="input" type="date" style={{ width: 160 }} value={datumRezanja} onChange={(e) => setDatumRezanja(e.target.value)} /></div>}
+          {p.nestovi.map((f) => {
+            const ns = f.podaci?.nestovi || [];
+            const gotovo = ns.filter((n) => kv.has(kljucNesta(f.debljina, n.nest, n.otisak))).length;
+            return (
+              <details key={f.id} open={p.nestovi.length === 1} style={{ borderBottom: "1px solid var(--line)", padding: "8px 0" }}>
+                <summary style={{ cursor: "pointer", fontSize: 13 }}><strong>{fmtDeb(f.debljina)}</strong> · {f.naziv}{f.rev ? ` (revizija ${f.rev})` : ""} · izrezano <strong className="f-mono">{gotovo}/{ns.length}</strong> {brojOblik(ns.length, "nesta", "nesta", "nestova")}{pr.uredjuje && <> · <button type="button" style={STIL_LINK_GUMBA} disabled={radi} onClick={(e) => { e.preventDefault(); if (window.confirm(`Isključiti ${f.naziv}? Nestovi iz nje više se ne broje (npr. kriva datoteka ili obrisana iz mape). Može se vratiti u Povijesti.`)) aktivnostNesta(f, false); }}>Isključi</button></>}</summary>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 6, marginTop: 8 }}>
+                  {ns.map((n) => {
+                    const k = kv.get(kljucNesta(f.debljina, n.nest, n.otisak));
+                    return (
+                      <label key={n.nest} style={{ display: "flex", gap: 8, alignItems: "flex-start", border: "1px solid var(--line)", borderRadius: 4, padding: "6px 8px", background: k ? "var(--success-soft)" : "transparent", cursor: pr.rezanje ? "pointer" : "default" }}>
+                        <input type="checkbox" style={{ width: 20, height: 20, marginTop: 1 }} checked={!!k} disabled={!pr.rezanje || radi} onChange={() => kvaci(f, n, k)} />
+                        <span style={{ fontSize: 12 }}><strong>{n.nest}</strong> · {n.dijelovi.map((d) => d.dio).join(", ")}{k && <div style={{ color: "var(--ink-soft)", fontSize: 11 }}>izrezano {fmtDate(k.datumRezanja)} · {k.upisao}</div>}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </details>
+            );
+          })}
+          {rez.ostali.length > 0 && <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 10 }}><strong>Dijelovi u nestovima koji nisu na popisu profila</strong> (samo prikaz): {rez.ostali.map((o) => `${o.dio} (${fmtDeb(o.debljina)})`).join(", ")}</div>}
+          {bezNesta.length > 0 && (
+            <div style={{ marginTop: 12 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 600 }}>Profili koji nisu ni u jednom nestu ({bezNesta.length})</div>
+              <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 6 }}>Spojni profili istog razvijenog oblika nestaju se zajedno pod jednim imenom (npr. jedan spojni uključuje drugi) — povežite ih s dijelom iz nesta pa se rezanje broji.</div>
+              {bezNesta.map((x) => {
+                const dio = Object.entries(zamjene).find(([, l]) => l.includes(x.kljuc))?.[0] || "";
+                const dijelovi = [...new Set(p.nestovi.filter((f) => f.debljina === x.debljina).flatMap((f) => (f.podaci?.nestovi || []).flatMap((n) => n.dijelovi.map((d) => d.dio))))].sort();
+                return (
+                  <div key={x.kljuc} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12.5, marginBottom: 4 }}>
+                    <span className="f-mono" style={{ minWidth: 150 }}>{x.econ} · {x.naziv}</span>
+                    <select className="select" style={{ maxWidth: 360 }} disabled={!pr.uredjuje || radi} value={dio} onChange={async (e) => {
+                      const novi = e.target.value;
+                      const ostaje = (zamjene[dio] || []).filter((k) => k !== x.kljuc);
+                      if (dio && !(await postavka("zamjena", dio, ostaje.length ? ostaje : null))) return;
+                      if (novi) await postavka("zamjena", novi, [...(zamjene[novi] || []).filter((k) => k !== x.kljuc), x.kljuc]);
+                    }}>
+                      <option value="">— nestano zajedno s… —</option>
+                      {dijelovi.map((d) => <option key={d} value={d}>{d}</option>)}
+                    </select>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {Object.keys(zamjene).length > 0 && <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 8 }}>Povezano: {Object.entries(zamjene).map(([d, l]) => `${d} → ${l.map((k) => k.split("|")[0]).join(", ")}`).join(" · ")}</div>}
+        </>}
+      </div>
+    );
+  }
+
+  if (pogled === "povijest") {
+    const zadnji = p.zapisi.slice(0, 60);
+    sadrzaj = (
+      <div className="card" style={{ padding: 14 }}>
+        <div className="label" style={{ marginBottom: 6 }}>Verzije popisa profila i nestova</div>
+        <div style={{ overflowX: "auto" }}>
+          <table className="erp-table" style={{ minWidth: 700 }}>
+            <thead><tr><th>Datoteka</th><th>Primljeno</th><th>Stanje</th><th>Poruka</th></tr></thead>
+            <tbody>{[...p.povijest, ...p.povijestNestova].sort((a, b) => String(b.primljeno).localeCompare(String(a.primljeno))).slice(0, 40).map((x) => <tr key={x.id}><td style={{ fontSize: 12.5 }}>{x.naziv}<div style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>{x.vrsta === "nest" ? "nest" : "popis profila"} · {x.izvor === "most" ? "most" : x.primio}</div></td><td className="f-mono" style={{ fontSize: 12 }}>{fmtVrijemeKup(x.primljeno)}</td><td style={{ fontSize: 12 }}>{x.stanje}{x.odlucio ? ` (${x.odlucio})` : ""}{pr.uredjuje && x.vrsta === "nest" && ["zamijenjena", "iskljucena", "stariji"].includes(x.stanje) && <div><button type="button" style={STIL_LINK_GUMBA} disabled={radi} onClick={() => aktivnostNesta(x, true)}>Vrati kao aktivnu</button></div>}</td><td style={{ fontSize: 12, color: x.stanje === "greska" ? "var(--rust)" : "var(--ink-soft)" }}>{x.poruka}</td></tr>)}</tbody>
+          </table>
+        </div>
+        <div className="label" style={{ margin: "14px 0 6px" }}>Zadnji zapisi savijanja</div>
+        {zadnji.length === 0 ? <EmptyState text="Još nema zapisa." /> : (
+          <div style={{ overflowX: "auto" }}>
+            <table className="erp-table" style={{ minWidth: 700 }}>
+              <thead><tr><th>Datum rada</th><th>Profil</th><th>Vrsta</th><th style={{ textAlign: "right" }}>Kom</th><th>Operater</th><th>Upisao</th></tr></thead>
+              <tbody>{zadnji.map((z) => <tr key={z.id} style={z.ponisteno ? { opacity: 0.5, textDecoration: "line-through" } : undefined}><td className="f-mono">{fmtDate(z.datumRada)}</td><td className="f-mono" style={{ fontSize: 12 }}>{pod.profili.find((x) => x.kljuc === kljucZapisa(z.kljuc, p.postavke.preimenovanja))?.econ || z.kljuc.split("|")[0]}{z.komad ? `-${z.komad}` : ""}</td><td style={{ fontSize: 12 }}>{VRSTE_ZAPISA_PR[z.vrsta]}</td><td className="f-mono" style={{ textAlign: "right" }}>{z.kolicina}</td><td style={{ fontSize: 12 }}>{imeZap(db, z.operaterId) || "—"}</td><td style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{z.upisao} · {fmtVrijemeKup(z.upisano)}{z.ponisteno ? ` · poništio ${z.ponistio}` : ""}</td></tr>)}</tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {glava}
+      {novaVerzija}
+      {upozorenjaKartica}
+      {nav}
+      {sadrzaj}
+      {povijestKljuc && <PovijestProfilaModal projekt={projekt} db={db} p={p} izr={izr} kljuc={povijestKljuc} showToast={showToast} onSpremljeno={ucitaj} onClose={() => setPovijestKljuc(null)} />}
+      {qrOtvoren && <PracenjeQrListaModal projekt={projekt} izr={izr} verzija={p.aktivna} onClose={() => setQrOtvoren(false)} />}
+      {postavkeModal}
+    </div>
+  );
+}
+
+// Obrazac jednog zapisa (savijeno / škart / početno / korekcija) — u povijesti profila i na QR unosu.
+function ZapisSavijanjaObrazac({ projektId, profil, komadi, pocetniKomad = "", db, showToast, onSpremljeno, veliko = false, vrste = ["savijeno", "skart_savijanja"] }) {
+  const [operaterId, setOperaterId] = useState(() => { try { return localStorage.getItem(KLJUC_OPERATERA) || ""; } catch { return ""; } });
+  const imaKomade = komadi.some((k) => k);
+  const [komad, setKomad] = useState(() => (komadi.includes(pocetniKomad) ? pocetniKomad : komadi.length === 1 ? komadi[0] : ""));
+  const krivKomadSQr = !!pocetniKomad && !komadi.includes(pocetniKomad);
+  const [kolicina, setKolicina] = useState("");
+  const [skart, setSkart] = useState("");
+  const [vrsta, setVrsta] = useState(vrste[0]);
+  const [datum, setDatum] = useState(danasMjesno());
+  const [radi, setRadi] = useState(false);
+  const zahtjev = useRef(uid("zs"));
+  const operateri = operateriSavijanja(db);
+  const spremi = async () => {
+    const n = Number(kolicina), s = Number(skart || 0);
+    if (!operaterId && vrsta === "savijeno") { showToast("Odaberite operatera."); return; }
+    if (!Number.isInteger(n) || n === 0 || (vrsta !== "korekcija" && n < 0)) { showToast("Upišite broj komada."); return; }
+    if (!Number.isInteger(s) || s < 0) { showToast("Škart mora biti cijeli broj."); return; }
+    if (imaKomade && !komad) { showToast("Odaberite komad profila (L1, L2…)."); return; }
+    setRadi(true);
+    try { localStorage.setItem(KLJUC_OPERATERA, operaterId); } catch { /* bez pamćenja */ }
+    const osnova = { projektId, kljuc: profil.kljuc, komad, operaterId, datumRada: datum, izvor: veliko ? "qr" : "rucno" };
+    const zapisi = [{ ...osnova, zahtjevId: zahtjev.current, vrsta, kolicina: n }];
+    if (s > 0 && vrsta === "savijeno") zapisi.push({ ...osnova, zahtjevId: `${zahtjev.current}-s`, vrsta: "skart_savijanja", kolicina: s });
+    try {
+      const r = await potrosniApi("POST", "/api/pracenje/zapisi", { zapisi });
+      showToast(r.ponovljenih && !r.novih ? "Ovaj unos je već spremljen." : `Spremljeno: ${profil.econ || profil.naziv}${komad ? `-${komad}` : ""} ${n} kom${s ? `, škart ${s}` : ""}.`);
+      zahtjev.current = uid("zs");
+      setKolicina(""); setSkart("");
+      onSpremljeno?.();
+    } catch (e) { showToast(e.message, 7000); }
+    finally { setRadi(false); }
+  };
+  const vel = veliko ? { fontSize: 22, padding: "10px 12px", height: 52 } : {};
+  return (
+    <div>
+      <div style={{ display: "grid", gridTemplateColumns: veliko ? "1fr" : "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
+        <Field label="Operater">
+          <select className="select" style={vel} value={operaterId} onChange={(e) => setOperaterId(e.target.value)}>
+            <option value="">— odaberite —</option>
+            {operateri.map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
+          </select>
+        </Field>
+        {vrste.length > 1 && !veliko && <Field label="Vrsta"><select className="select" value={vrsta} onChange={(e) => setVrsta(e.target.value)}>{vrste.map((v) => <option key={v} value={v}>{VRSTE_ZAPISA_PR[v]}</option>)}</select></Field>}
+        {krivKomadSQr && <div style={{ fontSize: 12.5, color: "var(--rust)" }}>QR list je za komad {pocetniKomad}, a profil se sada reže {imaKomade ? `u komadima ${komadi.join(", ")}` : "u jednom komadu"} — ispišite novu QR listu{imaKomade ? " i odaberite komad" : ""}.</div>}
+        {imaKomade && (
+          <Field label="Komad profila">
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{komadi.map((k) => <Btn key={k} variant={komad === k ? "primary" : "ghost"} style={veliko ? { fontSize: 18, padding: "10px 18px" } : undefined} onClick={() => setKomad(k)}>{k}</Btn>)}</div>
+          </Field>
+        )}
+        <Field label={vrsta === "korekcija" ? "Količina (+/−)" : "Savinuto komada"}><input className="input f-mono" style={vel} type="number" inputMode="numeric" step="1" value={kolicina} onChange={(e) => setKolicina(e.target.value)} autoFocus={veliko} /></Field>
+        {vrsta === "savijeno" && <Field label="Škart (nije obavezno)"><input className="input f-mono" style={vel} type="number" inputMode="numeric" min="0" step="1" value={skart} onChange={(e) => setSkart(e.target.value)} /></Field>}
+        <Field label="Datum rada">
+          <div style={{ display: "flex", gap: 6 }}>
+            <input className="input" style={vel} type="date" value={datum} onChange={(e) => setDatum(e.target.value)} />
+            <Btn variant="ghost" onClick={() => { const d = new Date(); d.setDate(d.getDate() - 1); setDatum(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`); }}>Jučer</Btn>
+          </div>
+        </Field>
+      </div>
+      <Btn variant="primary" icon={Save} disabled={radi} style={veliko ? { width: "100%", justifyContent: "center", fontSize: 20, padding: "14px", marginTop: 12 } : { marginTop: 10 }} onClick={spremi}>{radi ? "Spremam…" : "Spremi"}</Btn>
+    </div>
+  );
+}
+
+// Zapisi jednog profila s poništavanjem (poslužitelj dopušta: svoj zapis unutar 30 min ili tko mijenja projekte).
+function ZapisiProfila({ zapisi, db, showToast, onPromjena, profilNaziv }) {
+  const ponisti = async (z) => {
+    if (!window.confirm(`Poništiti zapis ${VRSTE_ZAPISA_PR[z.vrsta]} ${z.kolicina} kom (${fmtDate(z.datumRada)})?`)) return;
+    try { await potrosniApi("POST", `/api/pracenje/zapisi/${encodeURIComponent(z.id)}/ponisti`, {}); showToast("Zapis poništen."); onPromjena?.(); } catch (e) { showToast(e.message, 7000); }
+  };
+  if (!zapisi.length) return <div style={{ fontSize: 12.5, color: "var(--ink-faint)" }}>Još nema zapisa za {profilNaziv}.</div>;
+  return (
+    <div style={{ overflowX: "auto" }}>
+      <table className="erp-table" style={{ minWidth: 560 }}>
+        <thead><tr><th>Datum</th><th>Vrsta</th><th>Komad</th><th style={{ textAlign: "right" }}>Kom</th><th>Operater</th><th>Upisao</th><th /></tr></thead>
+        <tbody>{zapisi.map((z) => (
+          <tr key={z.id} style={z.ponisteno ? { opacity: 0.5 } : undefined}>
+            <td className="f-mono">{fmtDate(z.datumRada)}</td><td style={{ fontSize: 12 }}>{VRSTE_ZAPISA_PR[z.vrsta]}{z.ponisteno ? " (poništeno)" : ""}</td><td className="f-mono">{z.komad || "—"}</td>
+            <td className="f-mono" style={{ textAlign: "right" }}>{z.kolicina}</td><td style={{ fontSize: 12 }}>{imeZap(db, z.operaterId) || "—"}</td>
+            <td style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{z.upisao} · {fmtVrijemeKup(z.upisano)}</td>
+            <td>{!z.ponisteno && <Btn size="sm" variant="ghost" onClick={() => ponisti(z)}>Poništi</Btn>}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function PovijestProfilaModal({ projekt, db, p, izr, kljuc, showToast, onSpremljeno, onClose }) {
+  const profil = izr.pod.profili.find((x) => x.kljuc === kljuc);
+  if (!profil) return null;
+  const r = izr.rez.poProfilu.get(kljuc);
+  const s = izr.sav.get(kljuc);
+  const zapisi = p.zapisi.filter((z) => kljucZapisa(z.kljuc, p.postavke.preimenovanja) === kljuc);
+  const tipovi = izr.pod.potreba.filter((x) => x.kljuc === kljuc);
+  return (
+    <Modal wide title={`${profil.econ || profil.naziv} · ${profil.naziv} · ${fmtDeb(profil.debljina)}`} onClose={onClose} footer={<Btn onClick={onClose}>Zatvori</Btn>}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8, fontSize: 13, marginBottom: 12 }}>
+        <div>Potrebno: <strong className="f-mono">{profil.ukupno}</strong></div>
+        <div>Rezanje: <strong style={{ color: STATUS_REZANJA[r?.status || "nema"][1] }}>{STATUS_REZANJA[r?.status || "nema"][0]}</strong>{r?.nestova ? ` (${r.izrezanih}/${r.nestova} nestova)` : ""}</div>
+        <div>Savijeno: <strong className="f-mono">{s?.savijeno || 0}</strong>{s?.skart ? ` · škart ${s.skart}` : ""}</div>
+        <div>Ugrađeno: <strong className="f-mono">{profil.grupa === GRUPA_SPOJNI ? "—" : izr.ugr.get(kljuc) || 0}</strong></div>
+      </div>
+      {r && Object.keys(r.komadi).some((k) => k) && <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 8 }}>Komadi: {Object.entries(r.komadi).map(([k, v]) => `${k}: izrezano ${v.izrezanih}/${v.nestova} nestova, savijeno ${s?.komadi?.[k] || 0}`).join(" · ")}</div>}
+      <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 12 }}>Tipovi: {tipovi.map((x) => `${x.tip} × ${x.uSklopu}`).join(", ") || "—"}</div>
+      {p.prava?.savijanje && (
+        <div className="card" style={{ padding: 12, marginBottom: 12 }}>
+          <div className="label" style={{ marginBottom: 6 }}>Ručni upis</div>
+          <ZapisSavijanjaObrazac projektId={projekt.id} profil={profil} komadi={komadiProfila(r)} db={db} showToast={showToast} onSpremljeno={onSpremljeno} vrste={["savijeno", "skart_savijanja", "pocetno", "korekcija"]} />
+        </div>
+      )}
+      <div className="label" style={{ marginBottom: 6 }}>Zapisi</div>
+      <ZapisiProfila zapisi={zapisi} db={db} showToast={showToast} onPromjena={onSpremljeno} profilNaziv={profil.naziv} />
+    </Modal>
+  );
+}
+
+// QR lista za savijanje (A4): po debljini, svaki profil (i komad L1/L2…) svoj QR — skenira se tabletom kod preše i upiše savinuta količina.
+// Lista ima i prazna polja pa radi i kao papirnati obrazac.
+function PracenjeQrListaModal({ projekt, izr, verzija, onClose }) {
+  const debljine = [...new Set(izr.pod.profili.map((x) => x.debljina))].sort((a, b) => a - b);
+  const [debljina, setDebljina] = useState(String(debljine[0] ?? ""));
+  const [samoNedovrseno, setSamoNedovrseno] = useState(true);
+  const [qr, setQr] = useState({});
+  const redovi = izr.pod.profili
+    .filter((x) => String(x.debljina) === debljina && (!samoNedovrseno || (izr.sav.get(x.kljuc)?.savijeno || 0) < x.ukupno))
+    .sort((a, b) => usporediPrirodno(a.oznaka || a.econ, b.oznaka || b.econ))
+    .flatMap((x) => komadiProfila(izr.rez.poProfilu.get(x.kljuc)).map((komad) => ({ x, komad, kod: kodSavijanja(projekt.id, x.kljuc, komad) })));
+  const kljucQr = redovi.map((r) => r.kod).join(",");
+  useEffect(() => {
+    let ugasen = false;
+    (async () => { const o = {}; for (const r of redovi) o[r.kod] = await QRCode.toDataURL(adresaSavijanja(r.kod), { margin: 0, scale: 6, errorCorrectionLevel: "M" }); if (!ugasen) setQr(o); })().catch(() => {});
+    return () => { ugasen = true; };
+  }, [kljucQr]); // eslint-disable-line react-hooks/exhaustive-deps
+  const spremno = redovi.every((r) => qr[r.kod]);
+  const naziv = `QR savijanje ${projekt.sifra} ${String(debljina).replace(".", ",")} mm`;
+  return (
+    <Modal xwide title={`QR lista za savijanje — ${projekt.sifra}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn><Btn variant="primary" icon={Printer} disabled={!spremno || !redovi.length} onClick={() => ispisPdf(naziv)}>Ispiši / PDF</Btn></>}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
+        <select className="select" style={{ width: 130 }} value={debljina} onChange={(e) => setDebljina(e.target.value)}>{debljine.map((d) => <option key={d} value={String(d)}>{fmtDeb(d)}</option>)}</select>
+        <label style={{ fontSize: 12.5, display: "flex", gap: 5, alignItems: "center" }}><input type="checkbox" checked={samoNedovrseno} onChange={(e) => setSamoNedovrseno(e.target.checked)} /> samo profili koji još nisu savijeni do kraja</label>
+        <span style={{ fontSize: 12, color: "var(--ink-soft)" }}>{redovi.length} redaka · plastificirajte list (QR 25 mm)</span>
+      </div>
+      <div className="print-doc" style={{ background: "#fff", color: "#111", fontFamily: "Arial, Helvetica, sans-serif", padding: 8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginBottom: 6 }}>
+          <strong style={{ fontSize: 14 }}>Savijanje — {projekt.sifra} · {fmtDeb(Number(debljina))}</strong>
+          <span>verzija popisa: {verzija?.naziv} ({fmtVrijemeKup(verzija?.primljeno)}) · ispisano {fmtDate(danasMjesno())}</span>
+        </div>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+          <thead><tr>{["QR", "Oznaka", "Profil", "Potrebno", "Savijeno (pri ispisu)", "Savinuto danas", "Operater"].map((h) => <th key={h} style={{ border: "1px solid #999", padding: "3px 5px", textAlign: "left", fontSize: 10.5 }}>{h}</th>)}</tr></thead>
+          <tbody>{redovi.map(({ x, komad, kod }) => (
+            <tr key={kod} style={{ breakInside: "avoid", pageBreakInside: "avoid" }}>
+              <td style={{ border: "1px solid #999", padding: "2mm", width: "29mm" }}>{qr[kod] ? <img src={qr[kod]} alt="" style={{ width: "25mm", height: "25mm", display: "block" }} /> : <div style={{ width: "25mm", height: "25mm" }} />}</td>
+              <td style={{ border: "1px solid #999", padding: "3px 6px", fontFamily: "'IBM Plex Mono', monospace", fontSize: 18, fontWeight: 700 }}>{x.econ}{komad ? `-${komad}` : ""}<div style={{ fontSize: 10, fontWeight: 400 }}>{x.oznaka}</div></td>
+              <td style={{ border: "1px solid #999", padding: "3px 6px" }}>{x.naziv}<div style={{ fontSize: 10, color: "#555" }}>{fmtDeb(x.debljina)}</div></td>
+              <td style={{ border: "1px solid #999", padding: "3px 6px", textAlign: "right", fontSize: 15 }}>{x.ukupno}</td>
+              <td style={{ border: "1px solid #999", padding: "3px 6px", textAlign: "right", fontSize: 15 }}>{komad ? izr.sav.get(x.kljuc)?.komadi?.[komad] || 0 : izr.sav.get(x.kljuc)?.savijeno || 0}</td>
+              <td style={{ border: "1px solid #999", width: "28mm" }} /><td style={{ border: "1px solid #999", width: "32mm" }} />
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </Modal>
+  );
+}
+
+// Unos savijanja nakon skeniranja QR koda (?sav=…): velike tipke za tablet kod preše; operater se pamti na uređaju.
+function SavijanjeQrModal({ kod, db, showToast, onClose }) {
+  const k = procitajKodSavijanja(kod);
+  const projekt = k ? (db.projekti || []).find((x) => x.id === k.projektId) : null;
+  const { podaci: p, greska, ucitaj } = usePracenjeProjekta(projekt?.id || "");
+  const izr = useMemo(() => (p && projekt ? izracunPracenja(p, projekt, db.praznici) : null), [p, projekt, db.praznici]);
+  const naslov = projekt ? `Savijanje — ${projekt.sifra}` : "Savijanje";
+  if (!k || !projekt) return <Modal title={naslov} onClose={onClose} footer={<Btn onClick={onClose}>Zatvori</Btn>}><div style={{ fontSize: 13 }}>QR kod nije prepoznat ili projekt nije pronađen.</div></Modal>;
+  if (!p || !izr) return <Modal title={naslov} onClose={onClose} footer={<Btn onClick={onClose}>Zatvori</Btn>}><div style={{ fontSize: 13, color: greska ? "var(--rust)" : "var(--ink-soft)" }}>{greska || (p ? "Projekt nema aktivni popis profila." : "Učitavanje…")}</div></Modal>;
+  const kljuc = kljucZapisa(k.kljuc, p.postavke.preimenovanja);
+  const profil = izr.pod.profili.find((x) => x.kljuc === kljuc);
+  if (!profil) return <Modal title={naslov} onClose={onClose} footer={<Btn onClick={onClose}>Zatvori</Btn>}><div style={{ fontSize: 13, color: "var(--rust)" }}>Profil s ovog lista više nije u aktivnom popisu profila (nova verzija Excela). Ispišite novu QR listu.</div></Modal>;
+  const s = izr.sav.get(kljuc);
+  const r = izr.rez.poProfilu.get(kljuc);
+  const zapisi = p.zapisi.filter((z) => kljucZapisa(z.kljuc, p.postavke.preimenovanja) === kljuc).slice(0, 5);
+  return (
+    <Modal title={naslov} onClose={onClose} footer={<Btn onClick={onClose}>Zatvori</Btn>}>
+      <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 26, fontWeight: 700 }}>{profil.econ}{k.komad ? `-${k.komad}` : ""}</div>
+      <div style={{ fontSize: 14, marginBottom: 8 }}>{profil.naziv} · {fmtDeb(profil.debljina)}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginBottom: 12, textAlign: "center" }}>
+        <div className="card" style={{ padding: 8 }}><div style={{ fontSize: 11, color: "var(--ink-soft)" }}>Potrebno</div><div className="f-mono" style={{ fontSize: 22, fontWeight: 700 }}>{profil.ukupno}</div></div>
+        <div className="card" style={{ padding: 8 }}><div style={{ fontSize: 11, color: "var(--ink-soft)" }}>Savijeno{k.komad ? ` ${k.komad}` : ""}</div><div className="f-mono" style={{ fontSize: 22, fontWeight: 700 }}>{k.komad ? s?.komadi?.[k.komad] || 0 : s?.savijeno || 0}</div></div>
+        <div className="card" style={{ padding: 8 }}><div style={{ fontSize: 11, color: "var(--ink-soft)" }}>Rezanje</div><div style={{ fontSize: 13, fontWeight: 600, color: STATUS_REZANJA[r?.status || "nema"][1], marginTop: 4 }}>{STATUS_REZANJA[r?.status || "nema"][0]}</div></div>
+      </div>
+      {p.prava?.savijanje ? <ZapisSavijanjaObrazac projektId={projekt.id} profil={profil} komadi={komadiProfila(r)} pocetniKomad={k.komad} db={db} showToast={showToast} onSpremljeno={ucitaj} veliko /> : <div style={{ fontSize: 13, color: "var(--rust)" }}>Vaša pozicija ne upisuje savijanje (Proizvodnja → Savijanje profila).</div>}
+      <div className="label" style={{ margin: "14px 0 6px" }}>Zadnji zapisi</div>
+      <ZapisiProfila zapisi={zapisi} db={db} showToast={showToast} onPromjena={ucitaj} profilNaziv={profil.naziv} />
+    </Modal>
+  );
+}
+
+// Proizvodnja → Savijanje profila: dnevni unos (zamjena za Excel dnevnik savijanja) i pregled zapisa za dan.
+function SavijanjeProfilaStranica({ db, showToast }) {
+  const projekti = (db.projekti || []).filter((x) => x.koristiNormativ && !["Arhiviran"].includes(x.status)).sort((a, b) => usporediPrirodno(b.sifra, a.sifra));
+  const [projektId, setProjektIdSirovo] = useState(projekti[0]?.id || "");
+  // redci su prepoznati prema profilima odabranog projekta — kod promjene projekta počinje se ispočetka
+  const setProjektId = (id) => { if (redovi.some((r) => r.oznaka.trim() || r.kolicina) && !window.confirm("Promjena projekta briše neupisane retke. Nastaviti?")) return; setProjektIdSirovo(id); setRedovi([prazanRed()]); };
+  const projekt = projekti.find((x) => x.id === projektId);
+  const { podaci: p, ucitaj } = usePracenjeProjekta(projektId);
+  const izr = useMemo(() => (p && projekt ? izracunPracenja(p, projekt, db.praznici) : null), [p, projekt, db.praznici]);
+  const [datum, setDatum] = useState(danasMjesno());
+  const prazanRed = () => ({ id: uid("dr"), oznaka: "", kljuc: "", komad: "", kolicina: "", operaterId: (() => { try { return localStorage.getItem(KLJUC_OPERATERA) || ""; } catch { return ""; } })(), napomena: "" });
+  const [redovi, setRedovi] = useState(() => [prazanRed()]);
+  const [ostalo, setOstalo] = useState({ tekst: "", kolicina: "", operaterId: "" });
+  const zahtjevOstalo = useRef(uid("zo"));
+  const [dan, setDan] = useState({ zapisi: [], ucitano: false });
+  const [radi, setRadi] = useState(false);
+  const operateri = operateriSavijanja(db);
+  const ucitajDan = async () => { try { const r = await potrosniApi("GET", `/api/pracenje/zapisi?od=${datum}&do=${datum}`); setDan({ zapisi: r.zapisi || [], ucitano: true }); } catch (e) { setDan({ zapisi: [], ucitano: true, greska: e.message }); } };
+  useEffect(() => { ucitajDan(); }, [datum]); // eslint-disable-line react-hooks/exhaustive-deps
+  const profili = izr?.pod.profili || [];
+  const postaviRed = (id, patch) => setRedovi((rs) => rs.map((r) => {
+    if (r.id !== id) return r;
+    const n = { ...r, ...patch };
+    if ("oznaka" in patch) { const pog = nadjiProfilPoOznaci(patch.oznaka, profili); n.kljuc = pog.length === 1 ? pog[0].profil.kljuc : ""; n.komad = pog.length === 1 ? pog[0].komad : ""; n.pogodaka = pog.length; }
+    return n;
+  }));
+  const spremiSve = async () => {
+    const za = redovi.filter((r) => r.oznaka.trim() || r.kolicina);
+    const lose = za.filter((r) => !r.kljuc || !Number.isInteger(Number(r.kolicina)) || Number(r.kolicina) <= 0 || !r.operaterId);
+    if (!za.length) { showToast("Nema redaka za spremanje."); return; }
+    if (lose.length) { showToast("Svaki redak treba prepoznat profil, količinu i operatera."); return; }
+    setRadi(true);
+    try {
+      const r = await potrosniApi("POST", "/api/pracenje/zapisi", { zapisi: za.map((x) => ({ zahtjevId: x.id, projektId, kljuc: x.kljuc, komad: x.komad, vrsta: "savijeno", kolicina: Number(x.kolicina), operaterId: x.operaterId, datumRada: datum, izvor: "dnevni", tekst: x.napomena })) });
+      showToast(`Spremljeno ${r.novih} zapisa${r.ponovljenih ? ` (${r.ponovljenih} već spremljeno)` : ""}.`);
+      setRedovi([prazanRed()]);
+      ucitaj(); ucitajDan();
+    } catch (e) { showToast(e.message, 7000); }
+    finally { setRadi(false); }
+  };
+  const spremiOstalo = async () => {
+    const n = Number(ostalo.kolicina);
+    if (!ostalo.tekst.trim() || !Number.isInteger(n) || n <= 0) { showToast("Upišite RN / oznaku i količinu."); return; }
+    if (radi) return;
+    setRadi(true);
+    try { await potrosniApi("POST", "/api/pracenje/zapisi", { zapisi: [{ zahtjevId: zahtjevOstalo.current, vrsta: "ostalo", projektId: "", kolicina: n, operaterId: ostalo.operaterId, datumRada: datum, izvor: "dnevni", tekst: ostalo.tekst }] }); zahtjevOstalo.current = uid("zo"); showToast("Spremljeno."); setOstalo({ ...ostalo, tekst: "", kolicina: "" }); ucitajDan(); } catch (e) { showToast(e.message, 7000); }
+    finally { setRadi(false); }
+  };
+  const vecUpisano = (r) => dan.zapisi.filter((z) => !z.ponisteno && z.projektId === projektId && z.kljuc === r.kljuc && (z.komad || "") === (r.komad || "") && z.operaterId === r.operaterId && z.vrsta === "savijeno").reduce((a, z) => a + z.kolicina, 0);
+  const nazivProfila = (z) => { const pr = (db.projekti || []).find((x) => x.id === z.projektId); return z.vrsta === "ostalo" ? z.tekst : `${pr?.sifra || ""} ${z.kljuc.split("|")[0]}${z.komad ? `-${z.komad}` : ""}`; };
+  return (
+    <div>
+      <div className="card" style={{ padding: 14, marginBottom: 14 }}>
+        <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 10 }}>
+          <Field label="Datum rada"><input className="input" type="date" value={datum} onChange={(e) => setDatum(e.target.value)} /></Field>
+          <Field label="Projekt (kupaonice)"><select className="select" value={projektId} onChange={(e) => setProjektId(e.target.value)}>{projekti.map((x) => <option key={x.id} value={x.id}>{x.sifra} — {x.naziv}</option>)}</select></Field>
+          <div style={{ fontSize: 12, color: "var(--ink-soft)", paddingBottom: 8 }}>{!p ? "Učitavanje…" : !izr ? "Projekt nema popis profila (SheetMetal Excel)." : `${profili.length} profila · upišite oznaku kao na profilu (npr. 99-8, 99-008-L1 ili naziv profila)`}</div>
+        </div>
+        {izr && p?.prava?.savijanje && <>
+          <div style={{ overflowX: "auto" }}>
+            <table className="erp-table" style={{ minWidth: 760 }}>
+              <thead><tr><th style={{ width: 170 }}>Oznaka profila</th><th>Prepoznato</th><th style={{ width: 90 }}>Kom</th><th style={{ width: 200 }}>Operater</th><th>Napomena</th><th style={{ width: 36 }} /></tr></thead>
+              <tbody>{redovi.map((r) => {
+                const prof = profili.find((x) => x.kljuc === r.kljuc);
+                const vec = r.kljuc && r.operaterId ? vecUpisano(r) : 0;
+                return (
+                  <tr key={r.id}>
+                    <td><input className="input f-mono" value={r.oznaka} onChange={(e) => postaviRed(r.id, { oznaka: e.target.value })} /></td>
+                    <td style={{ fontSize: 12 }}>{prof ? <>{prof.econ}{r.komad ? `-${r.komad}` : ""} · {prof.naziv} · {fmtDeb(prof.debljina)}{vec > 0 && <div style={{ color: "var(--warning)" }}>već upisano danas za ovog operatera: {vec} kom</div>}</> : r.oznaka.trim() ? (
+                      r.pogodaka > 1 ? <select className="select" value="" onChange={(e) => postaviRed(r.id, { kljuc: e.target.value })}><option value="">više profila — odaberite</option>{nadjiProfilPoOznaci(r.oznaka, profili).map((x) => <option key={x.profil.kljuc} value={x.profil.kljuc}>{x.profil.econ} · {x.profil.naziv}</option>)}</select> : <span style={{ color: "var(--rust)" }}>nije pronađeno</span>) : null}</td>
+                    <td><input className="input f-mono" type="number" min="1" step="1" value={r.kolicina} onChange={(e) => postaviRed(r.id, { kolicina: e.target.value })} /></td>
+                    <td><select className="select" value={r.operaterId} onChange={(e) => postaviRed(r.id, { operaterId: e.target.value })}><option value="">—</option>{operateri.map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}</select></td>
+                    <td><input className="input" value={r.napomena} onChange={(e) => postaviRed(r.id, { napomena: e.target.value })} /></td>
+                    <td><button type="button" className="btn btn-icon btn-ghost" aria-label="Ukloni redak" onClick={() => setRedovi((rs) => (rs.length > 1 ? rs.filter((x) => x.id !== r.id) : [prazanRed()]))}><X size={13} /></button></td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </div>
+          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <Btn size="sm" icon={Plus} onClick={() => setRedovi((rs) => [...rs, { ...prazanRed(), operaterId: rs[rs.length - 1]?.operaterId || "" }])}>Dodaj redak</Btn>
+            <Btn size="sm" variant="primary" icon={Save} disabled={radi} onClick={spremiSve}>Spremi sve</Btn>
+          </div>
+        </>}
+        {izr && !p?.prava?.savijanje && <div style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>Vaša pozicija može samo pregledavati savijanje.</div>}
+      </div>
+      {p?.prava?.savijanje && (
+        <div className="card" style={{ padding: 14, marginBottom: 14 }}>
+          <div className="label" style={{ marginBottom: 6 }}>Ostalo savijanje (izvan kupaonica — npr. drugi kupci, 40-04)</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+            <Field label="RN i oznaka"><input className="input" style={{ minWidth: 240 }} placeholder="npr. RN 40-04-12 kutnik 50×50" value={ostalo.tekst} onChange={(e) => setOstalo({ ...ostalo, tekst: e.target.value })} /></Field>
+            <Field label="Kom"><input className="input f-mono" style={{ width: 90 }} type="number" min="1" step="1" value={ostalo.kolicina} onChange={(e) => setOstalo({ ...ostalo, kolicina: e.target.value })} /></Field>
+            <Field label="Operater"><select className="select" value={ostalo.operaterId} onChange={(e) => setOstalo({ ...ostalo, operaterId: e.target.value })}><option value="">—</option>{operateri.map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}</select></Field>
+            <Btn size="sm" variant="primary" disabled={radi} onClick={spremiOstalo}>Spremi</Btn>
+          </div>
+        </div>
+      )}
+      <div className="card" style={{ padding: 14 }}>
+        <div className="label" style={{ marginBottom: 6 }}>Upisano za {fmtDate(datum)} ({dan.zapisi.filter((z) => !z.ponisteno).length})</div>
+        {dan.greska ? <div style={{ color: "var(--rust)", fontSize: 12.5 }}>{dan.greska}</div> : dan.zapisi.length === 0 ? <EmptyState text="Za ovaj dan još nema zapisa." /> : (
+          <div style={{ overflowX: "auto" }}>
+            <table className="erp-table" style={{ minWidth: 640 }}>
+              <thead><tr><th>Profil / opis</th><th>Vrsta</th><th style={{ textAlign: "right" }}>Kom</th><th>Operater</th><th>Upisao</th><th /></tr></thead>
+              <tbody>{dan.zapisi.map((z) => (
+                <tr key={z.id} style={z.ponisteno ? { opacity: 0.5 } : undefined}>
+                  <td className="f-mono" style={{ fontSize: 12.5 }}>{nazivProfila(z)}</td><td style={{ fontSize: 12 }}>{VRSTE_ZAPISA_PR[z.vrsta]}{z.ponisteno ? " (poništeno)" : ""}</td>
+                  <td className="f-mono" style={{ textAlign: "right" }}>{z.kolicina}</td><td style={{ fontSize: 12 }}>{imeZap(db, z.operaterId) || "—"}</td><td style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{z.upisao} · {fmtVrijemeKup(z.upisano)}</td>
+                  <td>{!z.ponisteno && <Btn size="sm" variant="ghost" onClick={async () => { if (!window.confirm("Poništiti ovaj zapis?")) return; try { await potrosniApi("POST", `/api/pracenje/zapisi/${encodeURIComponent(z.id)}/ponisti`, {}); showToast("Zapis poništen."); ucitajDan(); ucitaj(); } catch (e) { showToast(e.message, 7000); } }}>Poništi</Btn>}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+        <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 8 }}>Skeniranje: QR lista za savijanje ispisuje se u projektu (kartica Praćenje izrade). Tablet kod preše skenira QR kamerom i otvara unos za taj profil.</div>
+      </div>
+    </div>
+  );
+}
+
+// Plan rezanja → program laser limova (npr. "1,00_199-01"): nestovi te debljine tog projekta s kućicom "izrezano".
+const debljinaIzPrograma = (broj) => { const m = String(broj || "").trim().match(/^(\d+(?:[.,]\d+)?)\s*(?:mm)?[_\s-]/i); if (!m) return null; const n = Number(m[1].replace(",", ".")); return Number.isFinite(n) && n > 0 ? n : null; };
+function NestoviProgramaModal({ program, db, showToast, onClose }) {
+  const nalog = (db.radniNalozi || []).find((r) => r.id === program.radniNalogId);
+  const projekt = nalog ? (db.projekti || []).find((x) => x.id === nalog.projektId) : null;
+  const debljina = debljinaIzPrograma(program.brojPrograma);
+  const { podaci: p, setPodaci, greska, ucitaj } = usePracenjeProjekta(projekt?.id || "");
+  const [datumRezanja, setDatumRezanja] = useState(danasMjesno());
+  const [radi, setRadi] = useState(false);
+  const datoteke = (p?.nestovi || []).filter((x) => Number(x.debljina) === debljina);
+  const kv = kvaciceMapa(p?.kvacice || []);
+  const kvaci = async (f, n, k) => {
+    if (radi) return;
+    setRadi(true);
+    try { setPodaci(await potrosniApi("POST", k ? `/api/pracenje/kvacica/${encodeURIComponent(k.id)}/ponisti` : "/api/pracenje/kvacica", k ? {} : { projektId: projekt.id, debljina, nest: n.nest, datumRezanja, datotekaId: f.id })); }
+    catch (e) { showToast(e.message, 7000); ucitaj(); }
+    finally { setRadi(false); }
+  };
+  const f = datoteke[0];
+  return (
+    <Modal wide title={`Nestovi — program ${program.brojPrograma}`} onClose={onClose} footer={<Btn onClick={onClose}>Zatvori</Btn>}>
+      {!projekt ? <div style={{ fontSize: 13 }}>Program nije vezan na radni nalog projekta.</div>
+        : debljina == null ? <div style={{ fontSize: 13 }}>Iz broja programa se ne vidi debljina (očekuje se npr. 1,00_{String(projekt.sifra).replace(/^RN\s*/i, "")}).</div>
+        : !p ? <div style={{ fontSize: 13, color: greska ? "var(--rust)" : "var(--ink-soft)" }}>{greska || "Učitavanje…"}</div>
+        : !f ? <div style={{ fontSize: 13 }}>Za {projekt.sifra} nema nest datoteke debljine {fmtDeb(debljina)} (02 Nacrti\Laser za limove).</div>
+        : <>
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 6, fontSize: 13 }}>
+            <span>{projekt.sifra} · {fmtDeb(debljina)}</span>
+            {p.prava?.rezanje && <span style={{ display: "flex", gap: 6, alignItems: "center" }}>Datum rezanja: <input className="input" type="date" style={{ width: 160 }} value={datumRezanja} onChange={(e) => setDatumRezanja(e.target.value)} /></span>}
+          </div>
+          <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 8 }}>Kvačite nest tek kad su izrezane sve ploče tog nesta.</div>
+          {datoteke.map((df) => {
+            const ns = df.podaci?.nestovi || [];
+            const gotovo = ns.filter((n) => kv.has(kljucNesta(df.debljina, n.nest, n.otisak))).length;
+            return (
+              <div key={df.id} style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 13, marginBottom: 6 }}><strong>{df.naziv}</strong>{df.rev ? ` (rev ${df.rev})` : ""} · izrezano <strong className="f-mono">{gotovo}/{ns.length}</strong></div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 8 }}>
+                  {ns.map((n) => {
+                    const k = kv.get(kljucNesta(df.debljina, n.nest, n.otisak));
+                    return (
+                      <label key={n.nest} style={{ display: "flex", gap: 10, alignItems: "flex-start", border: "1px solid var(--line)", borderRadius: 4, padding: "10px", background: k ? "var(--success-soft)" : "transparent", cursor: p.prava?.rezanje ? "pointer" : "default" }}>
+                        <input type="checkbox" style={{ width: 26, height: 26, flexShrink: 0 }} checked={!!k} disabled={!p.prava?.rezanje || radi} onChange={() => kvaci(df, n, k)} />
+                        <span style={{ fontSize: 12.5 }}><strong style={{ fontSize: 15 }}>{n.nest}</strong><div>{n.dijelovi.map((d) => d.dio).join(", ")}</div>{k && <div style={{ color: "var(--ink-soft)", fontSize: 11 }}>{fmtDate(k.datumRezanja)} · {k.upisao}</div>}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </>}
+    </Modal>
+  );
+}
+
 function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt: patchProjektAsync, patchUpiti, showToast, setPage, naPonudu, onClose, mojId, otvoriKvalitetu, spremiProjekt, mozeUredjivati = true, vidiZaradu = false }) {
   const kupac = db.kupci.find((k) => k.id === projekt.kupacId);
   const voditelj = db.zaposlenici.find((z) => z.id === projekt.voditeljId);
@@ -15466,6 +16305,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
     { key: "nalozi", naziv: "Radni nalozi", broj: nalozi.length ? String(nalozi.length) : "" },
     ...(koristiNormativ ? [{ key: "spojni", naziv: "Spojni", broj: spojniRez && spojniRez.redovi.length ? `${spojniRez.redovi.length}${spojniRez.postotak != null ? ` · ${(Math.round(spojniRez.postotak * 10) / 10).toLocaleString("hr-HR")} %${spojniRez.iznadPraga ? " ⚠" : ""}` : ""}` : "" }] : []),
     ...(koristiNormativ ? [{ key: "kupaonice", naziv: "Kupaonice", broj: proizvodniBrojevi.length ? `${proizvodniBrojevi.length} PB` : "" }] : []),
+    ...(koristiNormativ ? [{ key: "pracenje", naziv: "Praćenje izrade", broj: "" }] : []),
     ...(projekt.obracunSituacije ? [{ key: "obracun", naziv: "Obračun", broj: "" }] : []),
     ...(vidiZaradu ? [{ key: "zarada", naziv: "Zarada", broj: "" }] : []),
   ];
@@ -15550,6 +16390,7 @@ function ProjektDetaljModal({ projekt, db, update, spremiNormativ, patchProjekt:
 
       {tab === "zarada" && vidiZaradu && <ZaradaProjektaTab projekt={projekt} db={db} />}
 
+      {tab === "pracenje" && koristiNormativ && <PracenjeIzradeKartica projekt={projekt} db={db} showToast={showToast || (() => {})} />}
       {tab === "spojni" && koristiNormativ && (
         <SpojniProfiliKartica projekt={projekt} db={db} update={update} patchProjekt={patchProjekt} showToast={showToast || (() => {})} mojId={mojId} mozeUredjivati={mozeUredjivati} onNarudzbaViska={(n) => setNarudzbaModal({ narudzba: n })} />
       )}
