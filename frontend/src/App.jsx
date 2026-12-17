@@ -28,6 +28,7 @@ import { matricaPotrosnje, zaNarucivanje, parsirajUvoz, MJESECI_KRATKO } from ".
 import { stanjeKioska, kioskoviBezSignala, NAZIV_VRSTE_KIOSKA } from "./kioskPracenje";
 import { sazmiSliku, adresaUtovara, tokenIzUpita, grupirajPoDatumu, stanjeSlike, NAZIV_STANJA as NAZIV_STANJA_SLIKE } from "./utovarFotografije";
 import { parsirajOznake, sazetakPozicija, rasporediNaljepnice, adresaMontaze, tokenMontazeIzUpita } from "./montazaOznake";
+import { sadrzajKarticeOperatera, karticeZaIspis, normalizirajKod } from "./karticaOperatera";
 import { ZAVRSNI_NS, IZVORI_NS, MJERE_NS, BOJA_STATUSA_NS, prazniPodaciNs, novaAktivnost, kasneAktivnosti, sljedeciRok, nedostajeZaOcjenu, filtrirajNs, sazetakNs, zadaniNositelj, vrijemeHr } from "./nesukladnosti";
 import { napraviPdfNesukladnosti } from "./pdfNesukladnosti";
 import { imaTermine, sortiraniTermini, rokIzTermina, stanjaTermina, projektSEfektivnimRokom, rokoviDijelova, posloviPoTerminima, redoviKalendara, grupirajPoTjednima, pocetakTjedna, dodajDane as dodajDaneISO } from "./terminiIsporuke";
@@ -4986,7 +4987,11 @@ async function ispisiNaljepniceMaterijala(popis, nazivTvrtke) {
     + (n.dimenzije ? `<div class="dim">${escHtml(n.dimenzije)}</div>` : "") + `</div>`
     + [["Kvaliteta", n.kvaliteta], ["Šarža", n.sarza]].filter(([, v]) => v).map(([k, v]) => `<div class="r"><b>${k}:</b> ${escHtml(v)}</div>`).join("")
     + `</div></div>`).join("");
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Naljepnice materijala</title><style>${css}</style></head><body>${tijelo}</body></html>`;
+  ispisiUOkviru(`<!doctype html><html><head><meta charset="utf-8"><title>Naljepnice materijala</title><style>${css}</style></head><body>${tijelo}</body></html>`);
+}
+
+// Ispis gotovog HTML-a kroz skriveni okvir (bez skočnog prozora): čeka slike (QR) pa otvara dijalog za ispis.
+function ispisiUOkviru(html) {
   const okvir = document.createElement("iframe");
   okvir.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
   document.body.appendChild(okvir);
@@ -4996,6 +5001,66 @@ async function ispisiNaljepniceMaterijala(popis, nazivTvrtke) {
   const ispisi = () => { okvir.contentWindow.focus(); okvir.contentWindow.onafterprint = ukloni; okvir.contentWindow.print(); setTimeout(() => { if (okvir.isConnected) okvir.remove(); }, 60000); };
   const slike = [...d.images];
   Promise.all(slike.map((i) => (i.complete ? Promise.resolve() : new Promise((r) => { i.onload = r; i.onerror = r; })))).then(() => setTimeout(ispisi, 100));
+}
+
+// QR kartice operatera na istom pisaču naljepnica (70×48 mm, jedna kartica = jedna naljepnica).
+// QR sadrži samo tekst "OP:<kiosk kod>" (vidi karticaOperatera.js) — skener uz prešu po njemu zna tko radi.
+// Kiosk kod je često broj NFC kartice, zato se na naljepnici NE ispisuje kao tekst (samo u QR-u).
+async function ispisiKarticeOperatera(popis, nazivTvrtke) {
+  const zaIspis = popis.filter((k) => k.kod);
+  if (!zaIspis.length) return;
+  const qr = {};
+  for (const k of zaIspis) if (!qr[k.kod]) qr[k.kod] = await QRCode.toDataURL(sadrzajKarticeOperatera(k.kod), { margin: 0, scale: 10, errorCorrectionLevel: "M" });
+  const css = "@page{size:70mm 48mm;margin:0}html,body{margin:0;padding:0}.n{width:70mm;height:48mm;box-sizing:border-box;padding:3mm;display:flex;gap:3mm;align-items:center;page-break-after:always;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#000}.n:last-child{page-break-after:auto}.n img{width:33mm;height:33mm;flex:none;image-rendering:pixelated}.t{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:space-between;overflow-wrap:anywhere}.t .v{font-size:7pt;font-weight:700;letter-spacing:.6pt;text-transform:uppercase}.t .p{font-size:15pt;font-weight:700;line-height:1.1}.t .i{font-size:13pt;line-height:1.15}.t .f{font-size:7pt;color:#333}";
+  const tijelo = zaIspis.map((k) => `<div class="n"><img src="${qr[k.kod]}" alt=""><div class="t"><div class="v">Kartica operatera</div><div><div class="p">${escHtml(k.prezime)}</div><div class="i">${escHtml(k.ime)}</div></div><div class="f">${escHtml(nazivTvrtke || "")}</div></div></div>`).join("");
+  ispisiUOkviru(`<!doctype html><html><head><meta charset="utf-8"><title>Kartice operatera</title><style>${css}</style></head><body>${tijelo}</body></html>`);
+}
+
+// Odabir zaposlenika za ispis QR kartica operatera (gumb iznad popisa zaposlenika).
+function KarticeOperateraModal({ db, onClose, showToast }) {
+  const popis = useMemo(() => {
+    const aktivni = (db.zaposlenici || []).filter((z) => aktivanDanas(z) && z.status === "Aktivan");
+    const stanje = new Map(karticeZaIspis(db.zaposlenici).map((k) => [k.id, k]));
+    return aktivni.map((z) => ({ ...stanje.get(z.id), grupa: grupaEvidencije(z, db.pozicijeZaposlenika) }))
+      .sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr"));
+  }, [db.zaposlenici, db.pozicijeZaposlenika]);
+  const [odabrani, setOdabrani] = useState(() => new Set());
+  const ispravni = popis.filter((k) => !k.problem);
+  const prebaci = (id) => setOdabrani((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const ispisi = () => {
+    const zaIspis = ispravni.filter((k) => odabrani.has(k.id));
+    if (!zaIspis.length) { showToast("Označite barem jednog zaposlenika."); return; }
+    ispisiKarticeOperatera(zaIspis, db.postavkeTvrtke?.naziv).catch(() => showToast("Greška pri pripremi kartica."));
+  };
+  return (
+    <Modal title="QR kartice operatera" onClose={onClose} wide footer={<>
+      <Btn variant="ghost" onClick={onClose}>Zatvori</Btn>
+      <Btn variant="primary" icon={Printer} onClick={ispisi} disabled={!odabrani.size}>Ispiši {odabrani.size ? `(${odabrani.size})` : ""}</Btn>
+    </>}>
+      <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginBottom: 10 }}>
+        Kartica se ispisuje na pisaču naljepnica (70×48 mm, kao naljepnice materijala). Operater uz prešu prvo skenira svoju karticu, pa profile — tako se zna tko je evidentirao. QR sadrži kiosk kod zaposlenika; ako se kod promijeni, staru karticu treba baciti i ispisati novu.
+      </div>
+      <div style={{ display: "flex", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+        <Btn variant="ghost" size="sm" onClick={() => setOdabrani(new Set(ispravni.map((k) => k.id)))}>Označi sve ({ispravni.length})</Btn>
+        <Btn variant="ghost" size="sm" onClick={() => setOdabrani(new Set(ispravni.filter((k) => k.grupa === "radiona").map((k) => k.id)))}>Samo radiona</Btn>
+        <Btn variant="ghost" size="sm" onClick={() => setOdabrani(new Set())}>Odznači sve</Btn>
+      </div>
+      <div className="card" style={{ maxHeight: 420, overflowY: "auto", padding: 0 }}>
+        <table className="erp-table" style={{ width: "100%" }}>
+          <tbody>
+            {popis.map((k) => (
+              <tr key={k.id} style={{ borderTop: "1px solid var(--line)", opacity: k.problem ? 0.6 : 1 }}>
+                <td style={{ width: 32, padding: "6px 10px" }}><input type="checkbox" disabled={!!k.problem} checked={odabrani.has(k.id)} onChange={() => prebaci(k.id)} /></td>
+                <td style={{ padding: "6px 4px", fontSize: 12.5 }}><strong>{k.prezime}</strong> {k.ime}</td>
+                <td className="f-mono" style={{ padding: "6px 10px", fontSize: 12 }}>{k.kod || "—"}</td>
+                <td style={{ padding: "6px 10px", fontSize: 11.5, color: "var(--rust)" }}>{k.problem ? `${k.problem} — uredite zaposlenika` : ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Modal>
+  );
 }
 
 // Kartica matičnog broja: otvara se skeniranjem QR koda s naljepnice (?mb=3700) — materijal, šarža, atest,
@@ -28371,6 +28436,8 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
   const [izbornikPrijave, setIzbornikPrijave] = useState(false);
   const [popisBodova, setPopisBodova] = useState(false);
   const [povijestKorekcija, setPovijestKorekcija] = useState(false);
+  const [karticeOperatera, setKarticeOperatera] = useState(false);
+  const [qrKarticePregled, setQrKarticePregled] = useState(""); // slika QR-a kartice operatera u obrascu zaposlenika
   const imaObracun = dozvKartice.some((k) => k.key === "obracun"); // bodovi i ostali podaci o plaći pojedinca, popis bodova i povijest korekcija: samo uz karticu Obračun plaća
   const mozeObracunMijenjati = dozvolaZaKarticu(mojaPozicija, "zaposlenici", "obracun").izmjene;
   // gumbi iznad popisa: pravo koje inače trebaju + kvačica te pozicije u Pozicije (vidi KARTICE_MODULA.zaposlenici.funkcije)
@@ -28380,6 +28447,16 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
 
   const emptyZap = { ime: "", prezime: "", pozicijaId: db.pozicijeZaposlenika[0]?.id || "", email: "", telefon: "", status: "Aktivan", datumZaposlenja: todayISO(), kompetencije: [], rfidKod: "", bodovi: 0, udaljenostKm: 0, koristiPrehranuUTvrtki: false, satnicaKooperant: 0, fiksniMjesecniIznos: 0, naknadaPrijevoz: 0, maticniBroj: "", dodatniStazGodine: 0, radnoVrijeme: "puno" };
   const [zapForm, setZapForm] = useState(emptyZap);
+  useEffect(() => {
+    const sadrzaj = modal === "zap" ? sadrzajKarticeOperatera(zapForm.rfidKod) : "";
+    if (!sadrzaj) { setQrKarticePregled(""); return; }
+    let aktivno = true;
+    QRCode.toDataURL(sadrzaj, { margin: 0, scale: 6, errorCorrectionLevel: "M" }).then((u) => { if (aktivno) setQrKarticePregled(u); }).catch(() => {});
+    return () => { aktivno = false; };
+  }, [modal, zapForm.rfidKod]);
+  // kartica se ispisuje sa SPREMLJENIM kodom — inače bi ispisana kartica vrijedila tek nakon spremanja
+  const spremljeniKod = normalizirajKod((db.zaposlenici || []).find((z) => z.id === zapForm.id)?.rfidKod);
+  const kodNeSpremljen = !zapForm.id || normalizirajKod(zapForm.rfidKod) !== spremljeniKod;
 
   const emptyPoz = { naziv: "", opis: "", moduli: [], karticeDozvole: {} };
   const [pozForm, setPozForm] = useState(emptyPoz);
@@ -28443,11 +28520,12 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
               <span style={{ fontSize: 12.5, color: "var(--warning)" }}><strong>{db.zaposlenici.filter((z) => z.prijavaUAplikaciju !== false && !imaJakuLozinku(z)).length}</strong> zaposlenika još nema postavljenu jaku lozinku (koriste stari PIN ili nemaju nikakvu) — postavi im lozinku gumbom "Lozinka" u tablici.</span>
             </div>
           )}
-          {(vidiIzbornikPrijave || vidiPopisBodova || vidiPovijestKorekcija) && (
+          {(vidiIzbornikPrijave || vidiPopisBodova || vidiPovijestKorekcija || mozeZaposlenici) && (
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
               {vidiIzbornikPrijave && <Btn icon={ShieldCheck} onClick={() => setIzbornikPrijave(true)}>Izbornik za prijavu</Btn>}
               {vidiPopisBodova && <Btn icon={FileText} onClick={() => setPopisBodova(true)}>Popis bodova (PDF)</Btn>}
               {vidiPovijestKorekcija && <Btn icon={HistoryIcon} onClick={() => setPovijestKorekcija(true)}>Povijest korekcija</Btn>}
+              {mozeZaposlenici && <Btn icon={Printer} onClick={() => setKarticeOperatera(true)}>QR kartice operatera</Btn>}
               {vidiIzbornikPrijave && (
                 <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
                   Na ekranu za prijavu prikazuje se <strong>{db.zaposlenici.filter((z) => aktivanDanas(z) && z.status === "Aktivan" && z.prijavaUAplikaciju !== false).length}</strong> od {db.zaposlenici.filter((z) => aktivanDanas(z) && z.status === "Aktivan").length} aktivnih zaposlenika.
@@ -28623,6 +28701,16 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
               <Btn variant="ghost" size="sm" onClick={() => { navigator.clipboard?.writeText(`${window.location.origin}${window.location.pathname}?rfid=${zapForm.rfidKod}`); showToast("Link kopiran."); }}>Kopiraj link</Btn>
             </div>
           )}
+          {zapForm.rfidKod && (
+            <div className="card" style={{ padding: 10, marginBottom: 14, background: "var(--surface-alt)", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              {qrKarticePregled && <img src={qrKarticePregled} alt="QR kartice operatera" style={{ width: 72, height: 72, imageRendering: "pixelated", background: "#fff", padding: 4, borderRadius: 4 }} />}
+              <div style={{ flex: 1, minWidth: 200, fontSize: 11.5, color: "var(--ink-soft)" }}>
+                <strong style={{ color: "var(--ink)" }}>QR kartica operatera</strong> — operater je skenira uz prešu prije profila, pa se zna tko je evidentirao. Sadrži kiosk kod <span className="f-mono" style={{ color: "var(--ink)" }}>{normalizirajKod(zapForm.rfidKod)}</span>.
+                {kodNeSpremljen && <div style={{ color: "var(--rust)", marginTop: 3 }}>Kod još nije spremljen — najprije spremite zaposlenika, pa ispišite karticu.</div>}
+              </div>
+              <Btn variant="ghost" size="sm" icon={Printer} disabled={kodNeSpremljen} onClick={() => ispisiKarticeOperatera([{ ime: zapForm.ime, prezime: zapForm.prezime, kod: spremljeniKod }], db.postavkeTvrtke?.naziv).catch(() => showToast("Greška pri pripremi kartice."))}>Ispiši karticu</Btn>
+            </div>
+          )}
           <Field label="Kompetencije — poslovi/faze proizvodnje koje ova osoba smije raditi">
             <div className="card" style={{ padding: 10, background: "var(--surface-alt)" }}>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
@@ -28736,6 +28824,7 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
       {popisBodova && <PopisBodovaModal db={db} mojId={mojId} showToast={showToast} onClose={() => setPopisBodova(false)} />}
       {povijestKorekcija && <KorekcijeBodovaModal db={db} mojId={mojId} showToast={showToast} mozeMijenjati={mozeObracunMijenjati} onClose={() => setPovijestKorekcija(false)} />}
       {izbornikPrijave && <IzbornikPrijaveModal db={db} mojId={mojId} showToast={showToast} refetchKljuc={refetchKljuc} onClose={() => setIzbornikPrijave(false)} />}
+      {karticeOperatera && <KarticeOperateraModal db={db} showToast={showToast} onClose={() => setKarticeOperatera(false)} />}
     </div>
   );
 }
