@@ -7,7 +7,8 @@ const KOPIJA_STARA_H = 2;          // zadnja uspjela kopija starija od ovoga →
 const OBNOVA_STARA_DANA = 35;      // zadnja uspjela probna obnova starija od ovoga → upozorenje (radi se jednom mjesečno)
 const MIN_SLOBODNO_GB = 10;        // disk s manje slobodnog prostora (ili ispod MIN_SLOBODNO_UDIO) → upozorenje
 const MIN_SLOBODNO_UDIO = 0.05;
-const VRSTE_UPOZORENJA = ["most", "pogon", "kopija", "obnova", "prostor"];
+// dokumentiZ: dokumenti izdani u ERP-u kojih nema na Z: (provjera-dokumenti-z.js, dodaje most-veza.js).
+const VRSTE_UPOZORENJA = ["most", "pogon", "kopija", "obnova", "prostor", "dokumentiZ"];
 
 const uid = (p) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 const ms = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : null; };
@@ -55,6 +56,7 @@ const CUVAJ_ZATVORENE_DANA = 30;   // zatvoreni zadaci upozorenja stariji od ovo
 // Usklađuje zadatke (slobodniZadaci) s trenutnim upozorenjima: novo upozorenje → zadatak odabranoj osobi (ako je određena),
 // upozorenje koje je nestalo → zadatak se zatvara (izvršio "sustav"). Postojeći otvoreni zadatak iste vrste ostaje kakav jest.
 // Ako je osoba zadatak sama označila izvršenim, a uzrok je ostao, novi zadatak dolazi tek nakon PONOVI_NAKON_RUCNOG_H sati.
+// Upozorenje s azurirajNaziv (popis dokumenata bez Z:) otvorenom zadatku osvježava tekst kad se promijeni.
 // Vraća { zadaci, promijenjeno } — nova lista samo kad se nešto promijenilo.
 function uskladiZadatke(zadaci, upozorenja, primateljId, sada = new Date().toISOString()) {
   const lista = Array.isArray(zadaci) ? zadaci : [];
@@ -64,7 +66,12 @@ function uskladiZadatke(zadaci, upozorenja, primateljId, sada = new Date().toISO
   const nova = [];
   for (const z of lista) {
     if (z && z.serverUpozorenje && z.izvrseno && t - (ms(z.datumIzvrsenja) ?? t) > CUVAJ_ZATVORENE_DANA * 86400000) { promijenjeno = true; continue; }
-    if (!z || !z.serverUpozorenje || z.izvrseno || aktivne.has(z.serverUpozorenje)) { nova.push(z); continue; }
+    if (!z || !z.serverUpozorenje || z.izvrseno) { nova.push(z); continue; }
+    if (aktivne.has(z.serverUpozorenje)) {
+      const u = upozorenja.find((x) => x.kljuc === z.serverUpozorenje);
+      if (u.azurirajNaziv && z.naziv !== `Server: ${u.tekst}`) { nova.push({ ...z, naziv: `Server: ${u.tekst}` }); promijenjeno = true; } else nova.push(z);
+      continue;
+    }
     promijenjeno = true;
     nova.push({ ...z, izvrseno: true, izvrsioId: "sustav", datumIzvrsenja: sada, dodjelaVidjena: true });
   }

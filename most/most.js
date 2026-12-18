@@ -8,7 +8,7 @@ import { Greska } from "./lib/pretvori.js";
 import { obradi } from "./lib/obradi.js";
 import { citajKumulativ, spremiKumulativ } from "./lib/kumulativ-zadaci.js";
 import { popisXRechnunga, obrisiXRechnung } from "./lib/xrechnung-popis.js";
-import { korijeniProjekata } from "./lib/mapa.js";
+import { korijeniProjekata, sviKorijeniProjekata } from "./lib/mapa.js";
 import { obradiUtovar, obradiMontazu } from "./lib/utovar.js";
 import { obradiNesukladnosti } from "./lib/nesukladnosti.js";
 import { procitajMapiranja, osigurajPogone, opisPogona } from "./lib/pogoni.js";
@@ -40,6 +40,8 @@ const nadjiJavu = () => {
 };
 const okolina = {
   korijen: korijeniProjekata(process.env.KORIJEN_PROJEKTI), // popis korijena: tekuća godina i dvije prethodne (vidi lib/mapa.js)
+  // Dokumenti iz ERP-a u mapi projekta (lib/dokumenti-z.js) smiju se pisati samo unutar korijena projekata (sve godine od 2020.).
+  korijeniSigurni: sviKorijeniProjekata(process.env.KORIJEN_PROJEKTI),
   probno: process.env.MOST_PROBNO === "1",
   probnoIzlaz: path.join(mapaMosta, "proba-izlaz"),
   primjeri: path.join(mapaMosta, "primjeri"),

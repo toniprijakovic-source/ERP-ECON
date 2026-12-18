@@ -9,7 +9,8 @@
 //    NOVIM brojem) — provjeriPrijelaze: "Potvrđeno" traži tko je iz Bauleitunga potvrdio i kada, "Fakturirano" samo iz "Potvrđeno",
 //    "Račun odbijen" samo iz "Fakturirano" (račun ide u povijest odbijenih, koja se ne briše), ispravljeni račun ne smije nositi odbijeni broj
 //  • prilozi lista (tablica obracun_prilozi): potpisana potvrda Aufmaßa (PDF/JPG/PNG) i Aufmaß-/Abrechnungsblatt zamrznut pri fakturiranju;
-//    most ih uz broj narudžbe kupca (Auftrags-Nr. iz zaglavlja) dodaje u XRechnung tog računa (GET /api/most/obracun/racun)
+//    most ih uz broj narudžbe kupca (Auftrags-Nr. iz zaglavlja) dodaje u XRechnung tog računa (GET /api/most/obracun/racun); uz to svaki takav
+//    prilog u istoj transakciji dobiva red za Z: (dokumenti-z.js → upisiObracunZaZ) i most ga sprema u mapu projekta "Aufmaß, Abrechnungsblatt"
 //  • uz odbijene račune poslužitelj javlja jesu li u Konplastu već stornirani (izlazni_racuni) — dok nisu, zarada ih broji kao prihod
 //  • avansi (vorauszahlungen, A-Konto Rechnung): iznos (prijedlog % ugovora ili ručno), broj avansnog računa N/1/3 — od 16.12.2026. ga daje ERP
 //    (sljedeći po redu, akonto.js), a kolegica isti broj upisuje u Konplast; njemački A-Konto PDF je prilog "akonto" (list_id = id avansa), most
@@ -17,6 +18,7 @@
 const crypto = require("crypto");
 const { vezaStorna } = require("./izlazni-racuni");
 const AK = require("./akonto");
+const { upisiObracunZaZ, ukloniObracunZaZ } = require("./dokumenti-z");
 const greska = (status, poruka) => Object.assign(new Error(poruka), { httpStatus: status });
 const tekst = (v, max) => String(v ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").trim().slice(0, max);
 const ID = /^[A-Za-z0-9_-]{1,60}$/;
@@ -362,8 +364,13 @@ function registrirajObracun(app, d) {
       for (const v of stari?.podaci?.vorauszahlungen || []) if (!ids.has(v.id)) await client.query(SQL.obrisiVrstu, [req.params.id, v.id, "akonto"]);
       const noviPoId = new Map(novi.listovi.map((l) => [l.id, l]));
       for (const l of stari?.podaci?.listovi || []) {
-        if (!ids.has(l.id)) for (const v of VRSTE_PRILOGA) await client.query(SQL.obrisiVrstu, [req.params.id, l.id, v]);
-        else if (l.status === "fakturirano" && noviPoId.get(l.id).status !== "fakturirano") for (const v of ["aufmass", "abrechnung"]) await client.query(SQL.obrisiVrstu, [req.params.id, l.id, v]);
+        if (!ids.has(l.id)) {
+          for (const v of VRSTE_PRILOGA) await client.query(SQL.obrisiVrstu, [req.params.id, l.id, v]);
+          await bezZ(client, l.id, VRSTE_PRILOGA, true);
+        } else if (l.status === "fakturirano" && noviPoId.get(l.id).status !== "fakturirano") {
+          for (const v of ["aufmass", "abrechnung"]) await client.query(SQL.obrisiVrstu, [req.params.id, l.id, v]);
+          await bezZ(client, l.id, ["aufmass", "abrechnung"], true);
+        }
       }
       await client.query("COMMIT");
     } catch (e) {
@@ -403,6 +410,7 @@ function registrirajObracun(app, d) {
       await client.query("BEGIN");
       await client.query(SQL.obrisiVrstu, [req.params.id, listId, vrsta]);
       await client.query(SQL.unosPriloga, [pid, req.params.id, listId, vrsta, naziv, mime, bajtovi.length, bajtovi, ime]);
+      await uZ(client, { projektId: req.params.id, listId, vrsta, naziv, bajtovi, datum: list.datum, kreirao: req.zaposlenikId || null, kreiraoIme: ime });
       await client.query("COMMIT");
     } catch (e) {
       await client.query("ROLLBACK").catch(() => {});
@@ -429,6 +437,7 @@ function registrirajObracun(app, d) {
     if (!p || p.projekt_id !== req.params.id) throw greska(404, "Prilog nije pronađen.");
     if (p.vrsta !== "potpisano") throw greska(409, "Aufmaß i Abrechnungsblatt fakturiranog lista ne brišu se ručno.");
     await pool.query(SQL.obrisiPrilog, [p.id, req.params.id]);
+    await bezZ(pool, p.list_id, [p.vrsta]); // red koji još čeka most ne smije obrisanu datoteku ipak upisati u mapu projekta
     res.json({ ok: true, prilozi: await prilozi(req.params.id) });
   }));
 
@@ -488,6 +497,32 @@ function registrirajObracun(app, d) {
   return { pripremi };
 }
 
+// Red za Z: (Aufmaß/Abrechnung/potpisana potvrda u mapu projekta) unutar transakcije priloga. Ide kroz SAVEPOINT: ako upis za Z: ne uspije,
+// prilog i fakturiranje se svejedno spremaju (Z: se može nadoknaditi), a greška se samo zabilježi.
+async function uZ(client, podaci) {
+  await client.query("SAVEPOINT dokumenti_z");
+  try {
+    await upisiObracunZaZ(client, podaci);
+    await client.query("RELEASE SAVEPOINT dokumenti_z");
+  } catch (e) {
+    await client.query("ROLLBACK TO SAVEPOINT dokumenti_z").catch(() => {});
+    console.error("Prilog obračuna nije upisan za Z:", e.message);
+  }
+}
+
+// Obrisani prilog (i prilozi obrisanog lista ili lista koji više nije fakturiran) ne ide na Z:: uklanja se red koji još čeka most.
+// U transakciji (uTransakciji) ide kroz SAVEPOINT kao uZ — greška ne ruši spremanje obračuna, samo se zabilježi.
+async function bezZ(db, listId, vrste, uTransakciji = false) {
+  if (uTransakciji) await db.query("SAVEPOINT dokumenti_z");
+  try {
+    for (const v of vrste) await ukloniObracunZaZ(db, listId, v);
+    if (uTransakciji) await db.query("RELEASE SAVEPOINT dokumenti_z");
+  } catch (e) {
+    if (uTransakciji) await db.query("ROLLBACK TO SAVEPOINT dokumenti_z").catch(() => {});
+    console.error("Red za Z: obrisanog priloga obračuna nije uklonjen:", e.message);
+  }
+}
+
 // Fakturiranje lista iz Fakture-IZVOZ unutar transakcije pozivatelja (client): zaključa obračun, provjeri verziju i da se mijenja samo fakturiranje
 // tog lista, spremi; zamrznuti Aufmaß/Abrechnungsblatt (PDF bajtovi iz preglednika) spremaju se kao prilozi lista. Vraća fakturirani list.
 async function fakturirajListIzvoz(client, { projektId, podaci, verzija, listId, ime, danas, aufmass, abrechnung, nazivi = {} }) {
@@ -502,7 +537,9 @@ async function fakturirajListIzvoz(client, { projektId, podaci, verzija, listId,
   for (const [vrsta, bajtovi] of [["aufmass", aufmass], ["abrechnung", abrechnung]]) {
     if (!bajtovi?.length) continue;
     await client.query(SQL.obrisiVrstu, [projektId, listId, vrsta]);
-    await client.query(SQL.unosPriloga, [crypto.randomUUID(), projektId, listId, vrsta, tekst(nazivi[vrsta] || `${vrsta}-${list.rb}.pdf`, 200), "application/pdf", bajtovi.length, bajtovi, ime]);
+    const naziv = tekst(nazivi[vrsta] || `${vrsta}-${list.rb}.pdf`, 200);
+    await client.query(SQL.unosPriloga, [crypto.randomUUID(), projektId, listId, vrsta, naziv, "application/pdf", bajtovi.length, bajtovi, ime]);
+    await uZ(client, { projektId, listId, vrsta, naziv, bajtovi, datum: list.datum, kreiraoIme: ime });
   }
   return list;
 }

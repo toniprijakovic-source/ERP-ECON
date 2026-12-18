@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, blobUBase64, nacinAkontoNaZ } from "./dokumentiZ.js";
+import { zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, blobUBase64, nacinAkontoNaZ, trebaKopijuPonudeUProjekt, spremitiPriIspisu, upitIzdan } from "./dokumentiZ.js";
 
 test("HR/INO: odabrano na ponudi ima prednost, zatim država kupca, zatim zadnja ponuda istom kupcu", () => {
   assert.equal(zadanoTrziste({ trziste: "HR", kupacId: "k1" }, { drzava: "Njemačka" }, []), "HR");
@@ -30,6 +30,10 @@ test("kada se sprema: ponuda pri prijelazu u Poslana, narudžbenica pri izlasku 
   assert.equal(trebaSpremitiNaZ("ponuda", { status: "Poslana" }, { status: "Poslana" }), false, "ponovno spremanje iste poslane ponude");
   assert.equal(trebaSpremitiNaZ("ponudaLaser", null, { status: "Poslana" }), true, "nova ponuda odmah poslana");
   assert.equal(trebaSpremitiNaZ("ponuda", { status: "Poslana" }, { status: "Prihvaćena" }), false);
+  assert.equal(trebaSpremitiNaZ("ponuda", { status: "U izradi" }, { status: "Prihvaćena" }), true, "iz U izradi ravno u Prihvaćena (PON-2026-050)");
+  assert.equal(trebaSpremitiNaZ("ponudaLaser", { status: "U izradi" }, { status: "Odbijena" }), true);
+  assert.equal(trebaSpremitiNaZ("ponuda", { status: "Revizija" }, { status: "Prihvaćena" }), false);
+  assert.equal(trebaSpremitiNaZ("ponuda", { status: "U izradi" }, { status: "Nismo nudili" }), false, "ponuda koja nije poslana ne ide na Z:");
   assert.equal(trebaSpremitiNaZ("narudzbenica", { status: "Nacrt" }, { status: "Poslano" }), true);
   assert.equal(trebaSpremitiNaZ("narudzbenica", { status: "Nacrt" }, { status: "Primljeno" }), true);
   assert.equal(trebaSpremitiNaZ("narudzbenica", { status: "Poslano" }, { status: "Djelomično primljeno" }), false);
@@ -69,4 +73,43 @@ test("A-Konto u PREDUJAM: tek s brojem N/1/3; novi broj = novi, izmjena PDF-a = 
   assert.equal(nacinAkontoNaZ(a, { ...a, iznos: 26000 }), "revizija", "promijenjen iznos");
   assert.equal(nacinAkontoNaZ(a, { ...a, vrijeme: "10:00" }), "revizija", "promijenjeno vrijeme");
   assert.equal(nacinAkontoNaZ(a, { ...a }), null, "bez promjene");
+});
+test("kada se sprema: narudžba za transport pri prijelazu u Poslano, upit materijala kad ručno izađe iz Priprema bez slanja e-mailom", () => {
+  assert.equal(trebaSpremitiNaZ("narudzbaTransport", { status: "Nacrt" }, { status: "Poslano" }), true);
+  assert.equal(trebaSpremitiNaZ("narudzbaTransport", null, { status: "Poslano" }), true, "nova odmah poslana");
+  assert.equal(trebaSpremitiNaZ("narudzbaTransport", null, { status: "Nacrt" }), false);
+  assert.equal(trebaSpremitiNaZ("narudzbaTransport", { status: "Nacrt" }, { status: "Prevezeno" }), true, "iz nacrta ravno prevezena — očito poslana");
+  assert.equal(trebaSpremitiNaZ("narudzbaTransport", { status: "Poslano" }, { status: "Prevezeno" }), false);
+  assert.equal(trebaSpremitiNaZ("upit", { status: "Priprema" }, { status: "Zatvoreno" }), true);
+  assert.equal(trebaSpremitiNaZ("upit", { status: "Priprema" }, { status: "Poslan", poslano: [{ dobavljacId: "d1" }] }), false, "poslan e-mailom — već je na Z:");
+  assert.equal(trebaSpremitiNaZ("upit", { status: "Poslan" }, { status: "Zatvoreno" }), false);
+  assert.equal(trebaSpremitiNaZ("upit", null, { status: "Priprema" }), false);
+  assert.equal(trebaSpremitiNaZ("upit", {}, { status: "Zaprimanje ponuda" }), true, "upit bez statusa = Priprema");
+});
+
+test("kopija ponude u mapu projekta: kad dobije projekt ili postane Prihvaćena s projektom", () => {
+  assert.equal(trebaKopijuPonudeUProjekt({ status: "Prihvaćena", projektId: null }, { status: "Prihvaćena", projektId: "p1" }), true, "novi projekt iz ponude / pridružena postojećem");
+  assert.equal(trebaKopijuPonudeUProjekt({ status: "Poslana", projektId: "p1" }, { status: "Prihvaćena", projektId: "p1" }), true, "prihvaćena, projekt već upisan");
+  assert.equal(trebaKopijuPonudeUProjekt({ status: "Prihvaćena", projektId: "p1" }, { status: "Prihvaćena", projektId: "p1", napomena: "x" }), false, "ponovno spremanje");
+  assert.equal(trebaKopijuPonudeUProjekt({ status: "Poslana" }, { status: "Prihvaćena" }), false, "bez projekta nema kopije");
+  assert.equal(trebaKopijuPonudeUProjekt(null, { status: "Poslana", projektId: "p1" }), true);
+  assert.equal(trebaKopijuPonudeUProjekt({ projektId: "p1" }, { projektId: "p2", status: "Prihvaćena" }), true, "promijenjen projekt");
+});
+
+test("spremanje pri ispisu: samo kad je stanje učitano i za dokument nema nijednog zapisa", () => {
+  assert.equal(spremitiPriIspisu(null, "a"), false, "stanje nije učitano");
+  assert.equal(spremitiPriIspisu({}, "a"), true);
+  assert.equal(spremitiPriIspisu({ a: { status: "ceka" } }, "a"), false);
+  assert.equal(spremitiPriIspisu({ a: { status: "greska" } }, "a"), false, "greška se rješava gumbom, ne ispisom");
+  assert.equal(spremitiPriIspisu({ b: { status: "spremljeno" } }, "a"), true);
+  assert.equal(spremitiPriIspisu({}, ""), false, "dokument bez id-a (nije spremljen)");
+});
+
+test("upit je izdan kad je poslan, ima narudžbu za transport ili je izašao iz Priprema — inače ispis ne sprema nacrt na Z:", () => {
+  assert.equal(upitIzdan(null), false);
+  assert.equal(upitIzdan({ status: "Priprema", poslano: [] }), false);
+  assert.equal(upitIzdan({}), false, "bez statusa = Priprema");
+  assert.equal(upitIzdan({ status: "Priprema", poslano: [{ dobavljacId: "d1" }] }), true);
+  assert.equal(upitIzdan({ status: "Zaprimanje ponuda" }), true);
+  assert.equal(upitIzdan({ status: "Priprema", narudzbaId: "tn-1" }), true, "upit za transport iz kojeg je kreirana narudžba");
 });

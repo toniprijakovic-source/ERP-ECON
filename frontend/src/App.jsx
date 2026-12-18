@@ -41,7 +41,7 @@ import { razlikaGodisnjeg, primijeniRazlikuGodisnjeg } from "./godisnjiPatch";
 import { stavkeBezMase, prijedlogMase, provjeriPorezniBroj } from "./kvalitetaPodataka";
 import { DANA_ZA_PODSJETNIK, RAZLOZI_ODBIJANJA, danaCekanja, cekajuOdgovor, sNovimStatusom, zadnjiBrojUsluge } from "./ponudeStatus";
 import { narudzbePoStavkama, narudzbeOtpremnice, narudzbePodloge, brojeviNarudzbi } from "./narudzbeOtpremnice";
-import { TRZISTA, zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, blobUBase64, nacinAkontoNaZ } from "./dokumentiZ";
+import { TRZISTA, zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, blobUBase64, nacinAkontoNaZ, trebaKopijuPonudeUProjekt, spremitiPriIspisu, upitIzdan } from "./dokumentiZ";
 import { kodOdredista, odredisteIzKoda, izracunajDijelove, preostaloStavke as preostaloStavkeRacuna, greskeRaspodjele, raspodjelaCijeloNa, predloziRaspodjelu, zbrojPoOdredistu, troskoviRacunaProjekta, opciRnIzExcela } from "./ulazniRacuni";
 import { rasporediIzlazne, zaradaProjekta, izlazniRacuniTekst } from "./izlazniRacuni";
 import { materijalZaZaradu, procjenaZaZaradu, predloziIzPrimki, razlikeOdPrimki, primkeSProjektom } from "./konplastPrimke";
@@ -49,6 +49,7 @@ import { jeAvans, vrijednostNarudzbe, stanjeAvansaProjekta, prijedlogOdbitka, op
 import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, napraviExcelRazduzenja, rokZakljucavanja, MJESECI as MJESECI_RAZDUZENJA } from "./razduzenje";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { napraviPdfCmr } from "./pdfCmr";
+import { podaciPotvrdeNarudzbe, napraviPdfPotvrdeNarudzbe } from "./pdfPotvrdaNarudzbe";
 import { kontaktiPartnera, webPartnera, imaStareKontakte, glavniKontakt, prezimeOsobe, kontaktiZaSpremanje } from "./kontakti";
 import { stanjeRezanja, savijenoPoProfilu, ugradjenoPoProfilu, upozorenjaRokova, rokoviStranica, razlikeVerzija, kvaciceMapa, kljucNesta, plocaNesta, izrezanoPloca, kljucZapisa, komadiProfila, kodSavijanja, procitajKodSavijanja, nadjiProfilPoOznaci, predloziVezeTipova, GRUPA_PROFIL, GRUPA_SPOJNI } from "./pracenjeIzrade";
 import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna, dostupniStatusi, ugovorenaVrijednost, noviAvans, iznosAvansa, postotakAvansa, zbrojAvansa, odbitakAvansa, prijasnjiAvansi, zahlungsspezifikacija, zaglavljeSProjektom } from "./obracunSituacija";
@@ -72,7 +73,7 @@ const posaljiPdfNaZ = async (vrsta, dokumentId, pdfBlob, revizija = false) => {
       body: JSON.stringify({ vrsta, dokumentId, pdf: await blobUBase64(pdfBlob), revizija }),
     });
     const j = await res.json().catch(() => ({}));
-    return res.ok ? { ok: true, ...j } : { ok: false, greska: j.error || `greška poslužitelja ${res.status}` };
+    return res.ok ? { ok: true, ...j } : { ok: false, greska: j.error || `greška poslužitelja ${res.status}`, status: res.status };
   } catch {
     return { ok: false, greska: "nema veze s poslužiteljem" };
   }
@@ -102,15 +103,22 @@ function BrojPonudeMapa({ broj, putanja }) {
   return <a className="f-mono" href={urlOtvoriMapu(putanja)} title={`Otvori mapu ponude: ${putanja}`} style={{ color: "var(--steel)", fontWeight: 600, textDecoration: "underline" }} onClick={(e) => e.stopPropagation()} draggable={false}>{broj}</a>;
 }
 // Izradi PDF, pošalji ga na Z: i javi korisniku (uvod = poruka koja prethodi, npr. "Otpremnica kreirana.").
-const spremiDokumentNaZ = async ({ vrsta, id, broj, izradiPdf, showToast, revizija = false, uvod = "", poSpremanju }) => {
+// Vraća { ok } (za brojanje kod spremanja više dokumenata). Razduženje materijala je Excel, ne PDF.
+// tihoBezOvlasti = spremanje uz ispis: korisnik koji smije samo gledati dokument ne dobiva poruku o odbijenom spremanju (403).
+const spremiDokumentNaZ = async ({ vrsta, id, broj, izradiPdf, showToast, revizija = false, uvod = "", poSpremanju, tihoBezOvlasti = false }) => {
+  const vrstaDatoteke = vrsta === "razduzenje" ? "Excel" : "PDF";
+  let ok = false;
   try {
     const r = await posaljiPdfNaZ(vrsta, id, await izradiPdf(), revizija);
-    showToast(r.ok ? `${uvod ? `${uvod} ` : ""}PDF ${r.naziv}${r.nacin === "revizija" ? " (kao sljedeća revizija)" : ""} ide u mapu ${r.mapa} na Z: — most ga sprema za nekoliko sekundi.` : `${uvod ? `${uvod} ` : ""}PDF ${broj} NIJE spremljen na Z: — ${r.greska}`, r.ok ? 5000 : 9000);
+    ok = !!r.ok;
+    if (!r.ok && tihoBezOvlasti && r.status === 403) { if (poSpremanju) poSpremanju(); return { ok }; }
+    showToast(r.ok ? `${uvod ? `${uvod} ` : ""}${vrstaDatoteke} ${r.naziv}${r.nacin === "revizija" ? " (kao sljedeća revizija)" : ""} ide u mapu ${r.mapa} na Z: — most ga sprema za nekoliko sekundi.` : `${uvod ? `${uvod} ` : ""}${vrstaDatoteke} ${broj} NIJE spremljen na Z: — ${r.greska}`, r.ok ? 5000 : 9000);
   } catch (e) {
     console.error(e);
-    showToast(`${uvod ? `${uvod} ` : ""}PDF ${broj} za Z: nije izrađen.`, 9000);
+    showToast(`${uvod ? `${uvod} ` : ""}${vrstaDatoteke} ${broj} za Z: nije izrađen.`, 9000);
   }
   if (poSpremanju) poSpremanju();
+  return { ok };
 };
 // Logo za PDF (pdfmake traži sliku kao data URL); "" ako se ne može učitati — PDF tada ima naziv tvrtke umjesto logotipa.
 let logoDataUrl = null;
@@ -152,22 +160,98 @@ async function napraviPdfCmrErp(c, db) {
     mjestoIzdavanja: c.mjestoIzdavanja, datumTekst: fmtDate(c.datum), posebniDogovori: c.posebniDogovori, izradio: z ? `${z.ime} ${z.prezime}` : "", autor: db.postavkeTvrtke?.naziv || "",
   });
 }
+// PDF potvrde narudžbe (AB) iz spremljene potvrde na narudžbi — isti podaci kao PotvrdaNarudzbeModal: BV i Lieferanschrift iz narudžbe imaju
+// prednost, starija potvrda bez voditelja uzima voditelja projekta. Stavke su žive iz narudžbe (kao ispis).
+async function napraviPdfPotvrdeErp(narudzba, db) {
+  const projekt = (db.projekti || []).find((p) => p.id === narudzba.projektId) || {};
+  const kupac = (db.kupci || []).find((k) => k.id === (narudzba.kupacId || projekt.kupacId));
+  const p = narudzba.potvrda || {};
+  const potvrda = {
+    titula: "herr", kontakt: projekt.kontaktOsoba || glavniKontakt(kupac)?.ime || "", projektNr: narudzba.broj || "", napomene: AB_NAPOMENE_ZADANO, voditeljId: projekt.voditeljId || "",
+    ...p,
+    ...(String(narudzba.bv || "").trim() ? { bv: jedanRedak(narudzba.bv) } : {}),
+    lieferanschrift: jedanRedak(narudzba.lieferanschrift) || jedanRedak(p.lieferanschrift) || jedanRedak(projekt.mjestoIsporuke),
+  };
+  return napraviPdfPotvrdeNarudzbe(podaciPotvrdeNarudzbe({ narudzba, potvrda, kupac, tvrtka: db.postavkeTvrtke, zaposlenici: db.zaposlenici || [], logo: await ucitajLogoZaPdf(), fmtIznos: fmtCurDec }));
+}
+const imeZaposlenikaPdf = (db, id) => { const z = (db.zaposlenici || []).find((x) => x.id === id); return z ? `${z.ime} ${z.prezime}` : ""; };
+// PDF upita / narudžbe za transport (isti kao privitak e-pošte i kartica Dokumenti u projektu). tip = "Upit" | "Narudžba".
+const napraviPdfTransportaErp = (d, db, tip = "Upit") => napraviPdfUpitaTransporta({
+  d, tvrtka: db.postavkeTvrtke, izradioIme: imeZaposlenikaPdf(db, d.izradioId), fmtDatum: fmtDate,
+  ...(tip === "Narudžba" ? { tip, prijevoznikIme: (db.dobavljaci || []).find((x) => x.id === d.prijevoznikId)?.naziv || "", fmtIznos: fmtCurDec } : {}),
+});
+// PDF upita za materijal (isti kao privitak e-pošte dobavljačima).
+const napraviPdfUpitaErp = (u, db) => napraviPdfUpitaMaterijala({ broj: u.broj, datum: u.datum, izradioIme: imeZaposlenikaPdf(db, u.izradioId), stavke: u.stavke || [], tvrtka: db.postavkeTvrtke, formatDimenzije: formatDimenzijaStavke, fmtDatum: fmtDate });
+// PDF narudžbenice dobavljaču (isti kao ispis u Nabavi).
+const napraviPdfNarudzbeniceErp = (row, db) => { const p = podaciIspisaNarudzbeniceDb(row, db); return napraviPdfDokumentaNabave({ tip: p.tip, broj: p.brojDokumenta, datum: p.datum, izradioIme: p.izradioIme, dobavljacIme: p.dobavljacIme, stavke: p.stavke, napomena: p.napomena, tvrtka: db.postavkeTvrtke, formatDimenzije: formatDimenzijaStavke, fmtDatum: fmtDate }); };
+// Excel razduženja materijala (isti kao "Preuzmi Excel") kao bajtovi za Z:.
+const napraviExcelRazduzenjaBajtovi = async (mjesec, redovi) => {
+  const XLSX = await import("xlsx");
+  return new Uint8Array(XLSX.write(napraviExcelRazduzenja(XLSX, { mjesec, redovi }), { type: "array", bookType: "xlsx" }));
+};
+// Kopija PDF-a ponude u mapu projekta (podmapa Narudžba — određuje most). Ponuda i projekt moraju već biti spremljeni u bazi.
+const spremiKopijuPonudeUProjekt = (ponuda, laser, db, showToast) => spremiDokumentNaZ({
+  vrsta: laser ? "ponudaLaserProjekt" : "ponudaProjekt", id: ponuda.id, broj: ponuda.broj, showToast,
+  izradiPdf: () => napraviPdfPonudeErp(ponuda, db, { laser, jezik: jezikPdfPonude(ponuda, laser) }),
+});
+// Graditelj datoteke za Z: po vrsti i id-u dokumenta (Stanje servera → Dokumenti bez Z: → Spremi sve na Z:) — isti PDF kao automatsko spremanje.
+// Vraća { broj, izradiPdf } ili null kad dokumenta nema u podacima ovog korisnika.
+const graditeljZaZ = (vrsta, id, db) => {
+  const nadji = (kljuc) => (db[kljuc] || []).find((x) => x.id === id);
+  let z;
+  switch (vrsta) {
+    case "otpremnica": return (z = nadji("otpremnice")) ? { broj: z.broj, izradiPdf: () => napraviPdfOtpremniceErp(z, db) } : null;
+    case "cmr": return (z = nadji("cmr")) ? { broj: z.broj, izradiPdf: () => napraviPdfCmrErp(z, db) } : null;
+    case "narudzbenica": return (z = nadji("narudzbenice")) ? { broj: z.broj, izradiPdf: () => napraviPdfNarudzbeniceErp(z, db) } : null;
+    case "ponuda": return (z = nadji("ponude")) ? { broj: z.broj, izradiPdf: () => napraviPdfPonudeErp(z, db, { laser: false, jezik: jezikPdfPonude(z, false) }) } : null;
+    case "ponudaLaser": return (z = nadji("ponudeLasera")) ? { broj: z.broj, izradiPdf: () => napraviPdfPonudeErp(z, db, { laser: true, jezik: jezikPdfPonude(z, true) }) } : null;
+    case "upit": return (z = nadji("upitiNabave")) ? { broj: z.broj, izradiPdf: () => napraviPdfUpitaErp(z, db) } : null;
+    case "upitTransport": return (z = nadji("upitiTransporta")) ? { broj: z.broj, izradiPdf: () => napraviPdfTransportaErp(z, db, "Upit") } : null;
+    case "narudzbaTransport": return (z = nadji("narudzbeTransporta")) ? { broj: z.broj, izradiPdf: () => napraviPdfTransportaErp(z, db, "Narudžba") } : null;
+    case "potvrda": return (z = nadji("narudzbe")) && z.potvrda?.broj ? { broj: z.potvrda.broj, izradiPdf: () => napraviPdfPotvrdeErp(z, db) } : null;
+    case "razduzenje": return /^\d{4}-\d{2}$/.test(String(id)) ? {
+      broj: nazivDatotekeRazduzenja(id),
+      izradiPdf: async () => {
+        const m = ((await potrosniApi("GET", "/api/razduzenje"))?.mjeseci || []).find((x) => x.mjesec === id);
+        if (!m?.zakljucano) throw new Error("Mjesec nije zaključan.");
+        return napraviExcelRazduzenjaBajtovi(id, m.redovi || []);
+      },
+    } : null;
+    default: return null;
+  }
+};
 // Gumb u pregledu za ispis: "Spremi na Z:", a kad je dokument već na Z: "Spremi izmjenu na Z:" (sljedeća revizija _rev1, _rev2…).
-function GumbNaZ({ vrsta, id, broj, izradiPdf, showToast }) {
+// ispis = { onClick, tekst } — glavni gumb za ispis uz njega: klik ispisuje i, ako za dokument na Z: još nema nijednog zapisa, u pozadini ga
+// sprema i na Z: (ljudi ispisuju u PDF i spremaju ručno — tako je i ERP-ov PDF ondje). bezAutomatskog = ispis ne sprema (npr. nacrt).
+// osvjezavanje = promjena broja ponovno učita stanje (npr. nakon spremanja dokumenta u istom prozoru).
+// bezRevizije = vrsta nema revizije na Z: (upit za transport): kad je dokument već ondje, gumb se ne nudi kao "Spremi izmjenu" (poslužitelj bi ga
+// spremio kao novi i most bi javio "postoji" — ništa se ne bi promijenilo).
+function GumbNaZ({ vrsta, id, broj, izradiPdf, showToast, ispis, bezAutomatskog = false, bezRevizije = false, osvjezavanje = 0 }) {
   const [stanje, setStanje] = useState(null);
+  const [stanjeVrste, setStanjeVrste] = useState(null);
   const [radim, setRadim] = useState(false);
-  const osvjezi = () => ucitajStanjeZ(vrsta).then((st) => { if (st) setStanje(st[id] || null); });
-  useEffect(() => { osvjezi(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [vrsta, id]);
+  const osvjezi = () => ucitajStanjeZ(vrsta).then((st) => { if (st) { setStanjeVrste(st); setStanje(st[id] || null); } });
+  useEffect(() => { osvjezi(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [vrsta, id, osvjezavanje]);
   const vecNaZ = stanje && (stanje.status === "spremljeno" || stanje.status === "postoji");
+  const nakonSpremanja = () => { osvjezi(); setTimeout(osvjezi, 15000); };
   const spremi = async () => {
     setRadim(true);
-    await spremiDokumentNaZ({ vrsta, id, broj, izradiPdf, showToast, revizija: !!vecNaZ, poSpremanju: () => { osvjezi(); setTimeout(osvjezi, 15000); } });
+    await spremiDokumentNaZ({ vrsta, id, broj, izradiPdf, showToast, revizija: !!vecNaZ && !bezRevizije, poSpremanju: nakonSpremanja });
     setRadim(false);
+  };
+  const ispisi = () => {
+    ispis.onClick();
+    if (bezAutomatskog || !spremitiPriIspisu(stanjeVrste, id)) return;
+    setStanjeVrste(null); // drugi klik na Ispis ne šalje ponovno
+    spremiDokumentNaZ({ vrsta, id, broj, izradiPdf, showToast, poSpremanju: nakonSpremanja, tihoBezOvlasti: true });
   };
   return (
     <>
       <StanjeZ stanje={stanje} />
-      <Btn icon={Upload} disabled={radim} onClick={spremi} title={vecNaZ ? "Dokument je već na Z: — ovo sprema izmijenjenu verziju kao sljedeću reviziju (_rev1, _rev2…)." : "PDF dokumenta u zajedničku mapu na Z:. Postojeća datoteka se ne prepisuje."}>{radim ? "Spremam…" : vecNaZ ? "Spremi izmjenu na Z:" : "Spremi na Z:"}</Btn>
+      {vecNaZ && bezRevizije
+        ? <Btn icon={Upload} disabled title="Dokument je već na Z:. Za ovu vrstu nema revizija na Z: — postojeća datoteka se ne prepisuje.">Na Z:</Btn>
+        : <Btn icon={Upload} disabled={radim} onClick={spremi} title={vecNaZ ? "Dokument je već na Z: — ovo sprema izmijenjenu verziju kao sljedeću reviziju (_rev1, _rev2…)." : "PDF dokumenta u zajedničku mapu na Z:. Postojeća datoteka se ne prepisuje."}>{radim ? "Spremam…" : vecNaZ ? "Spremi izmjenu na Z:" : "Spremi na Z:"}</Btn>}
+      {ispis && <Btn variant="primary" icon={Save} onClick={ispisi} title={bezAutomatskog ? undefined : "Ispis; ako dokumenta još nema na Z:, PDF se sprema i ondje."}>{ispis.tekst || "Ispis / Spremi kao PDF"}</Btn>}
     </>
   );
 }
@@ -3275,15 +3359,17 @@ export default function App() {
       return { ...prev, upitiNabave: rezultat };
     });
     const token = localStorage.getItem("erp_token");
-    fetch(`${API_URL}/api/upiti/patch`, {
+    // Vraća { ok } — npr. PDF upita za Z: šalje se tek kad je upit spremljen (poslužitelj ga čita iz baze).
+    return fetch(`${API_URL}/api/upiti/patch`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ upsert, remove }),
     }).then(async (res) => {
-      if (!res.ok) { showToast("Greška pri spremanju upita."); return; }
+      if (!res.ok) { showToast("Greška pri spremanju upita."); return { ok: false }; }
       const data = await res.json();
       setDb((prev) => ({ ...prev, upitiNabave: data.upitiNabave }));
-    }).catch(() => showToast("Greška pri spremanju — provjeri internetsku vezu."));
+      return { ok: true };
+    }).catch(() => { showToast("Greška pri spremanju — provjeri internetsku vezu."); return { ok: false }; });
   };
 
   // Ciljana izmjena CIJELIH projekata (upsert/remove po id-u) — isti oblik i razlog kao patchUpiti,
@@ -3302,15 +3388,17 @@ export default function App() {
       return { ...prev, projekti: rezultat };
     });
     const token = localStorage.getItem("erp_token");
-    fetch(`${API_URL}/api/projekti/patch`, {
+    // Vraća { ok } — npr. kopija ponude u mapu projekta šalje se tek kad je novi projekt spremljen.
+    return fetch(`${API_URL}/api/projekti/patch`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ upsert, remove }),
     }).then(async (res) => {
-      if (!res.ok) { showToast("Greška pri spremanju projekata."); return; }
+      if (!res.ok) { showToast("Greška pri spremanju projekata."); return { ok: false }; }
       const data = await res.json();
       setDb((prev) => ({ ...prev, projekti: data.projekti }));
-    }).catch(() => showToast("Greška pri spremanju — provjeri internetsku vezu."));
+      return { ok: true };
+    }).catch(() => { showToast("Greška pri spremanju — provjeri internetsku vezu."); return { ok: false }; });
   };
 
   // Pridruživanje prihvaćene ponude postojećem projektu: poslužitelj PRIBRAJA dodatak (vrijednost, sati, pozicije…) na aktualni zapis projekta i u istoj
@@ -3946,6 +4034,106 @@ const opisPomakaSata = (s) => { const a = Math.abs(s); const min = Math.floor(a 
 const vrijemeStanja = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? new Date(iso).toLocaleString("hr-HR", { day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 const OPIS_UPOZORENJA_SERVERA = "most se ne javlja dulje od 15 minuta, zadnja kopija je starija od 2 sata, probna obnova nije uspjela ili je starija od 35 dana, pogon Z: na serveru nije spojen ili na disku ostaje manje od 10 GB (5 %)";
 
+// Dokumenti izdani u ERP-u kojih nema na Z: (dnevna provjera na poslužitelju, backend/provjera-dokumenti-z.js). PDF izrađuje preglednik istim
+// graditeljem kao automatsko spremanje (graditeljZaZ), pa "Spremi sve na Z:" šalje redom sve što korisnik smije i ima u aplikaciji.
+// Postojeća datoteka na Z: se ne prepisuje (ručni ispis koji je već ondje → "postoji" i dokument nestaje s popisa).
+const OPIS_STANJA_BEZ_Z = { nema: "nije poslan na Z:", greska: "most ga nije spremio", ceka: "čeka most" };
+function DokumentiBezZ({ db, showToast }) {
+  const [podaci, setPodaci] = useState(null); // odgovor GET /api/dokumenti-z/nedostaju
+  const [greska, setGreska] = useState("");
+  const [radim, setRadim] = useState(null); // { gotovo, ukupno }
+  const [ishodi, setIshodi] = useState({}); // "<vrsta>|<id>" → { ok, tekst }
+  const ucitaj = async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/dokumenti-z/nedostaju`, { headers: { Authorization: `Bearer ${localStorage.getItem("erp_token")}` } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { setGreska(data.error || "Popis dokumenata bez Z: nije učitan."); return; }
+      setPodaci(data);
+      setGreska("");
+    } catch { setGreska("Nema veze s poslužiteljem."); }
+  };
+  useEffect(() => { ucitaj(); }, []);
+  const popis = podaci?.nedostaju || [];
+  const kljucDok = (x) => `${x.vrsta}|${x.id}`;
+  // ponovi = dokument u mapi projekta (kopija ponude, Aufmaß/Abrechnung): poslužitelj ga već ima, pa se samo traži novi pokušaj mosta.
+  const imaIzvor = (x) => !!x.ponovi || !!graditeljZaZ(x.vrsta, x.id, db);
+  const mozeSe = (x) => x.mozeSpremiti && x.stanje !== "ceka" && imaIzvor(x);
+  const spremi = async (lista) => {
+    if (!lista.length || radim) return;
+    let uspjelo = 0;
+    setRadim({ gotovo: 0, ukupno: lista.length });
+    for (let i = 0; i < lista.length; i++) {
+      const x = lista[i];
+      let ishod;
+      try {
+        if (x.ponovi) {
+          const res = await fetch(`${API_URL}/api/dokumenti-z/ponovi`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("erp_token")}` }, body: JSON.stringify({ vrsta: x.vrsta, dokumentId: x.id }) });
+          const j = await res.json().catch(() => ({}));
+          ishod = res.ok ? { ok: true, tekst: "most ga ponovno pokušava spremiti" } : { ok: false, tekst: j.error || `greška poslužitelja ${res.status}` };
+        } else {
+          const g = graditeljZaZ(x.vrsta, x.id, db);
+          const r = await posaljiPdfNaZ(x.vrsta, x.id, await g.izradiPdf(), false);
+          ishod = r.ok ? { ok: true, tekst: `poslano — ${r.naziv} ide u mapu ${r.mapa}` } : { ok: false, tekst: r.greska };
+        }
+      } catch (e) {
+        console.error(e);
+        ishod = { ok: false, tekst: "datoteka nije izrađena" };
+      }
+      if (ishod.ok) uspjelo++;
+      setIshodi((s) => ({ ...s, [kljucDok(x)]: ishod }));
+      setRadim({ gotovo: i + 1, ukupno: lista.length });
+    }
+    setRadim(null);
+    showToast(uspjelo === lista.length ? `Poslano ${uspjelo} ${uspjelo === 1 ? "dokument" : "dokumenata"} — most ih sprema na Z: za nekoliko minuta.` : `Poslano ${uspjelo} od ${lista.length}; ostali nisu uspjeli (razlog je uz dokument).`, 9000);
+    setTimeout(ucitaj, 20000);
+  };
+  const zaSpremiti = popis.filter(mozeSe);
+  const sitno = { fontSize: 11.5, color: "var(--ink-faint)", marginTop: 6 };
+  if (!podaci && !greska) return null;
+  return (
+    <div className="card" style={{ padding: 14, marginBottom: 16, ...(popis.length ? { borderLeft: "4px solid var(--rust)" } : {}) }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
+        <h3 className="f-display" style={{ fontSize: 14.5, fontWeight: 600, margin: 0 }}>Dokumenti bez Z:</h3>
+        {popis.length > 0 && <span className="badge badge-warning">{popis.length}</span>}
+        <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+          <Btn size="sm" variant="ghost" icon={RotateCcw} onClick={ucitaj} disabled={!!radim}>Osvježi</Btn>
+          {zaSpremiti.length > 0 && <Btn size="sm" variant="primary" icon={Upload} disabled={!!radim} onClick={() => spremi(zaSpremiti)}>{radim ? `Spremam ${radim.gotovo}/${radim.ukupno}…` : `Spremi sve na Z: (${zaSpremiti.length})`}</Btn>}
+        </div>
+      </div>
+      {greska && <div style={{ fontSize: 12.5, color: "var(--rust)" }}>{greska}</div>}
+      {podaci && (popis.length === 0
+        ? <div style={{ fontSize: 13 }}>Svi dokumenti izdani u ERP-u od {fmtDate(podaci.od)} do zadnje provjere su na Z:.</div>
+        : (
+          <div style={{ maxHeight: 320, overflowY: "auto" }}>
+            <table className="erp-table" style={{ minWidth: 520 }}>
+              <thead><tr><th>Dokument</th><th>Izdan</th><th>Stanje</th><th></th></tr></thead>
+              <tbody>
+                {popis.map((x) => {
+                  const ishod = ishodi[kljucDok(x)];
+                  const imaGraditelj = imaIzvor(x);
+                  return (
+                    <tr key={kljucDok(x)}>
+                      <td>{x.opis} <span className="f-mono">{x.broj || x.id}</span></td>
+                      <td>{fmtDate(x.datum)}</td>
+                      <td style={{ fontSize: 12 }}>
+                        <span style={{ color: x.stanje === "greska" ? "var(--rust)" : "var(--ink-soft)" }}>{OPIS_STANJA_BEZ_Z[x.stanje] || x.stanje}</span>
+                        {ishod && <div style={{ fontSize: 11, color: ishod.ok ? "var(--green)" : "var(--rust)" }}>{ishod.tekst}</div>}
+                      </td>
+                      <td style={{ fontSize: 11.5, color: "var(--ink-faint)", whiteSpace: "nowrap" }}>
+                        {!x.mozeSpremiti ? "nemaš ovlast" : !imaGraditelj ? "nije učitan u aplikaciji" : x.stanje === "ceka" ? "" : <Btn size="sm" variant="ghost" disabled={!!radim} onClick={() => spremi([x])} title={x.ponovi ? "Most ponovno pokušava spremiti isti dokument (npr. nakon što je mapa projekta ispravljena)." : undefined}>{x.ponovi ? "Pokušaj ponovno" : "Spremi na Z:"}</Btn>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ))}
+      {podaci && <div style={sitno}>Provjera se radi svaki dan u 7 h za dokumente izdane do prethodnog dana (od {fmtDate(podaci.od)}); riješeni nestaju s popisa svaki sat.{podaci.vrijeme ? ` Zadnja provjera: ${vrijemeStanja(podaci.vrijeme)}.` : " Provjera još nije napravljena."} Postojeća datoteka na Z: se ne prepisuje.</div>}
+    </div>
+  );
+}
+
 function StanjeServeraTab({ db, showToast, mozeMijenjati }) {
   const [st, setSt] = useState(null);
   const [greska, setGreska] = useState("");
@@ -4019,6 +4207,8 @@ function StanjeServeraTab({ db, showToast, mozeMijenjati }) {
           <span style={{ fontSize: 13 }}>{st.izvjestajSvjez && st.most.povezan ? "Server radi: most je povezan i nema upozorenja." : st.izvjestajSvjez ? `Nema upozorenja. Most se zadnji put javio ${prijeKoliko(st.most.zadnjiKontakt, sada)}.` : "Nema upozorenja, ali most još nije poslao izvještaj o serveru (vidi Most dolje)."}</span>
         </div>
       )}
+
+      <DokumentiBezZ db={db} showToast={showToast} />
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 14, marginBottom: 14 }}>
         <div className="card" style={{ padding: 14 }}>
@@ -8379,10 +8569,20 @@ function ZaprimiPovratModal({ izdatnica, db, update, showToast, onClose }) {
 
 /* ============================== NABAVA ============================== */
 /* ============================== ISPIS DOKUMENTA (UPIT / NARUDŽBA) ============================== */
-function DokumentNabavePrintModal({ tip, brojDokumenta, datum, izradioIme, dobavljacIme, stavke, napomena, postavkeTvrtke, onClose, naZ, stanjeZ }) {
+// naIspis = uz ispis spremi i na Z: (dokument još nema zapis na Z:); oznaciPoslano = narudžbenica u Nacrtu: nakon ispisa pita je li poslana dobavljaču.
+function DokumentNabavePrintModal({ tip, brojDokumenta, datum, izradioIme, dobavljacIme, stavke, napomena, postavkeTvrtke, onClose, naZ, stanjeZ, naIspis, oznaciPoslano }) {
   const t = postavkeTvrtke || {};
+  const [pitajPoslano, setPitajPoslano] = useState(false);
+  const ispisi = () => {
+    ispisPdf(`${tip} ${brojDokumenta}`);
+    if (naIspis) naIspis();
+    if (oznaciPoslano) setPitajPoslano(true);
+  };
+  const podnozje = pitajPoslano
+    ? <><span style={{ fontSize: 13, marginRight: "auto" }}>Je li narudžbenica poslana dobavljaču?</span><Btn onClick={() => setPitajPoslano(false)}>Ne, ostaje Nacrt</Btn><Btn variant="primary" icon={CheckCircle2} onClick={() => { setPitajPoslano(false); oznaciPoslano(); }} title="Status Poslano — PDF narudžbenice ide i u mapu Nabava na Z:.">Označi Poslano</Btn></>
+    : <><StanjeZ stanje={stanjeZ} /><Btn onClick={onClose}>Zatvori</Btn>{naZ && <Btn icon={Upload} onClick={naZ.spremi} title={naZ.opis}>{naZ.tekst}</Btn>}<Btn variant="primary" icon={Save} onClick={ispisi} title={naIspis ? "Ispis; dokumenta još nema na Z:, pa se PDF sprema i ondje." : undefined}>Ispis / Spremi kao PDF</Btn></>;
   return (
-    <Modal wide title={`Pregled za ispis — ${tip} ${brojDokumenta}`} onClose={onClose} footer={<><StanjeZ stanje={stanjeZ} /><Btn onClick={onClose}>Zatvori</Btn>{naZ && <Btn icon={Upload} onClick={naZ.spremi} title={naZ.opis}>{naZ.tekst}</Btn>}<Btn variant="primary" icon={Save} onClick={() => ispisPdf(`${tip} ${brojDokumenta}`)}>Ispis / Spremi kao PDF</Btn></>}>
+    <Modal wide title={`Pregled za ispis — ${tip} ${brojDokumenta}`} onClose={onClose} footer={podnozje}>
       <div className="print-doc" style={{ background: "#fff", color: "#111", fontFamily: "Arial, Helvetica, sans-serif" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 }}>
           <div style={{ maxWidth: 260 }}>
@@ -8744,8 +8944,13 @@ const generirajNarudzbeIzUpita = (upit, db, update, patchUpiti, showToast) => {
 
   update("materijali", noviMaterijali);
   update("narudzbenice", noveNarudzbenice);
-  patchUpiti([{ ...upit, stavke: upit.stavke.map((s) => (azuriranjeStavkiId[s.id] ? { ...s, narudzbenicaId: azuriranjeStavkiId[s.id] } : s)), status: "Zatvoreno" }], []);
-  showToast(`Generirano ${Object.keys(poDobavljacu).length} narudžbenica prema dobavljačima.`);
+  const zatvaranje = patchUpiti([{ ...upit, stavke: upit.stavke.map((s) => (azuriranjeStavkiId[s.id] ? { ...s, narudzbenicaId: azuriranjeStavkiId[s.id] } : s)), status: "Zatvoreno" }], []);
+  const poruka = `Generirano ${Object.keys(poDobavljacu).length} narudžbenica prema dobavljačima.`;
+  showToast(poruka);
+  // Upit koji nije poslan e-mailom iz aplikacije nema PDF na Z: — zatvaranjem je izdan, pa PDF ide u mapu Upiti (postojeći ručni ispis se ne prepisuje).
+  if (!(upit.poslano || []).length) {
+    Promise.resolve(zatvaranje).then((r) => { if (r?.ok !== false) spremiDokumentNaZ({ vrsta: "upit", id: upit.id, broj: upit.broj, izradiPdf: () => napraviPdfUpitaErp(upit, db), showToast, uvod: poruka }); });
+  }
 };
 
 // Slanje upita za materijal dobavljačima: za svakog odabranog dobavljača priprema se poruka (.eml) s priloženim PDF-om upita.
@@ -9676,9 +9881,14 @@ function NabavaPage({ db, update, patchUpiti, showToast, mojaPozicija, mojId, do
   const openUpitAdd = () => { setUpitForm(emptyUpit()); setModal("upit"); };
   const openUpitEdit = (row) => { setUpitForm(JSON.parse(JSON.stringify(row))); setModal("upit"); };
   const saveUpit = () => {
-    patchUpiti([upitForm.id ? upitForm : { ...upitForm, id: uid("upit") }], []);
+    const stari = upitForm.id ? db.upitiNabave.find((u) => u.id === upitForm.id) : null;
+    const zapis = upitForm.id ? upitForm : { ...upitForm, id: uid("upit") };
+    const spremanje = patchUpiti([zapis], []);
     setModal(null);
     showToast("Upit spremljen.");
+    if (trebaSpremitiNaZ("upit", stari, zapis)) {
+      Promise.resolve(spremanje).then((r) => { if (r?.ok !== false) spremiDokumentNabaveNaZ("upit", { tip: "Upit", dokumentId: zapis.id, brojDokumenta: zapis.broj, datum: zapis.datum, izradioIme: zaposlenikIme(zapis.izradioId), stavke: zapis.stavke }); });
+    }
   };
   const savePostavke = (novo) => { update("postavkeTvrtke", novo); setPostavkeOpen(false); showToast("Postavke tvrtke spremljene."); };
 
@@ -9706,6 +9916,16 @@ function NabavaPage({ db, update, patchUpiti, showToast, mojaPozicija, mojId, do
     setTimeout(() => osvjeziStanjeZ(vrsta), 15000);
   };
   const spremiNarudzbenicuNaZ = (row, revizija = false) => spremiDokumentNabaveNaZ("narudzbenica", podaciIspisaNarudzbenice(row), revizija);
+  const oznaciNarudzbenicuPoslano = async (row) => {
+    // isti uvjet kao save(): svaka stavka mora reći ide li na projekt ili na skladište
+    const bezOdredista = stavkeBezOdredista(row.stavke);
+    if (bezOdredista.length) { showToast(`Narudžbenica ${row.broj} nije označena kao poslana: za stavku ${bezOdredista.map((i) => i + 1).join(", ")} odaberi projekt ili „Skladište (bez projekta)“ (Uredi).`, 9000); return; }
+    const nova = { ...row, status: "Poslano" };
+    const r = await update("narudzbenice", db.narudzbenice.map((n) => (n.id === row.id ? nova : n)));
+    if (r?.ok === false) return;
+    showToast(`Narudžbenica ${row.broj}: status „Poslano“.`);
+    if (trebaSpremitiNaZ("narudzbenica", row, nova)) spremiNarudzbenicuNaZ(nova);
+  };
   const podaciIspisaNarudzbenice = (row) => podaciIspisaNarudzbeniceDb(row, db);
 
   return (
@@ -9855,7 +10075,14 @@ function NabavaPage({ db, update, patchUpiti, showToast, mojaPozicija, mojId, do
         const smije = vrsta === "narudzbenica" ? mozeNarudzbenice : mozeUpiti;
         const st = stanjeZ[vrsta]?.[printDoc.dokumentId];
         const vecNaZ = st && (st.status === "spremljeno" || st.status === "postoji");
+        // Ispis: dokument koji još nema zapis na Z: sprema se i ondje; narudžbenica u Nacrtu se ne sprema, nego se pita je li poslana.
+        // Upit u Pripremi (nije poslan) se ne sprema — upiti nemaju revizije na Z:, pa bi ondje ostao nacrt umjesto poslane verzije.
+        const narudzbenica = vrsta === "narudzbenica" ? db.narudzbenice.find((n) => n.id === printDoc.dokumentId) : null;
+        const nacrt = !!narudzbenica && (!narudzbenica.status || narudzbenica.status === "Nacrt");
+        const upitUPripremi = vrsta === "upit" && !upitIzdan((db.upitiNabave || []).find((u) => u.id === printDoc.dokumentId));
         return <DokumentNabavePrintModal {...printDoc} postavkeTvrtke={db.postavkeTvrtke} onClose={() => setPrintDoc(null)} stanjeZ={st}
+          naIspis={smije && !nacrt && !upitUPripremi && spremitiPriIspisu(stanjeZ[vrsta], printDoc.dokumentId) ? () => spremiDokumentNabaveNaZ(vrsta, printDoc) : null}
+          oznaciPoslano={smije && nacrt ? () => oznaciNarudzbenicuPoslano(narudzbenica) : null}
           naZ={smije && printDoc.dokumentId ? { tekst: vecNaZ && vrsta === "narudzbenica" ? "Spremi izmjenu na Z:" : "Spremi na Z:", opis: vecNaZ && vrsta === "narudzbenica" ? "Narudžbenica je već na Z: — ovo sprema izmijenjenu verziju kao sljedeću reviziju (_rev1, _rev2…)." : "PDF ovog dokumenta u mapu Nabava / Upiti na Z:. Postojeća datoteka se ne prepisuje.", spremi: () => spremiDokumentNabaveNaZ(vrsta, printDoc, !!vecNaZ && vrsta === "narudzbenica") } : null} />;
       })()}
     </div>
@@ -12610,19 +12837,31 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
   const adresaKupca = String(kupac?.adresa || "").split(/\s*\|\s*|\n+/).filter(Boolean);
   const zaposleni = [...db.zaposlenici].filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danasMjesno())).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr"));
 
-  const spremi = () => {
+  // Spremljena potvrda (ne obrazac) — od nje se radi PDF za Z: i gumb "Spremi izmjenu na Z:".
+  const spremljenaNarudzba = db.narudzbe.find((n) => n.id === narudzba.id) || narudzba;
+  const [sprema, setSprema] = useState(false);
+  const [osvjeziZ, setOsvjeziZ] = useState(0);
+  // Svako spremanje (i "Spremi i ispiši") nakon upisa u bazu šalje PDF na Z: (Potvrda narudžbe) — postojeća datoteka se ne prepisuje;
+  // izmjena već spremljene potvrde ide gumbom "Spremi izmjenu na Z:" (_rev1, _rev2…). Poslužitelj čita potvrdu iz baze, pa se čeka spremanje.
+  const spremi = async () => {
     const broj = String(form.broj || "").trim();
     if (!broj) { showToast("Upiši broj potvrde."); return false; }
     if (db.narudzbe.some((n) => n.id !== narudzba.id && n.potvrda?.broj === broj)) { showToast(`Broj ${broj} je već iskorišten na drugoj potvrdi.`); return false; }
-    update("narudzbe", db.narudzbe.map((n) => (n.id === narudzba.id ? { ...n, potvrda: { ...form, broj } } : n)));
+    if (sprema) return false;
+    setSprema(true);
+    const r = await update("narudzbe", db.narudzbe.map((n) => (n.id === narudzba.id ? { ...n, potvrda: { ...form, broj } } : n)));
+    setSprema(false);
+    if (r?.ok === false) return false;
     showToast(`Potvrda narudžbe ${broj} spremljena.`);
+    const spremljena = (r?.zapisi || []).find((n) => n.id === narudzba.id) || { ...spremljenaNarudzba, potvrda: { ...form, broj } };
+    if (spremljena.potvrda?.broj) spremiDokumentNaZ({ vrsta: "potvrda", id: narudzba.id, broj: spremljena.potvrda.broj, izradiPdf: () => napraviPdfPotvrdeErp(spremljena, db), showToast, uvod: `Potvrda narudžbe ${broj} spremljena.`, poSpremanju: () => { setOsvjeziZ((x) => x + 1); setTimeout(() => setOsvjeziZ((x) => x + 1), 15000); } });
     return true;
   };
-  const ispisi = () => { if (spremi()) setTimeout(() => ispisPdf(`Auftragsbestätigung_ ${String(form.broj).trim()}`), 50); };
+  const ispisi = async () => { if (await spremi()) setTimeout(() => ispisPdf(`Auftragsbestätigung_ ${String(form.broj).trim()}`), 50); };
 
   return (
     <Modal wide title={narudzba.potvrda ? `Potvrda narudžbe ${narudzba.potvrda.broj}` : "Nova potvrda narudžbe (Auftragsbestätigung)"} onClose={onClose}
-      footer={<><Btn onClick={onClose}>Zatvori</Btn><Btn icon={Save} onClick={spremi}>Spremi</Btn><Btn variant="primary" icon={Printer} onClick={ispisi}>Spremi i ispiši / PDF</Btn></>}>
+      footer={<><Btn onClick={onClose}>Zatvori</Btn>{spremljenaNarudzba.potvrda?.broj && <GumbNaZ vrsta="potvrda" id={narudzba.id} broj={spremljenaNarudzba.potvrda.broj} izradiPdf={() => napraviPdfPotvrdeErp(spremljenaNarudzba, db)} showToast={showToast} osvjezavanje={osvjeziZ} />}<Btn icon={Save} disabled={sprema} onClick={spremi}>Spremi</Btn><Btn variant="primary" icon={Printer} disabled={sprema} onClick={ispisi}>Spremi i ispiši / PDF</Btn></>}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 12 }}>
         <Field label="Broj potvrde"><input className="input f-mono" value={form.broj} onChange={(e) => postavi("broj", e.target.value)} /></Field>
         <Field label="Datum"><input className="input" type="date" value={form.datum} onChange={(e) => postavi("datum", e.target.value)} /></Field>
@@ -12769,7 +13008,7 @@ function OtpremnicaPrintModal({ otpremnica, db, onClose, showToast }) {
     return () => { ugasen = true; };
   }, [otpremnica.id]);
   return (
-    <Modal wide title={`Pregled za ispis — Otpremnica ${otpremnica.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn>{showToast && <GumbNaZ vrsta="otpremnica" id={otpremnica.id} broj={otpremnica.broj} izradiPdf={() => napraviPdfOtpremniceErp(otpremnica, db)} showToast={showToast} />}<Btn variant="primary" icon={Save} onClick={() => ispisPdf(otpremnica.broj)}>Ispis / Spremi kao PDF</Btn></>}>
+    <Modal wide title={`Pregled za ispis — Otpremnica ${otpremnica.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn>{showToast ? <GumbNaZ vrsta="otpremnica" id={otpremnica.id} broj={otpremnica.broj} izradiPdf={() => napraviPdfOtpremniceErp(otpremnica, db)} showToast={showToast} ispis={{ onClick: () => ispisPdf(otpremnica.broj) }} /> : <Btn variant="primary" icon={Save} onClick={() => ispisPdf(otpremnica.broj)}>Ispis / Spremi kao PDF</Btn>}</>}>
       <div className="print-doc" style={{ background: "#fff", color: "#111", fontFamily: "Arial, Helvetica, sans-serif" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 18 }}>
           <div style={{ maxWidth: 250 }}>
@@ -17384,7 +17623,8 @@ const racunajPrikazPonude = (ponuda, db) => {
   return { pdvStopa, cijenePozicija, zbrojStavki, postotakPopusta: popust.postotak, iznosPopusta: popust.iznos, osnovica, pdvIznos, ukupno: osnovica + pdvIznos };
 };
 
-function PonudaPrintModal({ ponuda, kupac, db, onClose, onSpremiNaZ, stanjeZ }) {
+// naIspis(jezik) = uz ispis spremi PDF i na Z: (izdana ponuda koja još nema zapis na Z:).
+function PonudaPrintModal({ ponuda, kupac, db, onClose, onSpremiNaZ, stanjeZ, naIspis }) {
   const [jezik, setJezik] = useState(() => jezikPdfPonude(ponuda));
   const L = PRIJEVODI_PONUDE[jezik];
   const t = db.postavkeTvrtke || {};
@@ -17393,7 +17633,7 @@ function PonudaPrintModal({ ponuda, kupac, db, onClose, onSpremiNaZ, stanjeZ }) 
   const imaPopust = postotakPopusta > 0;
 
   return (
-    <Modal wide title={`Pregled za ispis — Ponuda ${ponuda.broj}`} onClose={onClose} footer={<><StanjeZ stanje={stanjeZ} /><Btn onClick={onClose}>Zatvori</Btn>{onSpremiNaZ && !ponudaNijePoslana(ponuda) && <Btn icon={Upload} onClick={() => onSpremiNaZ(jezik)} title="PDF ponude (isti kao u e-mailu kupcu) u mapu ponuda HR/INO na Z:. Postojeća datoteka se ne prepisuje.">Spremi na Z:</Btn>}<Btn variant="primary" icon={Save} onClick={() => ispisPdf(ponuda.broj)}>Ispis / Spremi kao PDF</Btn></>}>
+    <Modal wide title={`Pregled za ispis — Ponuda ${ponuda.broj}`} onClose={onClose} footer={<><StanjeZ stanje={stanjeZ} /><Btn onClick={onClose}>Zatvori</Btn>{onSpremiNaZ && !ponudaNijePoslana(ponuda) && <Btn icon={Upload} onClick={() => onSpremiNaZ(jezik)} title="PDF ponude (isti kao u e-mailu kupcu) u mapu ponuda HR/INO na Z:. Postojeća datoteka se ne prepisuje.">Spremi na Z:</Btn>}<Btn variant="primary" icon={Save} onClick={() => { ispisPdf(ponuda.broj); if (naIspis && !ponudaNijePoslana(ponuda)) naIspis(jezik); }}>Ispis / Spremi kao PDF</Btn></>}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
         <span style={{ fontSize: 12, color: "var(--ink-soft)" }}>Jezik ponude:</span>
         <Btn size="sm" variant={jezik === "hr" ? "primary" : "ghost"} onClick={() => setJezik("hr")}>Hrvatski</Btn>
@@ -17921,12 +18161,12 @@ const podaciPdfPonudeLasera = (ponuda, db, L) => {
   };
 };
 
-function PonudaLaseraPrintModal({ ponuda, kupac, db, onClose, onSpremiNaZ, stanjeZ }) {
+function PonudaLaseraPrintModal({ ponuda, kupac, db, onClose, onSpremiNaZ, stanjeZ, naIspis }) {
   const t = db.postavkeTvrtke || {};
   const { calc, pdvStopa, pdvIznos, faktorDodatka } = racunajPrikazPonudeLasera(ponuda, db);
 
   return (
-    <Modal wide title={`Pregled za ispis — Ponuda za laser ${ponuda.broj}`} onClose={onClose} footer={<><StanjeZ stanje={stanjeZ} /><Btn onClick={onClose}>Zatvori</Btn>{onSpremiNaZ && !ponudaNijePoslana(ponuda) && <Btn icon={Upload} onClick={() => onSpremiNaZ()} title="PDF ponude (isti kao u e-mailu kupcu) u mapu ponuda LASER na Z:. Postojeća datoteka se ne prepisuje.">Spremi na Z:</Btn>}<Btn variant="primary" icon={Save} onClick={() => ispisPdf(ponuda.broj)}>Ispis / Spremi kao PDF</Btn></>}>
+    <Modal wide title={`Pregled za ispis — Ponuda za laser ${ponuda.broj}`} onClose={onClose} footer={<><StanjeZ stanje={stanjeZ} /><Btn onClick={onClose}>Zatvori</Btn>{onSpremiNaZ && !ponudaNijePoslana(ponuda) && <Btn icon={Upload} onClick={() => onSpremiNaZ()} title="PDF ponude (isti kao u e-mailu kupcu) u mapu ponuda LASER na Z:. Postojeća datoteka se ne prepisuje.">Spremi na Z:</Btn>}<Btn variant="primary" icon={Save} onClick={() => { ispisPdf(ponuda.broj); if (naIspis && !ponudaNijePoslana(ponuda)) naIspis(); }}>Ispis / Spremi kao PDF</Btn></>}>
       <div className="print-doc" style={{ background: "#fff", color: "#111", fontFamily: "Arial, Helvetica, sans-serif" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 18 }}>
           <div>
@@ -18538,7 +18778,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   const [slanjePonude, setSlanjePonude] = useState(null); // ponuda za koju se priprema e-mail kupcu
   // PDF ponuda u mapama ponuda na Z: (dokumentiZ.js): poslana ponuda sama ide u HR, INO ili LASER; ispod statusa piše je li spremljena.
   const [stanjeZ, setStanjeZ] = useState({}); // { ponuda: { <id>: stanje }, ponudaLaser: {…} }
-  const [trzisteUpit, setTrzisteUpit] = useState(null); // { ponuda, status } — ponuda bez HR/INO prelazi u "Poslana"
+  const [trzisteUpit, setTrzisteUpit] = useState(null); // { ponuda, status, razlog } — ponuda bez HR/INO prelazi u izdani status (Poslana, Prihvaćena, Odbijena…)
   const osvjeziStanjeZ = (vrsta) => ucitajStanjeZ(vrsta).then((st) => { if (st) setStanjeZ((p) => ({ ...p, [vrsta]: st })); });
   // Mape ponuda na Z: (most): broj ponude u popisu je poveznica na njezinu mapu.
   const [mapePonuda, setMapePonuda] = useState(null);
@@ -18657,8 +18897,9 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   const vratiUAktivne = (projekt) => promijeniStatusProjekta(projekt, projekt.statusPrijeZavrsetka || "U izradi", "Projekt vraćen u aktivne.");
   const savePon = async () => {
     if (!ponForm.naziv.trim()) return;
-    if (ponForm.status === "Poslana" && !TRZISTA.includes(ponForm.trziste)) { showToast("Odaberi HR ili INO — o tome ovisi mapa ponude na Z: i jezik PDF-a."); return; }
     const stara = ponForm.id ? db.ponude.find((p) => p.id === ponForm.id) : null;
+    // Izdana ponuda (Poslana, Prihvaćena, Odbijena…) ide na Z: u mapu HR ili INO — bez izbora se ne sprema.
+    if (trebaSpremitiNaZ("ponuda", stara, ponForm) && !TRZISTA.includes(ponForm.trziste)) { showToast("Odaberi HR ili INO — o tome ovisi mapa ponude na Z: i jezik PDF-a."); return; }
     const zaSpremiti = pripremiPonuduZaSpremanje(ponForm, stara);
     if (!zaSpremiti) return;
     const spremljena = ponForm.id ? zaSpremiti : { ...zaSpremiti, id: uid("pon") };
@@ -18667,6 +18908,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     if (r?.ok === false) return;
     showToast("Ponuda spremljena.");
     if (trebaSpremitiNaZ("ponuda", stara, spremljena)) spremiPonuduNaZ(spremljena);
+    if (trebaKopijuPonudeUProjekt(stara, spremljena)) spremiKopijuPonudeUProjekt(spremljena, false, db, showToast);
   };
   const saveLaser = async () => {
     if (!laserForm.naziv.trim()) return;
@@ -18679,6 +18921,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     if (r?.ok === false) return;
     showToast("Ponuda za laser spremljena.");
     if (trebaSpremitiNaZ("ponudaLaser", stara, spremljena)) spremiPonuduNaZ(spremljena, true);
+    if (trebaKopijuPonudeUProjekt(stara, spremljena)) spremiKopijuPonudeUProjekt(spremljena, true, db, showToast);
   };
   const urediPonudu = (row) => {
     setPonForm({
@@ -18731,14 +18974,15 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   // Promjena statusa izravno iz popisa (bez otvaranja ponude); sprema se po ponudi (patch), kao i ostale izmjene ponuda.
   // "Odbijena" prvo pita za razlog (prozor odbijanje); "Poslana" bilježi datum slanja za podsjetnik nakon 14 dana (ponudeStatus.js).
   const [odbijanje, setOdbijanje] = useState(null); // { ponuda, laser, razlog, napomena }
-  // "Poslana" sprema PDF u mapu ponuda na Z:; ponuda bez HR/INO dobiva zadani izbor (država kupca, prethodna ponuda), a ako ga nema, pita se.
+  // Prvi izdani status (Poslana, ili ravno Prihvaćena / Odbijena iz "U izradi") sprema PDF u mapu ponuda na Z:; ponuda bez HR/INO dobiva zadani
+  // izbor (država kupca, prethodna ponuda), a ako ga nema, pita se. Prihvaćena ponuda s projektom ide i u mapu projekta (Narudžba).
   const promijeniStatusPonude = async (ponuda, status, laser = false, razlog = null, trziste = null) => {
     if (!status || status === ponuda.status) return;
     if (status === "Odbijena" && !razlog) { setOdbijanje({ ponuda, laser, razlog: "", napomena: "" }); return; }
     let polazna = ponuda;
-    if (!laser && status === "Poslana" && !TRZISTA.includes(ponuda.trziste)) {
+    if (!laser && trebaSpremitiNaZ("ponuda", ponuda, { ...ponuda, status }) && !TRZISTA.includes(ponuda.trziste)) {
       const t = trziste || zadanoTrziste(ponuda, db.kupci.find((k) => k.id === ponuda.kupacId), db.ponude);
-      if (!t) { setTrzisteUpit({ ponuda, status }); return; }
+      if (!t) { setTrzisteUpit({ ponuda, status, razlog }); return; }
       polazna = { ...ponuda, trziste: t };
     }
     const kljuc = laser ? "ponudeLasera" : "ponude";
@@ -18747,6 +18991,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     if (r?.ok === false) return;
     showToast(`Ponuda ${ponuda.broj}: status „${status}“.`);
     if (trebaSpremitiNaZ(laser ? "ponudaLaser" : "ponuda", ponuda, nova)) spremiPonuduNaZ(nova, laser);
+    if (trebaKopijuPonudeUProjekt(ponuda, nova)) spremiKopijuPonudeUProjekt(nova, laser, db, showToast);
   };
   const potvrdiOdbijanje = () => {
     if (!odbijanje.razlog) { showToast("Odaberi razlog odbijanja."); return; }
@@ -18835,7 +19080,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
       stavke: n.stavke || [], materijalIzdan: false,
     }));
   };
-  const pretvoriUProjekt = (ponuda, sifra, naziv) => {
+  const pretvoriUProjekt = async (ponuda, sifra, naziv) => {
     const plan = planIzPonude(ponuda);
     const noviProjekt = {
       id: uid("proj"), sifra, naziv, kupacId: ponuda.kupacId,
@@ -18846,15 +19091,18 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
       faze: { ...praznaFazaSati(), ...plan.faze },
     };
     const noviNalozi = naloziIzPlana(plan, noviProjekt, noviProjekt.naziv);
-    patchProjekti([noviProjekt], []);
+    const spremanjeProjekta = patchProjekti([noviProjekt], []);
     update("radniNalozi", [...db.radniNalozi, ...noviNalozi]);
-    update("ponude", db.ponude.map((p) => (p.id === ponuda.id ? { ...p, projektId: noviProjekt.id } : p)));
+    const spremanjePonude = update("ponude", db.ponude.map((p) => (p.id === ponuda.id ? { ...p, projektId: noviProjekt.id } : p)));
     showToast(`Projekt ${noviProjekt.sifra} kreiran s ${noviNalozi.length} radnih naloga${plan.planiraniMaterijal ? ` i ${plan.planiraniMaterijal} stavki planiranog materijala (profili i limovi iz ponude)` : ""}.`);
     if (imaModulProjekti) setPage("projekti");
+    // PDF ponude i u mapu projekta (Narudžba) — kad su projekt i veza spremljeni; most ga upisuje kad mapa projekta postoji.
+    const [rp, rpon] = await Promise.all([spremanjeProjekta, spremanjePonude]);
+    if (rp?.ok !== false && rpon?.ok !== false) spremiKopijuPonudeUProjekt({ ...ponuda, projektId: noviProjekt.id }, false, db, showToast);
   };
 
   // Analogno pretvoriUProjekt, ali za uslugu laserskog rezanja (vidi planIzPonude).
-  const pretvoriUProjektLaser = (ponuda, sifra, naziv) => {
+  const pretvoriUProjektLaser = async (ponuda, sifra, naziv) => {
     const plan = planIzPonude(ponuda, true);
     const noviProjekt = {
       id: uid("proj"), sifra, naziv, kupacId: ponuda.kupacId,
@@ -18864,11 +19112,13 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
       voditeljId: "", zadaci: noviZadaciIzStandarda(), faze: { ...praznaFazaSati(), ...plan.faze },
     };
     const noviNalozi = naloziIzPlana(plan, noviProjekt, noviProjekt.naziv);
-    patchProjekti([noviProjekt], []);
+    const spremanjeProjekta = patchProjekti([noviProjekt], []);
     update("radniNalozi", [...db.radniNalozi, ...noviNalozi]);
-    update("ponudeLasera", db.ponudeLasera.map((p) => (p.id === ponuda.id ? { ...p, projektId: noviProjekt.id } : p)));
+    const spremanjePonude = update("ponudeLasera", db.ponudeLasera.map((p) => (p.id === ponuda.id ? { ...p, projektId: noviProjekt.id } : p)));
     showToast(`Projekt ${noviProjekt.sifra} kreiran${noviNalozi.length ? ` s ${noviNalozi.length} radnih naloga` : ""}.`);
     if (imaModulProjekti) setPage("projekti");
+    const [rp, rpon] = await Promise.all([spremanjeProjekta, spremanjePonude]);
+    if (rp?.ok !== false && rpon?.ok !== false) spremiKopijuPonudeUProjekt({ ...ponuda, projektId: noviProjekt.id }, true, db, showToast);
   };
 
   // Pridruživanje prihvaćene ponude POSTOJEĆEM aktivnom projektu (dodatak umjesto novog projekta): poslužitelj PRIBRAJA vrijednost, planirane sate,
@@ -18887,6 +19137,8 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     if (noviNalozi.length) update("radniNalozi", [...db.radniNalozi, ...noviNalozi]);
     setPridruzivanje(null);
     showToast(`Ponuda ${ponuda.broj} pridružena projektu ${projekt.sifra}: +${fmtCur(plan.vrijednost)}${noviNalozi.length ? `, ${noviNalozi.length} novih radnih naloga` : ""}.`);
+    // vezu je upisao poslužitelj — PDF ponude ide i u mapu projekta (Narudžba)
+    spremiKopijuPonudeUProjekt({ ...ponuda, projektId: projekt.id }, tip === "laser", db, showToast);
   };
   // Gumbi uz prihvaćenu ponudu bez projekta: novi projekt ili dodatak postojećem (tip: "standard" | "laser").
   const gumbiPrihvacene = (r, tip) => (
@@ -19280,8 +19532,8 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
       )}
       {trzisteUpit && (
         <Modal title={`Ponuda ${trzisteUpit.ponuda.broj} — HR ili INO?`} onClose={() => setTrzisteUpit(null)}
-          footer={<><Btn onClick={() => setTrzisteUpit(null)}>Odustani</Btn>{TRZISTA.map((t) => <Btn key={t} variant="primary" onClick={() => { const { ponuda, status } = trzisteUpit; setTrzisteUpit(null); promijeniStatusPonude(ponuda, status, false, null, t); }}>{t}</Btn>)}</>}>
-          <p style={{ marginTop: 0 }}>Poslana ponuda sprema se kao PDF u mapu ponuda na Z: — <strong>HR</strong> (ECON_Ponude_…_HR) ili <strong>INO</strong> (ECON_Ponude_…_INO). Za kupca <strong>{kupacNaziv(trzisteUpit.ponuda.kupacId)}</strong> to još nije zapisano.</p>
+          footer={<><Btn onClick={() => setTrzisteUpit(null)}>Odustani</Btn>{TRZISTA.map((t) => <Btn key={t} variant="primary" onClick={() => { const { ponuda, status, razlog } = trzisteUpit; setTrzisteUpit(null); promijeniStatusPonude(ponuda, status, false, razlog || null, t); }}>{t}</Btn>)}</>}>
+          <p style={{ marginTop: 0 }}>Izdana ponuda (poslana, prihvaćena ili odbijena) sprema se kao PDF u mapu ponuda na Z: — <strong>HR</strong> (ECON_Ponude_…_HR) ili <strong>INO</strong> (ECON_Ponude_…_INO). Za kupca <strong>{kupacNaziv(trzisteUpit.ponuda.kupacId)}</strong> to još nije zapisano.</p>
           <p style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>Izbor ostaje na ponudi (vidi se i u obrascu ponude), a sljedeća ponuda istom kupcu dobiva ga sama. INO ponuda se na Z: sprema na njemačkom, HR na hrvatskom (osim ako je e-mail kupcu pripremljen na drugom jeziku).</p>
         </Modal>
       )}
@@ -19359,9 +19611,9 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
         );
       })()}
       {slanjePonude && <SlanjePonudeModal ponuda={db.ponude.find((x) => x.id === slanjePonude.id) || slanjePonude} kupac={db.kupci.find((k) => k.id === slanjePonude.kupacId)} db={db} update={update} showToast={showToast} posiljatelj={db.zaposlenici.find((z) => z.id === mojId)} onClose={() => setSlanjePonude(null)} />}
-      {printPonuda && <PonudaPrintModal ponuda={db.ponude.find((x) => x.id === printPonuda.id) || printPonuda} kupac={db.kupci.find((k) => k.id === printPonuda.kupacId)} db={db} onClose={() => setPrintPonuda(null)} stanjeZ={stanjeZ.ponuda?.[printPonuda.id]} onSpremiNaZ={mozePonude ? (jezik) => { const p = db.ponude.find((x) => x.id === printPonuda.id) || printPonuda; if (!TRZISTA.includes(p.trziste)) { showToast("Na ponudi nije odabrano HR ili INO — odaberi u obrascu ponude."); return; } spremiPonuduNaZ(p, false, jezik); } : null} />}
+      {printPonuda && <PonudaPrintModal ponuda={db.ponude.find((x) => x.id === printPonuda.id) || printPonuda} kupac={db.kupci.find((k) => k.id === printPonuda.kupacId)} db={db} onClose={() => setPrintPonuda(null)} stanjeZ={stanjeZ.ponuda?.[printPonuda.id]} naIspis={mozePonude && spremitiPriIspisu(stanjeZ.ponuda, printPonuda.id) ? (jezik) => { const p = db.ponude.find((x) => x.id === printPonuda.id) || printPonuda; if (TRZISTA.includes(p.trziste)) spremiPonuduNaZ(p, false, jezik); } : null} onSpremiNaZ={mozePonude ? (jezik) => { const p = db.ponude.find((x) => x.id === printPonuda.id) || printPonuda; if (!TRZISTA.includes(p.trziste)) { showToast("Na ponudi nije odabrano HR ili INO — odaberi u obrascu ponude."); return; } spremiPonuduNaZ(p, false, jezik); } : null} />}
       {modal === "laser" && <PonudaLaseraModal form={laserForm} setForm={setLaserForm} db={db} onSave={saveLaser} onClose={() => setModal(null)} onRevizija={() => napraviReviziju(laserForm, true)} />}
-      {printLaser && <PonudaLaseraPrintModal ponuda={(db.ponudeLasera || []).find((x) => x.id === printLaser.id) || printLaser} kupac={db.kupci.find((k) => k.id === printLaser.kupacId)} db={db} onClose={() => setPrintLaser(null)} stanjeZ={stanjeZ.ponudaLaser?.[printLaser.id]} onSpremiNaZ={mozeLaser ? () => spremiPonuduNaZ((db.ponudeLasera || []).find((x) => x.id === printLaser.id) || printLaser, true) : null} />}
+      {printLaser && <PonudaLaseraPrintModal ponuda={(db.ponudeLasera || []).find((x) => x.id === printLaser.id) || printLaser} kupac={db.kupci.find((k) => k.id === printLaser.kupacId)} db={db} onClose={() => setPrintLaser(null)} stanjeZ={stanjeZ.ponudaLaser?.[printLaser.id]} naIspis={mozeLaser && spremitiPriIspisu(stanjeZ.ponudaLaser, printLaser.id) ? () => spremiPonuduNaZ((db.ponudeLasera || []).find((x) => x.id === printLaser.id) || printLaser, true) : null} onSpremiNaZ={mozeLaser ? () => spremiPonuduNaZ((db.ponudeLasera || []).find((x) => x.id === printLaser.id) || printLaser, true) : null} />}
       {slanjeLasera && <SlanjePonudeModal laser mozeSpremiti={mozeLaser} ponuda={(db.ponudeLasera || []).find((x) => x.id === slanjeLasera.id) || slanjeLasera} kupac={db.kupci.find((k) => k.id === slanjeLasera.kupacId)} db={db} update={update} showToast={showToast} posiljatelj={db.zaposlenici.find((z) => z.id === mojId)} onClose={() => setSlanjeLasera(null)} />}
 
       {del && (
@@ -20584,13 +20836,12 @@ const otvoriIspisCmr = (html, naslov) => {
 };
 
 function CmrPrintModal({ cmr, db, showToast, onClose }) {
-  const gumbNaZ = <GumbNaZ vrsta="cmr" id={cmr.id} broj={cmr.broj} izradiPdf={() => napraviPdfCmrErp(cmr, db)} showToast={showToast} />;
   const html = useMemo(() => cmrPrintHtml(cmr, db), [cmr, db]);
   const sifre = (cmr.projektIds && cmr.projektIds.length ? cmr.projektIds : [cmr.projektId]).map((id) => db.projekti.find((p) => p.id === id)?.sifra || "").filter(Boolean).join("+");
   const naslov = `${String(cmr.datum || "").slice(2).replace(/-/g, "")}_CMR_${sifre.replace(/\s+/g, "_")}`;
   const ispisi = () => { if (!otvoriIspisCmr(html, naslov)) showToast("Preglednik je blokirao novi prozor — dozvoli skočne prozore za ovu stranicu i pokušaj ponovno."); };
   return (
-    <Modal wide title={`Pregled za ispis — ${cmr.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn>{cmr.id && gumbNaZ}<Btn variant="primary" icon={Save} onClick={ispisi}>Ispis / Spremi kao PDF (3 primjerka)</Btn></>}>
+    <Modal wide title={`Pregled za ispis — ${cmr.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn>{cmr.id ? <GumbNaZ vrsta="cmr" id={cmr.id} broj={cmr.broj} izradiPdf={() => napraviPdfCmrErp(cmr, db)} showToast={showToast} ispis={{ onClick: ispisi, tekst: "Ispis / Spremi kao PDF (3 primjerka)" }} /> : <Btn variant="primary" icon={Save} onClick={ispisi}>Ispis / Spremi kao PDF (3 primjerka)</Btn>}</>}>
       <div style={{ overflow: "auto", maxHeight: "70vh", background: "#ddd", padding: 8 }}>
         <div style={{ transform: "scale(0.95)", transformOrigin: "top left" }} dangerouslySetInnerHTML={{ __html: html.replace(/page-break-after:always/g, "margin-bottom:10px") }} />
       </div>
@@ -20983,7 +21234,8 @@ function TransportForma({ f, set, db }) {
 }
 
 // Ispis upita / narudžbe za transport (isti okvir kao ostali dokumenti, podnožje s podacima tvrtke na svakoj stranici).
-function TransportPrintModal({ tip, d, db, onClose }) {
+// mozeZ = korisnik smije pisati upite / narudžbe za transport: gumb "Spremi na Z:" ("Spremi izmjenu na Z:" za narudžbu već na Z:) i spremanje pri ispisu.
+function TransportPrintModal({ tip, d, db, onClose, showToast, mozeZ }) {
   const t = db.postavkeTvrtke || {};
   const izradio = (db.zaposlenici || []).find((z) => z.id === d.izradioId);
   const izradioIme = izradio ? `${izradio.ime} ${izradio.prezime}` : "";
@@ -20992,8 +21244,15 @@ function TransportPrintModal({ tip, d, db, onClose }) {
   const red = (naziv, v) => (v ? <li style={{ marginBottom: 2 }}>{naziv}: <strong>{v}</strong></li> : null);
   const o = odjeljciTransporta(d, fmtDate); // isti sadržaj kao PDF upita za privitak e-pošte (pdfUpitaTransporta.js)
   const naslov = jeNarudzba ? "NARUDŽBA ZA TRANSPORT" : "UPIT ZA TRANSPORT";
+  const zapisZ = ((jeNarudzba ? db.narudzbeTransporta : db.upitiTransporta) || []).find((x) => x.id === d.id) || d;
+  const nacrtNarudzbe = jeNarudzba && (!zapisZ.status || zapisZ.status === "Nacrt");
+  // upit koji još nije poslan (Priprema) je nacrt: ispis ga ne sprema na Z: (upit nema revizija na Z:, poslana verzija bi završila kao "postoji")
+  const nacrtUpita = !jeNarudzba && !upitIzdan(zapisZ);
+  const ispisi = () => ispisPdf(`${naslov} ${d.broj}`);
   return (
-    <Modal wide title={`Pregled za ispis — ${tip} za transport ${d.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn><Btn variant="primary" icon={Save} onClick={() => ispisPdf(`${naslov} ${d.broj}`)}>Ispis / Spremi kao PDF</Btn></>}>
+    <Modal wide title={`Pregled za ispis — ${tip} za transport ${d.broj}`} onClose={onClose} footer={<><Btn onClick={onClose}>Zatvori</Btn>{mozeZ && showToast && d.id
+      ? <GumbNaZ vrsta={jeNarudzba ? "narudzbaTransport" : "upitTransport"} id={d.id} broj={zapisZ.broj} izradiPdf={() => napraviPdfTransportaErp(zapisZ, db, tip)} showToast={showToast} ispis={{ onClick: ispisi }} bezAutomatskog={nacrtNarudzbe || nacrtUpita} bezRevizije={!jeNarudzba} />
+      : <Btn variant="primary" icon={Save} onClick={ispisi}>Ispis / Spremi kao PDF</Btn>}</>}>
       <div className="print-doc" style={{ background: "#fff", color: "#111", fontFamily: "Arial, Helvetica, sans-serif" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 }}>
           <div style={{ maxWidth: 260 }}>
@@ -21077,9 +21336,14 @@ function UpitTransportaPonudeModal({ upit, db, update, showToast, mojId, onClose
       izradioId: mojId || upit.izradioId || "", prijevoznikId: ponuda.dobavljacId, cijena: Number(ponuda.cijena), napomenaPonude: ponuda.napomena || "", status: "Nacrt",
     };
     update("narudzbeTransporta", [...(db.narudzbeTransporta || []), nova]);
-    update("upitiTransporta", db.upitiTransporta.map((u) => (u.id === upit.id ? { ...u, narudzbaId: nova.id, status: "Zatvoreno" } : u)));
-    showToast(`Narudžba za transport ${nova.broj} kreirana.`);
+    const zatvaranje = update("upitiTransporta", db.upitiTransporta.map((u) => (u.id === upit.id ? { ...u, narudzbaId: nova.id, status: "Zatvoreno" } : u)));
+    const poruka = `Narudžba za transport ${nova.broj} kreirana.`;
+    showToast(poruka);
     onClose();
+    // Upit nije poslan prijevoznicima iz aplikacije (ponude upisane ručno) — nema ga na Z:; zatvaranjem je izdan, pa PDF ide u Upiti za transport.
+    if (!(upit.poslano || []).length) {
+      zatvaranje.then((r) => { if (r?.ok !== false) spremiDokumentNaZ({ vrsta: "upitTransport", id: upit.id, broj: upit.broj, izradiPdf: () => napraviPdfTransportaErp(upit, db, "Upit"), showToast, uvod: poruka }); });
+    }
   };
   const narudzba = (db.narudzbeTransporta || []).find((n) => n.id === upit.narudzbaId);
   return (
@@ -21219,13 +21483,22 @@ function TransportiPage({ db, update, showToast, mojaPozicija, mojId, pocetniTab
 
   const noviUpit = () => setForma({ vrsta: "upit", f: { ...prazniPodaciTransporta(db), id: null, broj: sljedeciBroj(upiti, "broj", `TU-${god}-`), datum: todayISO(), izradioId: mojId || "", status: "Priprema", ponude: [], odabranaPonudaId: null, narudzbaId: null } });
   const novaNarudzba = () => setForma({ vrsta: "narudzba", f: { ...prazniPodaciTransporta(db), id: null, broj: sljedeciBroj(narudzbe, "broj", `TN-${god}-`), datum: todayISO(), izradioId: mojId || "", prijevoznikId: "", cijena: "", status: "Nacrt", napomenaPonude: "" } });
+  // PDF narudžbe za transport u Nabava\Narudzba za transport na Z: (kad dobije status "Poslano"; izmjena gumbom u pregledu za ispis).
+  const [stanjeTn, setStanjeTn] = useState(null);
+  const osvjeziStanjeTn = () => ucitajStanjeZ("narudzbaTransport").then((st) => { if (st) setStanjeTn(st); });
+  useEffect(() => { if (tab === "narudzbe") osvjeziStanjeTn(); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  const spremiTnNaZ = (n, uvod = "") => spremiDokumentNaZ({ vrsta: "narudzbaTransport", id: n.id, broj: n.broj, izradiPdf: () => napraviPdfTransportaErp(n, db, "Narudžba"), showToast, uvod, poSpremanju: () => { osvjeziStanjeTn(); setTimeout(osvjeziStanjeTn, 15000); } });
   const spremi = () => {
     const { vrsta, f } = forma;
     if (vrsta === "narudzba") {
       if (!f.prijevoznikId) { showToast("Odaberi prijevoznika."); return; }
+      const stara = f.id ? narudzbe.find((n) => n.id === f.id) : null;
       const zapis = { ...f, cijena: Number(String(f.cijena).replace(",", ".")) || 0, id: f.id || uid("tn") };
-      update("narudzbeTransporta", f.id ? narudzbe.map((n) => (n.id === f.id ? zapis : n)) : [...narudzbe, zapis]);
+      const spremanje = update("narudzbeTransporta", f.id ? narudzbe.map((n) => (n.id === f.id ? zapis : n)) : [...narudzbe, zapis]);
       showToast("Narudžba za transport spremljena.");
+      if (trebaSpremitiNaZ("narudzbaTransport", stara, zapis)) {
+        spremanje.then((r) => { if (r?.ok !== false) spremiTnNaZ((r?.zapisi || []).find((x) => x.id === zapis.id) || zapis, "Narudžba za transport spremljena."); });
+      }
     } else {
       const zapis = { ...f, id: f.id || uid("tu") };
       update("upitiTransporta", f.id ? upiti.map((u) => (u.id === f.id ? zapis : u)) : [...upiti, zapis]);
@@ -21240,7 +21513,11 @@ function TransportiPage({ db, update, showToast, mojaPozicija, mojId, pocetniTab
     const u = upiti.find((x) => x.narudzbaId === n.id);
     if (u) update("upitiTransporta", upiti.map((x) => (x.id === u.id ? { ...x, narudzbaId: null, status: (x.poslano || []).length ? "Poslan" : "Priprema" } : x)));
   }, `narudžbu ${n.broj}`);
-  const promijeniStatus = (n, status) => update("narudzbeTransporta", narudzbe.map((x) => (x.id === n.id ? { ...x, status } : x)));
+  const promijeniStatus = async (n, status) => {
+    const nova = { ...n, status };
+    const r = await update("narudzbeTransporta", narudzbe.map((x) => (x.id === n.id ? nova : x)));
+    if (r?.ok !== false && trebaSpremitiNaZ("narudzbaTransport", n, nova)) spremiTnNaZ((r?.zapisi || []).find((x) => x.id === n.id) || nova, `Narudžba ${n.broj}: status „${status}“.`);
+  };
 
   // CMR iz narudžbe za transport: projekt, prijevoznik, utovar, istovar, težina i posebni zahtjevi se prenose, ostalo se dopunjuje u obrascu.
   const cmrZa = (n) => (db.cmr || []).find((c) => c.transportNarudzbaId === n.id);
@@ -21261,14 +21538,19 @@ function TransportiPage({ db, update, showToast, mojaPozicija, mojId, pocetniTab
       posebniDogovori: [n.rampa ? "Istovarna rampa" : "", n.megaSleper ? "Mega šleper" : ""].filter(Boolean).join(", "),
     } });
   };
-  const spremiCmr = (f, pregled) => {
+  const spremiCmr = async (f, pregled) => {
     if (!f.projektId) { showToast("Odaberi projekt."); return; }
     if (!f.otpremniceIds.length) { showToast("Odaberi barem jednu otpremnicu."); return; }
     const zapis = { ...f, id: f.id || uid("cmr") };
-    update("cmr", [...(db.cmr || []), zapis]);
     setCmrForma(null);
-    showToast("CMR spremljen i povezan s narudžbom za transport.");
-    if (pregled) setPrintCmr(zapis);
+    const r = await update("cmr", [...(db.cmr || []), zapis]);
+    if (r?.ok === false) return;
+    const spremljen = (r?.zapisi || []).find((c) => c.id === zapis.id) || zapis;
+    const poruka = "CMR spremljen i povezan s narudžbom za transport.";
+    // Izdan CMR ide kao PDF (tri primjerka) u Podloge\CMR-ispunjeno na Z: — isto kao CMR iz kartice CMR.
+    if (trebaSpremitiNaZ("cmr", null, spremljen)) spremiDokumentNaZ({ vrsta: "cmr", id: spremljen.id, broj: spremljen.broj, izradiPdf: () => napraviPdfCmrErp(spremljen, db), showToast, uvod: poruka });
+    else showToast(poruka);
+    if (pregled) setPrintCmr(spremljen);
   };
 
   const podaciUpita = [...upiti].sort((a, b) => String(b.broj).localeCompare(String(a.broj)));
@@ -21324,7 +21606,7 @@ function TransportiPage({ db, update, showToast, mojaPozicija, mojId, pocetniTab
                 ? <select className="select" style={{ fontSize: 12, padding: "4px 8px", width: 120 }} value={r.status || "Nacrt"} onChange={(e) => promijeniStatus(r, e.target.value)}>{TRANSPORT_STATUSI.map((x) => <option key={x}>{x}</option>)}</select>
                 : <Badge status={s} />;
             } },
-            { key: "pdf", label: "", render: (r) => <Btn size="sm" icon={Eye} onClick={() => setPrint({ tip: "Narudžba", d: r })}>PDF</Btn> },
+            { key: "pdf", label: "", render: (r) => <div><Btn size="sm" icon={Eye} onClick={() => setPrint({ tip: "Narudžba", d: r })}>PDF</Btn><StanjeZ stanje={stanjeTn?.[r.id]} /></div> },
           ]}
         />
       )}
@@ -21350,7 +21632,7 @@ function TransportiPage({ db, update, showToast, mojaPozicija, mojId, pocetniTab
       )}
       {ponudeZa && upiti.find((u) => u.id === ponudeZa) && <UpitTransportaPonudeModal upit={upiti.find((u) => u.id === ponudeZa)} db={db} update={update} showToast={showToast} mojId={mojId} onClose={() => setPonudeZa(null)} />}
       {slanjeZa && upiti.find((u) => u.id === slanjeZa) && <SlanjeUpitaTransportaModal upit={upiti.find((u) => u.id === slanjeZa)} db={db} update={update} showToast={showToast} posiljatelj={db.zaposlenici.find((z) => z.id === mojId)} onClose={() => setSlanjeZa(null)} />}
-      {print && <TransportPrintModal tip={print.tip} d={print.d} db={db} onClose={() => setPrint(null)} />}
+      {print && <TransportPrintModal tip={print.tip} d={print.d} db={db} showToast={showToast} mozeZ={print.tip === "Narudžba" ? mozeNarudzbe : mozeUpite} onClose={() => { setPrint(null); if (print.tip === "Narudžba") osvjeziStanjeTn(); }} />}
       {cmrForma && <CmrFormModal db={db} pocetni={cmrForma.pocetni} onSpremi={spremiCmr} onClose={() => setCmrForma(null)} />}
       {printCmr && <CmrPrintModal cmr={printCmr} db={db} showToast={showToast} onClose={() => setPrintCmr(null)} />}
     </div>
@@ -22571,6 +22853,10 @@ function RazduzenjeMaterijalaTab({ db, showToast }) {
   const [novoPocetno, setNovoPocetno] = useState(false);
   const ucitaj = async () => { try { setPodaci(await potrosniApi("GET", "/api/razduzenje")); setGreska(""); } catch (e) { setGreska(e.message); } };
   useEffect(() => { ucitaj(); }, []);
+  // Excel zaključanog mjeseca na Z: (Knjigovodstvo\RAZDUŽENJA MATERIJALA) — stanje vide i spremaju samo direktor i glavni administrator (inače null).
+  const [stanjeZ, setStanjeZ] = useState(null);
+  const osvjeziZ = () => ucitajStanjeZ("razduzenje").then((st) => { if (st) setStanjeZ(st); });
+  useEffect(() => { osvjeziZ(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const mjeseci = useMemo(() => {
     if (!podaci?.pocetno) return [];
     const out = [];
@@ -22605,7 +22891,15 @@ function RazduzenjeMaterijalaTab({ db, showToast }) {
   const posalji = async (fn, poruka) => { setRadi(true); try { await fn(); showToast(poruka); await ucitaj(); } catch (e) { showToast(e.message); } finally { setRadi(false); setPotvrda(""); } };
   const rucnoZaSlanje = () => Object.fromEntries(Object.entries(rucno).map(([k, v]) => [k, { udio: v.udio === "" || v.udio == null ? null : Number(String(v.udio).replace(",", ".")), dodatak: Number(String(v.dodatak ?? 0).replace(",", ".")) || 0 }]));
   const spremiIspravke = () => posalji(() => potrosniApi("PUT", `/api/razduzenje/mjesec/${mjesec}`, { rucno: rucnoZaSlanje() }), "Ispravke spremljene.");
-  const zakljuci = () => posalji(() => potrosniApi("POST", `/api/razduzenje/mjesec/${mjesec}/zakljuci`, { rucno: rucnoZaSlanje(), redovi }), `${nazivMjeseca(mjesec)} zaključan.`);
+  // Nakon zaključavanja isti Excel kao "Preuzmi Excel" (iz zaključanih redova na poslužitelju) ide na Z:; ponovno zaključan mjesec koji je već
+  // na Z: sprema se kao sljedeća revizija (_rev1, _rev2…) — postojeća datoteka se nikad ne prepisuje.
+  const zakljuci = () => posalji(async () => {
+    await potrosniApi("POST", `/api/razduzenje/mjesec/${mjesec}/zakljuci`, { rucno: rucnoZaSlanje(), redovi });
+    const m = mjesec;
+    const prije = (await ucitajStanjeZ("razduzenje"))?.[m];
+    const g = graditeljZaZ("razduzenje", m, db);
+    spremiDokumentNaZ({ vrsta: "razduzenje", id: m, broj: g.broj, izradiPdf: g.izradiPdf, showToast, revizija: !!prije && (prije.status === "spremljeno" || prije.status === "postoji"), uvod: `${nazivMjeseca(m)} zaključan.`, poSpremanju: () => { osvjeziZ(); setTimeout(osvjeziZ, 15000); } });
+  }, `${nazivMjeseca(mjesec)} zaključan.`);
   const otkljucaj = () => posalji(() => potrosniApi("POST", `/api/razduzenje/mjesec/${mjesec}/otkljucaj`), `${nazivMjeseca(mjesec)} otključan.`);
   const preuzmiExcel = async () => {
     try {
@@ -22629,6 +22923,7 @@ function RazduzenjeMaterijalaTab({ db, showToast }) {
           {mjeseci.map((m) => <option key={m} value={m}>{nazivMjeseca(m)}{podaci.mjeseci.find((x) => x.mjesec === m)?.zakljucano ? " — zaključan" : " — otvoren"}</option>)}
         </select>
         {zakljucan ? <span className="badge badge-success">zaključan {fmtDate(zapis.zakljucanoVrijeme)}{zapis.zakljucao ? ` · ${zapis.zakljucao}` : ""}</span> : <span className="badge badge-warning">otvoren</span>}
+        {zakljucan && stanjeZ && <GumbNaZ vrsta="razduzenje" id={mjesec} broj={nazivDatotekeRazduzenja(mjesec)} izradiPdf={graditeljZaZ("razduzenje", mjesec, db).izradiPdf} showToast={showToast} osvjezavanje={Object.keys(stanjeZ).length + (stanjeZ[mjesec]?.status || "")} />}
         <div style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
           <Btn size="sm" icon={FileText} onClick={preuzmiExcel}>Preuzmi Excel</Btn>
           {!zakljucan && <Btn size="sm" icon={Save} disabled={!promijenjeno || radi} onClick={spremiIspravke}>Spremi ispravke</Btn>}

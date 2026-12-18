@@ -2801,7 +2801,8 @@ const montazaZahtjevi = brojacNeuspjelih(240, 10 * 60 * 1000);
 const montaza = require("./montaza").registrirajMontazu(app, { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, ucitajKljuc, mostAutentikacija, klijentIp, brojac: montazaZahtjevi, tajna: JWT_SECRET });
 
 // Most na serveru: trajni red zadataka (XRechnung), izvještaj o serveru s upozorenjima u zvoncu i automatska "Mapa projekta" (most-veza.js).
-const mostVeza = require("./most-veza").registrirajMost(app, { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc, mostAutentikacija });
+// Uz to dnevna provjera "izdano u ERP-u, a nema na Z:" (provjera-dokumenti-z.js) — upozorenje u zvonce i popis u Stanju servera.
+const mostVeza = require("./most-veza").registrirajMost(app, { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc, mostAutentikacija, pozicijeNadzor: POZICIJE_SVI_ZADACI });
 // Mape projekata na Z: preko mosta: struktura mapa novih projekata, kartica Dokumenti, revizije nacrta i obavijesti za laser (dokumenti-projekta.js).
 const dokumentiProjekta = require("./dokumenti-projekta").registrirajDokumente(app, { pool, autentikacija, mostAutentikacija, ucitajKljuc, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve });
 // Mape ponuda na Z: preko mosta: mapa po ponudi u mapi kupca i statusa, premještanje kad se status promijeni (mape-ponuda.js).
@@ -2810,8 +2811,9 @@ const mapePonuda = require("./mape-ponuda").registrirajMapePonuda(app, { pool, a
 // Nesukladnosti i popravne radnje (ISO 9001): kartica Kontrola kvalitete → Nesukladnosti, PDF i slike na Z: preko mosta, podsjetnici kao zadaci (nesukladnosti.js).
 const nesukladnosti = require("./nesukladnosti").registrirajNesukladnosti(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, ucitajKljuc, mostAutentikacija });
 
-// PDF dokumenti (ponude, upiti, narudžbenice, otpremnice, CMR) u zajedničke mape na Z: preko mosta — ime i mapu određuje poslužitelj (dokumenti-z.js).
-const dokumentiZ = require("./dokumenti-z").registrirajDokumenteZ(app, { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, ucitajKljuc, mostAutentikacija });
+// Dokumenti (ponude, upiti, narudžbenice, otpremnice, CMR, potvrde, narudžbe za transport, Excel razduženja, kopije u mapi projekta) u zajedničke
+// mape na Z: preko mosta — ime i mapu određuje poslužitelj (dokumenti-z.js); razduženje smiju slati samo direktor i glavni administrator.
+const dokumentiZ = require("./dokumenti-z").registrirajDokumenteZ(app, { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, ucitajKljuc, mostAutentikacija, pozicijeNadzor: POZICIJE_SVI_ZADACI });
 
 // Ulazni računi iz Konplasta (most) i njihova ovjera: ovjeravatelj, raspodjela po količini na projekte / opće RN-ove / skladište, trošak projekta,
 // ovjereni PDF s pečatom na Z: (ulazni-racuni.js).

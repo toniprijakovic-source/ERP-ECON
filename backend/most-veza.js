@@ -12,8 +12,12 @@
 //
 // MAPA PROJEKTA: most svakih 10 minuta uzme projekte bez upisane mape i potraži mapu po šifri (most/lib/mapa.js); pronađenu putanju
 // poslužitelj upiše SAMO ako je polje i dalje prazno (ručno upisana mapa se nikad ne mijenja).
+//
+// DOKUMENTI BEZ Z: jednom dnevno (nakon 07:00) popis dokumenata izdanih u ERP-u kojih nema na Z: (provjera-dokumenti-z.js), spremljen u
+// most_stanje pod ključem provjeraZ; upozorenje "dokumentiZ" ide u zvonce istom primatelju, a popis je na GET /api/dokumenti-z/nedostaju.
 const crypto = require("crypto");
 const { izracunajUpozorenja, uskladiZadatke, MOST_SUTI_MIN } = require("./stanje-servera");
+const { osvjeziProvjeru, upozorenjeDokumentiZ, trenutniPopis, OD: OD_PROVJERE_Z } = require("./provjera-dokumenti-z");
 
 const XR_STATUSI_ZAVRSNI = ["Valjano", "Nevaljano", "Greška", "Gotovo"];
 // Vrste zadataka: izrada XRechnunga te čitanje/spremanje postavki kumulativa (kumulativ.json u mapi računa projekta).
@@ -86,7 +90,7 @@ function izvjestajMosta(b) {
 }
 
 function registrirajMost(app, d) {
-  const { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc, mostAutentikacija } = d;
+  const { pool, autentikacija, ucitajPozicijuZaposlenika, izracunajDozvoljeneKljuceve, dozvolaZaKarticu, ucitajKljuc, mostAutentikacija, pozicijeNadzor = [] } = d;
   let mostZadnjiPut = null;      // zadnji GET /api/most/zadaci (u memoriji; "povezan" = unutar 30 s)
   let zadnjiUpisKontakta = 0;    // kontakt se u bazu upisuje najviše jednom u minuti (za upozorenje i nakon restarta poslužitelja)
   let zadnjaProvjeraNaIzvjestaj = 0;
@@ -136,7 +140,16 @@ function registrirajMost(app, d) {
     try {
       const sada = Date.now();
       const st = await ucitajStanje();
-      const upozorenja = izracunajUpozorenja({ kontakt: zadnjiKontakt(st), izvjestaj: svjeziIzvjestaj(st, sada), sada });
+      // Dokumenti bez Z:: puni popis jednom dnevno, svaki sat samo uklanjanje riješenih; upozorenje se dodaje u SVAKOM prolazu iz spremljenog
+      // popisa (inače bi ga uskladiZadatke zatvorio).
+      let provjeraZ = st.provjeraZ?.vrijednost || null;
+      try {
+        const o = await osvjeziProvjeru({ pool, ucitajKljuc, prethodno: provjeraZ, sada });
+        if (o.promijenjeno) { provjeraZ = o.vrijednost; await spremiStanje("provjeraZ", provjeraZ); }
+      } catch (e) {
+        console.error("Greška kod provjere dokumenata na Z:", e);
+      }
+      const upozorenja = [...izracunajUpozorenja({ kontakt: zadnjiKontakt(st), izvjestaj: svjeziIzvjestaj(st, sada), sada }), ...upozorenjeDokumentiZ(provjeraZ)];
       const zaposlenici = (await ucitajKljuc("zaposlenici")) || [];
       const trazeni = st.postavke?.vrijednost?.primateljId || null;
       const primateljId = trazeni && zaposlenici.some((z) => z.id === trazeni) ? trazeni : null;
@@ -336,6 +349,7 @@ function registrirajMost(app, d) {
       izvjestaj: st.izvjestaj?.vrijednost || null, izvjestajPrimljen: st.izvjestaj?.azurirano || null, izvjestajSvjez: !!svjezi,
       upozorenja: izracunajUpozorenja({ kontakt, izvjestaj: svjezi, sada }),
       postavke: { primateljId: st.postavke?.vrijednost?.primateljId || null, laserPrimatelji: Array.isArray(st.postavke?.vrijednost?.laserPrimatelji) ? st.postavke.vrijednost.laserPrimatelji : [] },
+      dokumentiZ: { vrijeme: st.provjeraZ?.vrijednost?.vrijeme || null, broj: Array.isArray(st.provjeraZ?.vrijednost?.nedostaju) ? st.provjeraZ.vrijednost.nedostaju.length : 0 },
       mape: st.mape?.vrijednost || null, mapeUpisane: Array.isArray(st.mapeUpisane?.vrijednost) ? st.mapeUpisane.vrijednost : [],
       zadaci24h: Object.fromEntries(zadaci.map((z) => [z.status, Number(z.n)])),
       // Struktura mapa novih projekata (dokumenti-projekta.js): od kada vrijedi, koliko je napravljeno i greške koje čekaju ponovni pokušaj.
@@ -358,6 +372,23 @@ function registrirajMost(app, d) {
       },
     });
   }));
+  // Dokumenti izdani u ERP-u kojih nema na Z: (dnevna provjera, provjera-dokumenti-z.js): spremljeni popis bez onih koji su u međuvremenu stigli
+  // na Z:. Uz svaki dokument stanje ("nema" = nikad poslan, "ceka" = čeka most, "greska" = most nije uspio) i smije li ga ovaj korisnik
+  // poslati (ovlast za pisanje ključa; razduženje samo direktor i glavni administrator) — PDF izrađuje aplikacija ("Spremi sve na Z:").
+  // ponovi = dokument u mapi projekta (kopija ponude, Aufmaß/Abrechnung): aplikacija ga ne izrađuje, nego traži ponovni pokušaj istog zapisa.
+  app.get("/api/dokumenti-z/nedostaju", autentikacija, obradi(async (req, res) => {
+    if (!(await ovlast(req, res, false))) return;
+    const v = (await ucitajStanje()).provjeraZ?.vrijednost || null;
+    const pozicija = await ucitajPozicijuZaposlenika(req.zaposlenikId);
+    const { pisivo } = izracunajDozvoljeneKljuceve(pozicija);
+    const nadzor = pozicijeNadzor.includes(pozicija?.id);
+    const popis = await trenutniPopis(pool, v);
+    res.json({
+      vrijeme: v?.vrijeme || null, datum: v?.datum || null, ocisceno: v?.ocisceno || null, od: OD_PROVJERE_Z,
+      nedostaju: popis.map((x) => ({ vrsta: x.vrsta, id: x.id, broj: x.broj, opis: x.opis, datum: x.datum, kljuc: x.kljuc, stanje: x.stanje, mozeSpremiti: x.vrsta === "razduzenje" ? nadzor : pisivo.has(x.kljuc), ...(x.ponovi ? { ponovi: true } : {}) })),
+    });
+  }));
+
   // Arhiva mapa: uključivanje (prvi popis se potvrđuje u aplikaciji) i godine za koje se mape bez projekta u ERP-u s nastavkom
   // "_ZAVRŠEN" sele u Arhivu. Projekti iz ERP-a (Arhiviran/Otkazan) sele se za sve godine čim je arhiva uključena.
   app.put("/api/server/arhiva", autentikacija, obradi(async (req, res) => {

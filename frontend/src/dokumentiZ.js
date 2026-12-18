@@ -24,18 +24,44 @@ export function jezikPdfPonude(ponuda, laser = false) {
 }
 
 // Kada se dokument sam sprema na Z: (stara = zapis prije izmjene ili null za novi).
-//   ponuda (i laser): kad dobije status "Poslana"
+//   ponuda (i laser): kad prvi put izađe iz "U izradi" u izdani status (Poslana, Revizija, Prihvaćena, Odbijena) — i kad ode ravno u "Prihvaćena"
 //   narudžbenica: kad dobije status "Poslano" (ili iz "Nacrt" ode ravno na zaprimanje — tada je očito poslana)
 //   otpremnica: kad je izdana (nova)
 //   CMR: kad dobije status "Izdan" (novi CMR ga dobiva odmah)
+//   narudžba za transport: kad dobije status "Poslano" (iz "Nacrt" ili nova odmah poslana / prevezena)
+//   upit materijala: kad ručno izađe iz "Priprema" (Poslan, Zaprimanje ponuda, Zatvoreno), a nije poslan e-mailom iz aplikacije (tada je već na Z:)
 // Kasnija izmjena ide ručno gumbom "Spremi izmjenu na Z:" u pregledu za ispis.
+const IZDANE_PONUDE = ["Poslana", "Revizija", "Prihvaćena", "Odbijena"];
 export function trebaSpremitiNaZ(vrsta, stara, nova) {
   if (!nova) return false;
-  if (vrsta === "ponuda" || vrsta === "ponudaLaser") return nova.status === "Poslana" && stara?.status !== "Poslana";
-  if (vrsta === "narudzbenica") return !!nova.status && nova.status !== "Nacrt" && (!stara || !stara.status || stara.status === "Nacrt");
+  if (vrsta === "ponuda" || vrsta === "ponudaLaser") return IZDANE_PONUDE.includes(nova.status) && !IZDANE_PONUDE.includes(stara?.status);
+  if (vrsta === "narudzbenica" || vrsta === "narudzbaTransport") return !!nova.status && nova.status !== "Nacrt" && (!stara || !stara.status || stara.status === "Nacrt");
   if (vrsta === "otpremnica") return !stara;
   if (vrsta === "cmr") return (nova.status || "Izdan") === "Izdan" && (!stara || (stara.status || "Izdan") !== "Izdan");
+  if (vrsta === "upit") return (nova.status || "Priprema") !== "Priprema" && (!stara || (stara.status || "Priprema") === "Priprema") && !(nova.poslano || []).length;
   return false;
+}
+
+// Je li upit (materijala ili za transport) izdan: poslan e-mailom iz aplikacije, iz njega je kreirana narudžba za transport ili je status
+// ručno izašao iz "Priprema". Upit u pripremi je nacrt — ispis ga ne sprema na Z: (upiti nemaju revizije na Z:, pa bi ondje trajno ostao nacrt,
+// a kasnije poslana verzija završila bi kao "postoji"). Isti uvjet kao "izdan" u dnevnoj provjeri (backend/provjera-dokumenti-z.js).
+export function upitIzdan(upit) {
+  if (!upit) return false;
+  return (upit.poslano || []).length > 0 || !!upit.narudzbaId || (upit.status || "Priprema") !== "Priprema";
+}
+
+// Kopija PDF-a ponude u mapu projekta (Narudžba): kad ponuda dobije projekt (novi projekt iz ponude, ponuda pridružena postojećem) ili kad postane
+// "Prihvaćena", a već ima projekt. Ponovno spremanje iste ponude ne šalje ništa.
+export function trebaKopijuPonudeUProjekt(stara, nova) {
+  if (!nova?.projektId) return false;
+  if (nova.projektId !== stara?.projektId) return true;
+  return nova.status === "Prihvaćena" && stara?.status !== "Prihvaćena";
+}
+
+// Klik na "Ispis" u pregledu za ispis sprema dokument i na Z:, ako za njega još nema nijednog zapisa (ni spremljeno, ni postoji, ni čeka, ni greška).
+// stanjeVrste = stanje svih dokumenata te vrste s poslužitelja (null dok nije učitano — tada se ništa ne šalje, da se ne pregazi revizija koja čeka most).
+export function spremitiPriIspisu(stanjeVrste, id) {
+  return !!id && !!stanjeVrste && typeof stanjeVrste === "object" && !stanjeVrste[id];
 }
 
 // A-Konto Rechnung (avans u obračunu projekta) → Z:\…\PREDUJAM: null = ne sprema se (nema broja ili se PDF nije promijenio),

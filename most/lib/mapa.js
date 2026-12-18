@@ -39,6 +39,29 @@ export function nadjiMapuProjekta(korijen, sifra, zadanaMapa) {
   }
   return trazi(korijen, sifra);
 }
+// Svi korijeni projekata za provjeru "je li mapa projekta unutar korijena": kao korijeniProjekata, ali oznaka {godina} se zamjenjuje svim
+// godinama od 2020. do iduće — i stariji projekt (npr. 2024. u 2027.) ostaje dopušten, a pisanje izvan mapa projekata nije.
+export function sviKorijeniProjekata(postavka, sada = new Date()) {
+  const popis = String(postavka || ZADANI_KORIJEN_PROJEKTA).split(";").map((s) => s.trim()).filter(Boolean);
+  const rezultat = [];
+  for (const p of popis) {
+    if (p.includes("{godina}")) for (let god = sada.getFullYear() + 1; god >= 2020; god--) rezultat.push(p.split("{godina}").join(String(god)));
+    else rezultat.push(p);
+  }
+  return [...new Set(rezultat)];
+}
+const strogoUnutar = (roditelj, dijete) => { const r = path.relative(roditelj, dijete); return !!r && r !== ".." && !r.startsWith(`..${path.sep}`) && !path.isAbsolute(r); };
+
+// Kao nadjiMapuProjekta, ali mapa projekta (i ručno upisana "Mapa projekta" iz ERP-a) mora biti UNUTAR jednog od dopuštenih korijena
+// projekata — ne sam korijen ni bilo koja druga mapa na Z: ili disku. Koristi se kad most iz ERP-ovog zahtjeva piše u mapu projekta
+// (lib/dokumenti-z.js: kopija ponude, Aufmaß/Abrechnung), da pogrešno ili zlonamjerno upisana mapa ne odvede pisanje drugamo.
+export function nadjiMapuProjektaUKorijenu(korijen, sifra, zadanaMapa, dopusteni = korijen) {
+  const mapa = nadjiMapuProjekta(korijen, sifra, zadanaMapa);
+  const popis = (Array.isArray(dopusteni) ? dopusteni : [dopusteni]).filter(Boolean).map((k) => path.resolve(k));
+  if (!popis.some((k) => strogoUnutar(k, path.resolve(mapa)))) throw new Greska(`Mapa projekta nije unutar korijena projekata: ${mapa}`);
+  return path.resolve(mapa);
+}
+
 // Arhiva: arhivirani i otkazani projekti su u podmapi "Arhiva" korijena svoje godine, a usluge radione u "Arhiva" zbirne mape usluga
 // (premješta ih most, vidi lib/arhiva.js). Traži se najprije izvan arhive, pa u arhivi.
 export const NAZIV_ARHIVE = "Arhiva";

@@ -35,8 +35,9 @@ const irRacuni = Array.isArray(store.__izlazniRacuni) ? store.__izlazniRacuni : 
 delete store.__izlazniRacuni;
 const kpPrimke = []; // konplast_primke (konplast-primke.js)
 const irPostavke = new Map();
-// Tablica razduzenja (razduzenje.js).
-const razduzenja = new Map();
+// Tablica razduzenja (razduzenje.js). Početni mjeseci mogu doći iz SEED_FILE pod ključem __razduzenja ([{ kljuc, zakljucano, podaci }]).
+const razduzenja = new Map((Array.isArray(store.__razduzenja) ? store.__razduzenja : []).map((r) => [r.kljuc, { kljuc: r.kljuc, podaci: r.podaci || {}, zakljucano: !!r.zakljucano, izmijenjeno: r.izmijenjeno || new Date().toISOString(), izmijenio: "uvoz" }]));
+delete store.__razduzenja;
 // Tablica obracun_projekta (obracun.js). Početni obračuni mogu doći iz SEED_FILE pod ključem __obracuni ({ projektId: podaci }).
 const obracuni = new Map(Object.entries(store.__obracuni || {}).map(([k, v]) => [k, { projekt_id: k, podaci: v, verzija: 1, izmijenjeno: new Date().toISOString(), izmijenio: "uvoz" }]));
 delete store.__obracuni;
@@ -210,8 +211,8 @@ async function query(sql, params = []) {
   // Tablica dokumenti_z (dokumenti-z.js): PDF-ovi koji čekaju most, stanje po dokumentu i potvrde mosta.
   if (/^\s*DELETE FROM dokumenti_z WHERE vrsta = \$1 AND dokument_id = \$2 AND spremljeno_z IS NULL/.test(s)) { for (let i = dokumentiZ.length - 1; i >= 0; i--) if (dokumentiZ[i].vrsta === params[0] && dokumentiZ[i].dokument_id === params[1] && !dokumentiZ[i].spremljeno_z) dokumentiZ.splice(i, 1); return odgovor([]); }
   if (/^\s*INSERT INTO dokumenti_z/.test(s)) {
-    const [id, vrsta, dokument_id, broj, naziv, mapa, godina, nacin, kreirao, kreirao_ime, velicina, pdf] = params;
-    dokumentiZ.push({ id, vrsta, dokument_id, broj, naziv, mapa, godina, nacin, kreirao, kreirao_ime, velicina, pdf, kreirano: new Date(Date.now() + dokumentiZ.length).toISOString(), spremljeno_z: null, z_putanja: "", z_status: "", z_greska: "", z_pokusaj: null, pokusaja: 0 });
+    const [id, vrsta, dokument_id, broj, naziv, mapa, godina, nacin, kreirao, kreirao_ime, velicina, pdf, projekt_id = "", podaci = "{}"] = params;
+    dokumentiZ.push({ id, vrsta, dokument_id, broj, naziv, mapa, godina, nacin, kreirao, kreirao_ime, velicina, pdf: pdf == null ? pdf : Buffer.from(pdf), projekt_id: projekt_id || "", podaci: JSON.parse(podaci || "{}"), kreirano: new Date(Date.now() + dokumentiZ.length).toISOString(), spremljeno_z: null, z_putanja: "", z_status: "", z_greska: "", z_pokusaj: null, pokusaja: 0 });
     return odgovor([]);
   }
   if (/SELECT DISTINCT ON \(dokument_id\)[^]*FROM dokumenti_z WHERE vrsta = \$1/.test(s)) {
@@ -220,7 +221,33 @@ async function query(sql, params = []) {
     return odgovor([...zadnji.values()].map((x) => ({ ...x, pdf: undefined })));
   }
   if (/FROM dokumenti_z\s+WHERE spremljeno_z IS NULL AND pdf IS NOT NULL/.test(s)) return odgovor(dokumentiZ.filter((x) => !x.spremljeno_z && x.pdf && x.pokusaja < 12 && !x.z_pokusaj).slice(0, 20).map((x) => ({ ...x, pdf: undefined })));
-  if (/^\s*SELECT id, pdf FROM dokumenti_z WHERE id = \$1/.test(s)) return odgovor(dokumentiZ.filter((x) => x.id === params[0]).map((x) => ({ id: x.id, pdf: x.pdf })));
+  if (/^\s*SELECT id, naziv, pdf FROM dokumenti_z WHERE id = \$1/.test(s)) return odgovor(dokumentiZ.filter((x) => x.id === params[0]).map((x) => ({ id: x.id, naziv: x.naziv, pdf: x.pdf })));
+  if (/^\s*SELECT 1 FROM dokumenti_z WHERE vrsta = \$1 AND naziv = \$2 AND godina = \$3 AND dokument_id <> \$4 AND z_status = .spremljeno./.test(s)) return odgovor(dokumentiZ.filter((x) => x.vrsta === params[0] && x.naziv === params[1] && Number(x.godina) === Number(params[2]) && x.dokument_id !== params[3] && x.z_status === "spremljeno").slice(0, 1).map(() => ({ "?column?": 1 })));
+  if (/^\s*SELECT 1 FROM dokumenti_z WHERE vrsta = \$1 AND dokument_id = \$2 AND spremljeno_z IS NOT NULL/.test(s)) return odgovor(dokumentiZ.filter((x) => x.vrsta === params[0] && x.dokument_id === params[1] && x.spremljeno_z).slice(0, 1).map(() => ({ "?column?": 1 })));
+  if (/^\s*SELECT 1 FROM dokumenti_z WHERE vrsta = \$1 AND dokument_id = \$2 AND spremljeno_z IS NULL AND nacin = 'revizija'/.test(s)) return odgovor(dokumentiZ.filter((x) => x.vrsta === params[0] && x.dokument_id === params[1] && !x.spremljeno_z && x.nacin === "revizija").slice(0, 1).map(() => ({ "?column?": 1 })));
+  if (/^\s*UPDATE dokumenti_z SET pokusaja = 0/.test(s)) {
+    const zadnji = dokumentiZ.filter((x) => x.vrsta === params[0] && x.dokument_id === params[1]).sort((a, b) => b.kreirano.localeCompare(a.kreirano))[0];
+    if (!zadnji || zadnji.spremljeno_z || !zadnji.pdf) return odgovor([]);
+    Object.assign(zadnji, { pokusaja: 0, z_pokusaj: null, z_greska: "", z_status: "" });
+    return odgovor([{}]);
+  }
+  if (/FROM dokumenti_z WHERE kreirano >= \$1 GROUP BY vrsta, dokument_id/.test(s)) {
+    const g = new Map();
+    dokumentiZ.filter((x) => x.kreirano >= String(params[0])).forEach((x) => {
+      const k = `${x.vrsta}|${x.dokument_id}`;
+      const r = g.get(k) || { vrsta: x.vrsta, dokument_id: x.dokument_id, na_z: false, u_tijeku: false, zadnje: x.kreirano, zadnje_na_z: null, zadnji_na_z: !!x.spremljeno_z };
+      if (x.spremljeno_z) { r.na_z = true; if (!r.zadnje_na_z || x.kreirano > r.zadnje_na_z) r.zadnje_na_z = x.kreirano; }
+      if (!x.spremljeno_z && x.pokusaja < 12) r.u_tijeku = true;
+      if (x.kreirano >= r.zadnje) { r.zadnje = x.kreirano; r.zadnji_na_z = !!x.spremljeno_z; }
+      g.set(k, r);
+    });
+    return odgovor([...g.values()]);
+  }
+  if (/SELECT DISTINCT ON \(vrsta, dokument_id\)[^]*FROM dokumenti_z WHERE vrsta = ANY\(\$1\)/.test(s)) {
+    const zadnji = new Map();
+    dokumentiZ.filter((x) => params[0].includes(x.vrsta) && x.kreirano >= String(params[1])).forEach((x) => { const k = `${x.vrsta}|${x.dokument_id}`; const p = zadnji.get(k); if (!p || x.kreirano > p.kreirano) zadnji.set(k, x); });
+    return odgovor([...zadnji.values()].map((x) => ({ vrsta: x.vrsta, dokument_id: x.dokument_id, naziv: x.naziv, kreirano: x.kreirano, spremljeno_z: x.spremljeno_z, pokusaja: x.pokusaja })));
+  }
   if (/^\s*UPDATE dokumenti_z SET spremljeno_z = now\(\)/.test(s)) { const x = dokumentiZ.find((y) => y.id === params[0]); if (x) Object.assign(x, { spremljeno_z: new Date().toISOString(), z_putanja: params[1], z_status: params[2], z_greska: params[3], z_pokusaj: new Date().toISOString() }); return odgovor(x ? [x] : []); }
   if (/^\s*UPDATE dokumenti_z SET z_greska/.test(s)) { const x = dokumentiZ.find((y) => y.id === params[0]); if (x) Object.assign(x, { z_greska: params[1], z_status: "greska", z_pokusaj: new Date().toISOString(), pokusaja: x.pokusaja + 1 }); return odgovor(x ? [x] : []); }
   if (/^\s*UPDATE dokumenti_z SET pdf = NULL/.test(s)) return odgovor([]);
@@ -294,6 +321,7 @@ async function query(sql, params = []) {
   if (/FROM obracun_prilozi WHERE projekt_id = \$1/.test(s)) return odgovor(obPrilozi.filter((p) => p.projekt_id === params[0]).map(({ sadrzaj, ...p }) => p));
   // Tablica razduzenja (razduzenje.js).
   if (/^\s*INSERT INTO razduzenja/.test(s)) { razduzenja.set(params[0], { kljuc: params[0], podaci: JSON.parse(params[1]), zakljucano: !!params[2], izmijenjeno: new Date().toISOString(), izmijenio: params[3] }); return odgovor([{}]); }
+  if (/^\s*SELECT kljuc, zakljucano FROM razduzenja WHERE kljuc = \$1/.test(s)) return odgovor(razduzenja.has(params[0]) ? [{ kljuc: params[0], zakljucano: razduzenja.get(params[0]).zakljucano }] : []);
   if (/FROM razduzenja ORDER BY kljuc/.test(s)) return odgovor([...razduzenja.values()].sort((a, b) => a.kljuc.localeCompare(b.kljuc)).map(klon));
   // Tablica konplast_primke (konplast-primke.js).
   if (/^\s*INSERT INTO konplast_primke/.test(s)) {

@@ -18,10 +18,16 @@ const { pakiraj, otpakiraj } = require("./lib/sef");
 const MAPA_ZADANO = "C:\\Users\\Econ\\Desktop\\ERP _ECON\\ERP-Backupovi-Sef";
 const CUVANJE_DANA = { Satne: 30, Dnevne: 365 }; // Mjesecne se ne brišu
 const UPOZORENJE_STARE_KOPIJE_H = 3;
-const TABLICE = ["korekcije_bodova", "aktivnost_dan", "login_log", "potrosni_dnevnik", "montaza_pozicije", "nesukladnosti", "nesukladnosti_postavke", "most_dogadaji", "obracun_projekta", "obracun_prilozi", "kupaonice_datoteke", "izvoz_racuni", "kupaonice_dijelovi", "pracenje_zapisi", "pracenje_kvacice", "pracenje_postavke"]; // fiksni popis — nikad se ne uzima iz vanjskog unosa
+const TABLICE = ["korekcije_bodova", "aktivnost_dan", "login_log", "potrosni_dnevnik", "montaza_pozicije", "nesukladnosti", "nesukladnosti_postavke", "most_dogadaji", "obracun_projekta", "obracun_prilozi", "kupaonice_datoteke", "izvoz_racuni", "kupaonice_dijelovi", "pracenje_zapisi", "pracenje_kvacice", "pracenje_postavke",
+  "pracenje_datoteke", "razduzenja", "ulazni_racuni", "ulazni_racuni_troskovi", "ulazni_racuni_postavke", "izlazni_racuni", "konplast_primke"]; // fiksni popis — nikad se ne uzima iz vanjskog unosa
+// Stupci koji se NE kopiraju (velike PDF datoteke): ovjereni ulazni račun s pečatom i raspodjelom spremljen je na Z: (Fakture\Ovjereni računi),
+// a original je u Konplastu — u kopiji ostaju podaci računa i ovjere (tko, kada, raspodjela). Bez ovoga bi satna kopija narasla ~10 puta.
+const BEZ_STUPACA = { ulazni_racuni: ["pdf", "ovjera_pecat", "ovjera_raspodjela"] };
 // Tablica koja još ne postoji (npr. nova tablica prije prvog pokretanja nove verzije poslužitelja) daje prazan popis umjesto greške: kopija se ne smije srušiti.
 const procitajTablicu = async (pool, t) => {
   if (!(await pool.query("SELECT to_regclass($1) AS naziv", [t])).rows[0]?.naziv) return [];
+  const bez = BEZ_STUPACA[t];
+  if (bez) return (await pool.query(`SELECT coalesce(json_agg(to_jsonb(t)${bez.map((x) => ` - '${x}'`).join("")}), '[]'::json) AS redovi FROM ${t} t`)).rows[0].redovi;
   return (await pool.query(`SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) AS redovi FROM ${t} t`)).rows[0].redovi;
 };
 
