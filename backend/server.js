@@ -405,16 +405,37 @@ async function spremiRadneNaloge(dolazni) {
 }
 
 // ---------- auth middleware ----------
+// Račun stanice (status "Stanica", zaslon uz stroj bez čovjeka za tipkovnicom) dobiva prijavu na 30 dana, ali samo dok mu je pozicija
+// "pozicija stanice": jedini modul Proizvodnja, od njegovih kartica pristup samo Savijanje profila, i ne smije mijenjati nijedan ključ podataka.
+const jePozicijaStanice = (poz) => !!poz && Array.isArray(poz.moduli) && poz.moduli.length > 0 && poz.moduli.every((m) => m === "proizvodnja")
+  && Object.keys(KARTICE_MODULA.proizvodnja).every((k) => k === "savijanje" || !dozvolaZaKarticu(poz, "proizvodnja", k).pristup)
+  && izracunajDozvoljeneKljuceve(poz).pisivo.size === 0;
+// Otisak lozinke u tokenu stanice: promjena lozinke odmah poništava stari token (npr. prepisan s uređaja).
+const otisakLozinke = (z) => crypto.createHash("sha256").update(String(z?.lozinkaHash || z?.pinHash || z?.pin || "")).digest("hex").slice(0, 16);
+// Token stanice (oznaka st) provjerava se na SVAKOM pozivu: račun mora i dalje biti aktivan račun stanice s uključenom prijavom, istom
+// lozinkom i pozicijom stanice — inače 401 i stanica se vraća na ekran prijave (ponovna prijava daje običnih 12 h ili ništa).
+async function prijavaStaniceVrijedi(p) {
+  const [zaposlenici, pozicije] = await Promise.all([ucitajKljuc("zaposlenici"), ucitajKljuc("pozicijeZaposlenika")]);
+  const z = (zaposlenici || []).find((x) => x && x.id === p.zaposlenikId);
+  if (!z || z.status !== "Stanica" || !smijeUAplikaciju(z) || p.st !== otisakLozinke(z)) return false;
+  return jePozicijaStanice((pozicije || []).find((x) => x.id === z.pozicijaId));
+}
 function autentikacija(req, res, next) {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : null;
   if (!token) return res.status(401).json({ error: "Nedostaje token." });
+  let p;
   try {
-    req.zaposlenikId = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }).zaposlenikId;
-    next();
+    p = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] });
   } catch {
     return res.status(401).json({ error: "Token nije valjan ili je istekao." });
   }
+  req.zaposlenikId = p.zaposlenikId;
+  if (!p.st) return next();
+  prijavaStaniceVrijedi(p).then(
+    (ok) => (ok ? next() : res.status(401).json({ error: "Prijava stanice više ne vrijedi — prijavite se ponovno." })),
+    () => res.status(503).json({ error: "Greška pri provjeri prijave — pokušajte ponovno." })
+  );
 }
 
 // Provjerava smije li prijavljeni zaposlenik MIJENJATI zadani ključ, prema karticama
@@ -599,10 +620,10 @@ app.post("/api/auth/login", async (req, res) => {
     return res.status(401).json({ error: "Pogrešna lozinka." });
   }
   pokusajiLogina.delete(zaposlenikId);
-  // Račun stanice (status "Stanica", zaslon uz stroj bez čovjeka za tipkovnicom): prijava traje 30 dana, ali samo ako njegova pozicija
-  // ne smije mijenjati nijedan ključ podataka (npr. samo Savijanje profila — evidencija ide posebnim rutama). Svi ostali: 12 h.
-  const dugaPrijava = zaposlenik.status === "Stanica" && izracunajDozvoljeneKljuceve(await ucitajPozicijuZaposlenika(zaposlenikId)).pisivo.size === 0;
-  const token = jwt.sign({ zaposlenikId }, JWT_SECRET, { expiresIn: dugaPrijava ? "30d" : "12h", algorithm: "HS256" });
+  // Račun stanice s pozicijom stanice (jePozicijaStanice): prijava 30 dana s oznakom st, koja se provjerava na svakom pozivu (autentikacija).
+  // Svi ostali (i status Stanica s drugačijom pozicijom): 12 h.
+  const dugaPrijava = zaposlenik.status === "Stanica" && jePozicijaStanice(await ucitajPozicijuZaposlenika(zaposlenikId));
+  const token = jwt.sign({ zaposlenikId, ...(dugaPrijava ? { st: otisakLozinke(zaposlenik) } : {}) }, JWT_SECRET, { expiresIn: dugaPrijava ? "30d" : "12h", algorithm: "HS256" });
   res.json({ token, zaposlenik: { id: zaposlenik.id, ime: zaposlenik.ime, prezime: zaposlenik.prezime, pozicijaId: zaposlenik.pozicijaId } });
 });
 
@@ -1922,7 +1943,7 @@ app.get("/api/data", autentikacija, async (req, res) => {
   const r = await pool.query("SELECT key, value FROM app_data");
   const stvarno = {};
   r.rows.forEach((row) => { stvarno[row.key] = row.value; });
-  // Otvorena prijava (token vrijedi do 12 h) prestaje čim zaposleniku isključe prijavu ili ga deaktiviraju, najkasnije pri sljedećem učitavanju podataka.
+  // Otvorena prijava (token vrijedi do 12 h; token stanice provjerava se već u autentikacija) prestaje čim zaposleniku isključe prijavu ili ga deaktiviraju, najkasnije pri sljedećem učitavanju podataka.
   if (!smijeUAplikaciju((stvarno.zaposlenici || []).find((z) => z.id === req.zaposlenikId))) return res.status(401).json({ error: "Prijava u aplikaciju nije omogućena za ovaj račun." });
 
   const rezultat = {};

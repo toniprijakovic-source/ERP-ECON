@@ -13870,13 +13870,16 @@ function DioQrModal({ kod, db, showToast, onClose }) {
 }
 
 // Kartica na preši (Weintek): voditelj upisuje oznaku koju zaslon uz prešu pokaže za novu karticu (korisnik "op37" → oznaka 37).
-function PoveziKarticuPrese({ zaposlenikId, refetchKljuc, showToast }) {
+function PoveziKarticuPrese({ db, zaposlenikId, refetchKljuc, showToast }) {
   const [oznaka, setOznaka] = useState("");
   const [radi, setRadi] = useState(false);
   const ocisceno = oznaka.trim().replace(/^op/i, "");
   const valjano = /^[A-Za-z0-9]{1,16}$/.test(ocisceno);
   const povezi = async () => {
     if (!valjano || radi) return;
+    // oznaka je jedinstvena: poslužitelj je skida s onoga tko je već ima — zato se to najprije izričito potvrdi (tipfeler bi tiho preuzeo tuđu karticu)
+    const vlasnik = (db.zaposlenici || []).find((z) => z.id !== zaposlenikId && String(z.karticaPrese || "").toUpperCase() === ocisceno.toUpperCase());
+    if (vlasnik && !window.confirm(`Oznaka ${ocisceno.toUpperCase()} je već povezana s: ${vlasnik.prezime} ${vlasnik.ime}. Prebaciti je na ovog zaposlenika? (${vlasnik.ime} tada više neće biti prepoznat na preši.)`)) return;
     setRadi(true);
     try {
       await potrosniApi("POST", "/api/kupaonice/operater/povezi", { kod: ocisceno, zaposlenikId });
@@ -29289,7 +29292,7 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
               {mozeZaposlenici && <Btn icon={Printer} onClick={() => setKarticeOperatera(true)}>QR kartice operatera</Btn>}
               {vidiIzbornikPrijave && (
                 <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
-                  Na ekranu za prijavu prikazuje se <strong>{db.zaposlenici.filter((z) => (aktivanDanas(z) && z.status === "Aktivan" || jeRacunStanice(z) && !otisaoPrije(z, danasMjesno())) && z.prijavaUAplikaciju !== false).length}</strong> od {db.zaposlenici.filter((z) => aktivanDanas(z) && z.status === "Aktivan").length} aktivnih zaposlenika.
+                  Na ekranu za prijavu prikazuje se <strong>{db.zaposlenici.filter((z) => aktivanDanas(z) && z.status === "Aktivan" && z.prijavaUAplikaciju !== false).length}</strong> od {db.zaposlenici.filter((z) => aktivanDanas(z) && z.status === "Aktivan").length} aktivnih zaposlenika.
                 </span>
               )}
             </div>
@@ -29481,7 +29484,7 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
             </div>
           )}
           {zapForm.id && zapForm.status !== "Stanica" && !(db.zaposlenici || []).find((z) => z.id === zapForm.id)?.karticaPrese && (
-            <PoveziKarticuPrese zaposlenikId={zapForm.id} refetchKljuc={refetchKljuc} showToast={showToast} />
+            <PoveziKarticuPrese db={db} zaposlenikId={zapForm.id} refetchKljuc={refetchKljuc} showToast={showToast} />
           )}
           <Field label="Kompetencije — poslovi/faze proizvodnje koje ova osoba smije raditi">
             <div className="card" style={{ padding: 10, background: "var(--surface-alt)" }}>

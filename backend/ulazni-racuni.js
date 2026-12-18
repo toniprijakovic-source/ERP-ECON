@@ -38,7 +38,8 @@ const zagrebDatum = (d = new Date()) => d.toLocaleDateString("sv-SE", { timeZone
 const dana = (a, b) => (Date.parse(b) - Date.parse(a)) / 864e5;
 const granice = (v, min, max, zadano) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : zadano; };
 const imeZaposlenika = (z) => (z ? `${z.ime || ""} ${z.prezime || ""}`.trim() : "");
-const smijeUAplikaciju = (z) => !!z && z.status !== "Neaktivan" && !(z.datumOdlaska && z.datumOdlaska < zagrebDatum()) && z.prijavaUAplikaciju !== false;
+// Ovjeritelj je osoba koja se može prijaviti — račun stanice (status "Stanica", zaslon uz stroj) to nije.
+const smijeUAplikaciju = (z) => !!z && z.status !== "Neaktivan" && z.status !== "Stanica" && !(z.datumOdlaska && z.datumOdlaska < zagrebDatum()) && z.prijavaUAplikaciju !== false;
 const fmtIznos = (n) => (Number(n) || 0).toLocaleString("hr-HR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // ---------- Podaci računa iz mosta → dopušteni oblik ----------
