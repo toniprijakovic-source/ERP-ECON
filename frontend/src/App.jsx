@@ -220,6 +220,34 @@ const graditeljZaZ = (vrsta, id, db) => {
     default: return null;
   }
 };
+// PDF u novoj kartici preglednika umjesto preuzimanja (preuzimanje na nekim računalima uz preglednik otvara i Explorer).
+// Kartica se otvara odmah na klik, a PDF se u nju učita kad je izrađen — inače bi preglednik blokirao skočni prozor.
+// Ako je kartica blokirana ili zatvorena, PDF se preuzme kao datoteka.
+function karticaZaPdf(naslov) {
+  const prozor = window.open("", "_blank");
+  if (prozor) { try { prozor.document.title = naslov; prozor.document.body.style.fontFamily = "sans-serif"; prozor.document.body.textContent = `Izrađujem PDF — ${naslov}…`; } catch { /* kartica bez pristupa — PDF se ipak učita */ } }
+  return {
+    prikazi(bajtovi, nazivDatoteke) {
+      const blob = new Blob([bajtovi], { type: "application/pdf" });
+      if (!prozor || prozor.closed) { preuzmiDatoteku(blob, nazivDatoteke); return false; }
+      const url = URL.createObjectURL(blob);
+      prozor.location.replace(url);
+      setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
+      return true;
+    },
+    zatvori() { if (prozor && !prozor.closed) prozor.close(); },
+  };
+}
+const otvoriPdfUKartici = async (naslov, nazivDatoteke, izradi, showToast) => {
+  const k = karticaZaPdf(naslov);
+  try {
+    if (!k.prikazi(await izradi(), nazivDatoteke)) showToast?.("Preglednik nije dopustio novu karticu — PDF je preuzet.");
+  } catch (e) {
+    console.error(e);
+    k.zatvori();
+    showToast?.(`PDF nije izrađen: ${e.message || e}`);
+  }
+};
 // Gumb u pregledu za ispis: "Spremi na Z:", a kad je dokument već na Z: "Spremi izmjenu na Z:" (sljedeća revizija _rev1, _rev2…).
 // ispis = { onClick, tekst } — glavni gumb za ispis uz njega: klik ispisuje i, ako za dokument na Z: još nema nijednog zapisa, u pozadini ga
 // sprema i na Z: (ljudi ispisuju u PDF i spremaju ručno — tako je i ERP-ov PDF ondje). bezAutomatskog = ispis ne sprema (npr. nacrt).
@@ -12283,23 +12311,7 @@ function DokumentiNabaveProjekta({ projekt, db, showToast }) {
   const narudzbeTr = (db.narudzbeTransporta || []).filter((n) => n.projektId === projekt.id).sort(poDatumu);
   const ime = (id) => { const z = (db.zaposlenici || []).find((x) => x.id === id); return z ? `${z.ime} ${z.prezime}` : ""; };
   const dobavljac = (id) => (db.dobavljaci || []).find((d) => d.id === id)?.naziv || "";
-  // Prozor se otvara odmah (na klik), a PDF se u njega učita kad je izrađen — inače bi preglednik blokirao skočni prozor.
-  const otvori = async (naslov, izradi) => {
-    const prozor = window.open("", "_blank");
-    if (prozor) { prozor.document.title = naslov; prozor.document.body.style.fontFamily = "sans-serif"; prozor.document.body.textContent = `Izrađujem PDF — ${naslov}…`; }
-    try {
-      const blob = new Blob([await izradi()], { type: "application/pdf" });
-      // preglednik je blokirao novu karticu (ili ju je korisnik zatvorio) → PDF se preuzme
-      if (!prozor || prozor.closed) { preuzmiDatoteku(blob, `${naslov}.pdf`.replace(/[\\/:*?"<>|]+/g, "_")); showToast("Preglednik nije dopustio novu karticu — PDF je preuzet."); return; }
-      const url = URL.createObjectURL(blob);
-      prozor.location.replace(url);
-      setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
-    } catch (e) {
-      console.error(e);
-      if (prozor && !prozor.closed) prozor.close();
-      showToast(`PDF ${naslov} nije izrađen.`);
-    }
-  };
+  const otvori = (naslov, izradi) => otvoriPdfUKartici(naslov, `${naslov}.pdf`.replace(/[\\/:*?"<>|]+/g, "_"), izradi, showToast);
   const t = db.postavkeTvrtke;
   const pdfUpitaMat = (u) => otvori(`Upit ${u.broj}`, () => napraviPdfUpitaMaterijala({ broj: u.broj, datum: u.datum, izradioIme: ime(u.izradioId), stavke: u.stavke || [], tvrtka: t, formatDimenzije: formatDimenzijaStavke, fmtDatum: fmtDate }));
   const pdfNarudzbenice = (n) => otvori(`Narudžbenica ${n.broj}`, () => { const p = podaciIspisaNarudzbeniceDb(n, db); return napraviPdfDokumentaNabave({ tip: p.tip, broj: p.brojDokumenta, datum: p.datum, izradioIme: p.izradioIme, dobavljacIme: p.dobavljacIme, stavke: p.stavke, napomena: p.napomena, tvrtka: t, formatDimenzije: formatDimenzijaStavke, fmtDatum: fmtDate }); });
@@ -22059,11 +22071,9 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
       return r.podaci;
     } catch { showToast("Obračun nije spremljen — provjeri internetsku vezu."); return false; } finally { setSprema(false); }
   };
-  const pdf = async (vrsta, list) => {
-    try {
-      const bajtovi = await napraviPdfObracuna({ vrsta, obracun: podaci, list, tvrtka: db.postavkeTvrtke || {}, projekt });
-      preuzmiDatoteku(new Blob([bajtovi], { type: "application/pdf" }), nazivDatotekePdfObracuna(vrsta, list, projekt));
-    } catch (e) { showToast(`PDF nije izrađen: ${e.message || e}`); }
+  const pdf = (vrsta, list) => {
+    const naziv = nazivDatotekePdfObracuna(vrsta, list, projekt);
+    return otvoriPdfUKartici(naziv.replace(/\.pdf$/i, ""), naziv, () => napraviPdfObracuna({ vrsta, obracun: podaci, list, tvrtka: db.postavkeTvrtke || {}, projekt }), showToast);
   };
   const obrisiList = (list) => potvrdiBrisanje(() => spremi({ ...podaci, listovi: podaci.listovi.filter((l) => l.id !== list.id) }, `Obračunski list ${rimski(list.rb)} obrisan.`), `obračunski list ${rimski(list.rb)}`);
   // Prilozi lista (backend/obracun.js): potpisana potvrda Bauleitunga i Aufmaß-/Abrechnungsblatt zamrznut pri fakturiranju — most ih dodaje u XRechnung.
@@ -22115,8 +22125,9 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
     if (!String(avans.racunBroj || "").trim()) return;
     try { await posaljiPrilog(avans.id, "akonto", nazivPdfAkonto(avans, projekt), await pdfAkontoBajtovi(dok, avans)); } catch (e) { showToast(`A-Konto Rechnung nije spremljen uz obračun: ${e.message || e}`, 9000); }
   };
-  const pdfAvansa = async (avans) => {
-    try { preuzmiDatoteku(new Blob([await pdfAkontoBajtovi(podaci, avans)], { type: "application/pdf" }), nazivPdfAkonto(avans, projekt)); } catch (e) { showToast(`PDF nije izrađen: ${e.message || e}`); }
+  const pdfAvansa = (avans) => {
+    const naziv = nazivPdfAkonto(avans, projekt);
+    return otvoriPdfUKartici(naziv.replace(/\.pdf$/i, ""), naziv, () => pdfAkontoBajtovi(podaci, avans), showToast);
   };
   const obrisiAvans = (avans) => potvrdiBrisanje(() => spremi({ ...podaci, vorauszahlungen: (podaci.vorauszahlungen || []).filter((v) => v.id !== avans.id) }, "Avans je obrisan."), avans.racunBroj ? `avans ${avans.racunBroj} (više se neće odbijati na obračunskim listovima)` : "avans");
 
@@ -22324,17 +22335,18 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
         if (await spremi({ ...podaci, listovi: [...ostali, list] }, `Obračunski list ${rimski(list.rb)} je spremljen.`)) setListOtvoren(null);
       }} />}
       {avansOtvoren && <AvansObracunaModal pocetno={avansOtvoren} obracun={podaci} onClose={() => setAvansOtvoren(null)} sprema={sprema} showToast={showToast} onSpremi={async (avans, { pdf } = {}) => {
+        const kartica = pdf ? karticaZaPdf(avans.racunBroj ? `A-Konto ${avans.racunBroj}` : "A-Konto Rechnung") : null;
         const ostali = (podaci.vorauszahlungen || []).filter((v) => v.id !== avans.id);
         const bio = (podaci.vorauszahlungen || []).find((v) => v.id === avans.id) || null;
         const rez = await spremi({ ...podaci, vorauszahlungen: [...ostali, avans] }, avans.racunBroj ? `Avans ${avans.racunBroj} je spremljen.` : "Avans je spremljen (nacrt — bez broja avansnog računa).");
-        if (!rez) return;
+        if (!rez) { kartica?.zatvori(); return; }
         setAvansOtvoren(null);
         const spremljen = (rez.podaci?.vorauszahlungen || []).find((v) => v.id === avans.id) || avans;
         await spremiAkontoPrilog(rez.podaci, spremljen);
         // Na Z: (PREDUJAM) kad avans dobije broj ili mu se promijeni sadržaj PDF-a (izmjena = sljedeća revizija).
         const nacinZ = nacinAkontoNaZ(bio, spremljen);
         if (nacinZ) await spremiAkontoNaZ(rez.podaci, spremljen, nacinZ === "revizija");
-        if (pdf) try { preuzmiDatoteku(new Blob([await pdfAkontoBajtovi(rez.podaci, spremljen)], { type: "application/pdf" }), nazivPdfAkonto(spremljen, projekt)); } catch (e) { showToast(`PDF nije izrađen: ${e.message || e}`); }
+        if (kartica) try { if (!kartica.prikazi(await pdfAkontoBajtovi(rez.podaci, spremljen), nazivPdfAkonto(spremljen, projekt))) showToast("Preglednik nije dopustio novu karticu — PDF je preuzet."); } catch (e) { kartica.zatvori(); showToast(`PDF nije izrađen: ${e.message || e}`); }
       }} />}
       {statusOtvoren && <StatusListaObracunaModal obracun={podaci} list={statusOtvoren} prilozi={prilozi.filter((p) => p.listId === statusOtvoren.id)} onClose={() => setStatusOtvoren(null)} sprema={sprema} showToast={showToast} onSpremi={async (list, { datoteka } = {}) => {
         const bio = podaci.listovi.find((l) => l.id === list.id);
