@@ -131,6 +131,10 @@ const isporuka = async (V, id) => ((await h("GET", "/api/data/projekti", undefin
   provjeri("preša prepoznaje karticu preko poslužitelja (bez prava na zaposlenike)", r.s === 200 && r.j.id === "o1" && r.j.prezime === "Operater", kratko(r));
   r = await h("POST", "/api/kupaonice/operater", { kod: "9999" }, B);
   provjeri("nepoznata kartica → 404", r.s === 404, kratko(r));
+  r = await h("POST", "/api/kupaonice/operater", { kod: "011223344" }, B);
+  provjeri("kod bez jedne vodeće nule (Weintek) → isti operater", r.s === 200 && r.j.id === "o1", kratko(r));
+  r = await h("POST", "/api/kupaonice/operater", { kod: "000" }, B);
+  provjeri("same nule nisu kod → 404", r.s === 404, kratko(r));
   r = await h("POST", "/api/kupaonice/operater", { kod: "0011223344" }, C);
   provjeri("samo čita ne čita kartice → 403", r.s === 403, kratko(r));
   r = await h("POST", "/api/kupaonice/dijelovi", { zapisi: [zapis("pb2", "s1"), zapis("pb2", "s5")] }, B); // s1 je gore poništen

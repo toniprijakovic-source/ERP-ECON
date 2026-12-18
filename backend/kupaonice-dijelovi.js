@@ -169,7 +169,12 @@ function registrirajDijeloveKupaonica(app, d) {
     const kod = String(req.body?.kod ?? "").trim().toUpperCase();
     if (!kod || kod.length > 40) throw greska(400, "Neispravan kod kartice.");
     const danas = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zagreb" });
-    const z = ((await ucitajKljuc("zaposlenici")) || []).find((x) => String(x.rfidKod || "").trim().toUpperCase() === kod && x.status !== "Neaktivan" && !(x.datumOdlaska && x.datumOdlaska < danas));
+    const aktivni = ((await ucitajKljuc("zaposlenici")) || []).filter((x) => String(x.rfidKod || "").trim() && x.status !== "Neaktivan" && !(x.datumOdlaska && x.datumOdlaska < danas));
+    const kodZap = (x) => String(x.rfidKod || "").trim().toUpperCase();
+    // Točan kod; inače isti kod bez vodećih nula (npr. operater na Weintek zaslonu upisan bez jedne nule) — samo ako je takav zaposlenik jedan.
+    const bezNula = (k) => k.replace(/^0+/, "");
+    const pribl = aktivni.filter((x) => bezNula(kodZap(x)) === bezNula(kod));
+    const z = aktivni.find((x) => kodZap(x) === kod) || (bezNula(kod) && pribl.length === 1 ? pribl[0] : null);
     if (!z) throw greska(404, "Kartica nije prepoznata — nijedan aktivni zaposlenik nema taj kod.");
     res.json({ id: z.id, ime: z.ime || "", prezime: z.prezime || "" });
   }));
