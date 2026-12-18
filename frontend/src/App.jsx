@@ -3033,6 +3033,8 @@ export default function App() {
   const [savKod, setSavKod] = useState(() => new URLSearchParams(window.location.search).get("sav") || ""); // QR lista savijanja (praćenje izrade profila)
   const [dioKod, setDioKod] = useState(() => new URLSearchParams(window.location.search).get("dio") || ""); // naljepnica dijela kupaonice skenirana mobitelom
   const [stanicaOtvorena, setStanicaOtvorena] = useState(() => new URLSearchParams(window.location.search).get("stanica") === "1"); // računalo uz prešu sa skenerom
+  // Zaključana stanica (Weintek uz prešu: ?stanica=1&zakljucano=1): bez gumba Zatvori — iz stanice se ne može u ostatak ERP-a.
+  const stanicaZakljucana = stanicaOtvorena && new URLSearchParams(window.location.search).get("zakljucano") === "1";
   // skeniranje dijelova kupaonica vraća novi popis projekata (kvačica "spremno" postavljena na poslužitelju) — vidi objaviProjekte
   useEffect(() => {
     const preuzmi = (e) => { if (Array.isArray(e.detail)) setDb((prev) => (prev ? { ...prev, projekti: e.detail } : prev)); };
@@ -3698,7 +3700,7 @@ export default function App() {
       {prijedloziOtvoreno && <PrijedloziModal db={db} mojId={zaposlenik?.id} jeUpravitelj={["poz-direktor", "poz-administrator"].includes(mojaPozicija?.id)} moduli={NAV} aktivniModul={aktivnaStranica} spremi={spremiCiljano} showToast={showToast} onClose={() => setPrijedloziOtvoreno(false)} />}
       {savKod && <SavijanjeQrModal kod={savKod} db={db} showToast={showToast} onClose={() => { setSavKod(""); window.history.replaceState(null, "", window.location.pathname); }} />}
       {dioKod && <DioQrModal kod={dioKod} db={db} showToast={showToast} onClose={() => { setDioKod(""); window.history.replaceState(null, "", window.location.pathname); }} />}
-      {stanicaOtvorena && <SkenerStanica db={db} showToast={showToast} onClose={() => { setStanicaOtvorena(false); window.history.replaceState(null, "", window.location.pathname); }} />}
+      {stanicaOtvorena && <SkenerStanica db={db} showToast={showToast} onClose={stanicaZakljucana ? null : () => { setStanicaOtvorena(false); window.history.replaceState(null, "", window.location.pathname); }} />}
       {mbKartica && <MaticniBrojKarticaModal broj={mbKartica} db={db} update={update} showToast={showToast} mozeIzdati={dopusteniKljucevi.includes("skladiste") && dozvolaZaKarticu(mojaPozicija, "skladiste", "izdatnice").izmjene} onClose={() => { setMbKartica(""); window.history.replaceState(null, "", window.location.pathname); }} />}
 
       {toast && (
@@ -13979,7 +13981,7 @@ function SkenerStanica({ db, showToast, onClose }) {
       <div style={{ position: "fixed", inset: 0, zIndex: 45, background: "var(--bg, var(--surface))", overflowY: "auto", padding: "20px 24px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, gap: 12 }}>
           <strong className="f-display" style={{ fontSize: 18 }}><ScanLine size={18} style={{ verticalAlign: "-3px" }} /> Stanica sa skenerom</strong>
-          <Btn onClick={onClose}>Zatvori</Btn>
+          {onClose && <Btn onClick={onClose}>Zatvori</Btn>}
         </div>
         <div className="card" style={{ padding: 18, marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <div>
