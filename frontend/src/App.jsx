@@ -13869,7 +13869,12 @@ function SkenerStanica({ db, showToast, onClose }) {
   const [operaterSt, setOperaterSt] = useState(procitajOperateraStanice); // { id, ime, dan }
   const operaterId = operaterSt?.id || "";
   const nespremljeno = useRef(false); // u otvorenom unosu savijanja upisani su komadi koji još nisu spremljeni
-  const [poruka, setPoruka] = useState({ vrsta: "info", naslov: "Skenirajte svoju karticu operatera", detalj: "Zatim skenirajte profil s QR liste savijanja ili naljepnicu stranice / poda / krova." });
+  // Zapamćeni operater (npr. nakon ponovnog učitavanja stranice ili kartice na Weintek zaslonu) odmah se vidi i u poruci.
+  const [poruka, setPoruka] = useState(() => {
+    const o = procitajOperateraStanice();
+    return o ? { vrsta: "ok", naslov: `Operater: ${o.ime}`, detalj: "Sada skenirajte profil ili naljepnicu dijela." }
+      : { vrsta: "info", naslov: "Skenirajte svoju karticu operatera", detalj: "Zatim skenirajte profil s QR liste savijanja ili naljepnicu stranice / poda / krova." };
+  });
   const [savKod, setSavKod] = useState(null); // { kod, n } — otvoren unos savijanja
   const [povijest, setPovijest] = useState([]); // zapisi dijelova s ove stanice (za poništenje)
   const [zadnjiTekst, setZadnjiTekst] = useState("");
@@ -13930,6 +13935,17 @@ function SkenerStanica({ db, showToast, onClose }) {
     };
     window.addEventListener("keydown", naTipku, true);
     return () => window.removeEventListener("keydown", naTipku, true);
+  }, []);
+  // Weintek zaslon uz prešu (ugrađeni čitač kartica): kad operater prisloni karticu, zaslon otvori stanicu s ?op=<kiosk kod>.
+  // Tretira se isto kao QR kartica operatera; kod se odmah briše iz adrese da ne ostane vidljiv.
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    const op = p.get("op");
+    if (!op) return;
+    p.delete("op");
+    const q = p.toString();
+    window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : ""));
+    obradi.current(sadrzajKarticeOperatera(op));
   }, []);
   const kraj = () => { try { localStorage.removeItem(KLJUC_OPERATERA_STANICE); } catch { /* */ } setOperaterSt(null); setPoruka({ vrsta: "info", naslov: "Skenirajte svoju karticu operatera", detalj: "" }); };
   const ponisti = async (z) => {
