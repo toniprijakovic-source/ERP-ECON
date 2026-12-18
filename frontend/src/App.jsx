@@ -13878,20 +13878,28 @@ function SkenerStanica({ db, showToast, onClose }) {
   const [savKod, setSavKod] = useState(null); // { kod, n } — otvoren unos savijanja
   const [povijest, setPovijest] = useState([]); // zapisi dijelova s ove stanice (za poništenje)
   const [zadnjiTekst, setZadnjiTekst] = useState("");
+  const [nepovezana, setNepovezana] = useState(null); // { kod, mozePovezati } — kartica s preše koju poslužitelj još ne zna
+  const [odabraniZaPovezati, setOdabraniZaPovezati] = useState("");
   const buf = useRef({ tekst: "", zadnje: 0, aktivno: false });
   const obradi = useRef(null);
-  obradi.current = async (tekst) => {
+  obradi.current = async (tekst, izvor) => {
     const r = prepoznajSken(tekst);
     if (!r) return;
     setZadnjiTekst(r.vrsta === "operater" ? "kartica operatera" : tekst); // kod kartice (kiosk kod) se ne prikazuje
     if (r.vrsta === "operater") {
       // kiosk kodove preglednik stanice ne vidi (samo uz pravo mijenjanja zaposlenika) — karticu prepoznaje poslužitelj
+      setNepovezana(null);
       try {
-        const z = await potrosniApi("POST", "/api/kupaonice/operater", { kod: r.kod });
-        const o = { id: z.id, ime: `${z.ime} ${z.prezime}`.trim(), dan: danasMjesno() };
-        try { localStorage.setItem(KLJUC_OPERATERA_STANICE, JSON.stringify(o)); } catch { /* bez pamćenja */ }
-        setOperaterSt(o);
-        setPoruka({ vrsta: "ok", naslov: `Operater: ${o.ime}`, detalj: "Sada skenirajte profil ili naljepnicu dijela." });
+        // izvor "presa" = kartica na Weintek zaslonu uz prešu: ako je poslužitelj ne zna, stanica nudi povezivanje sa zaposlenikom.
+        const res = await fetch(`${API_URL}/api/kupaonice/operater`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("erp_token")}` }, body: JSON.stringify({ kod: r.kod, ...(izvor === "presa" ? { izvor: "presa" } : {}) }) });
+        const z = await res.json().catch(() => ({}));
+        if (!res.ok && z.nepovezana) {
+          setNepovezana({ kod: r.kod, mozePovezati: !!z.mozePovezati });
+          setPoruka({ vrsta: "upozorenje", naslov: "Nova kartica — tko je ovo?", detalj: z.mozePovezati ? "Odaberite zaposlenika ispod i dodirnite Poveži. Kartica se pamti, pa idući put ide odmah." : "Karticu jednom poveže voditelj (tko smije mijenjati zaposlenike) — neka se prijavi na ovoj stanici i prisloni karticu." });
+          return;
+        }
+        if (!res.ok) throw new Error(z.error || "Greška na poslužitelju — pokušaj ponovno.");
+        postaviOperatera(z);
       } catch (e) { setPoruka({ vrsta: "greska", naslov: "Kartica nije prepoznata", detalj: e.message }); }
       return;
     }
@@ -13945,8 +13953,22 @@ function SkenerStanica({ db, showToast, onClose }) {
     p.delete("op");
     const q = p.toString();
     window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : ""));
-    obradi.current(sadrzajKarticeOperatera(op));
+    obradi.current(sadrzajKarticeOperatera(op), "presa");
   }, []);
+  const postaviOperatera = (z) => {
+    const o = { id: z.id, ime: `${z.ime} ${z.prezime}`.trim(), dan: danasMjesno() };
+    try { localStorage.setItem(KLJUC_OPERATERA_STANICE, JSON.stringify(o)); } catch { /* bez pamćenja */ }
+    setOperaterSt(o);
+    setPoruka({ vrsta: "ok", naslov: `Operater: ${o.ime}`, detalj: "Sada skenirajte profil ili naljepnicu dijela." });
+  };
+  const povezi = async () => {
+    if (!nepovezana || !odabraniZaPovezati) return;
+    try {
+      const z = await potrosniApi("POST", "/api/kupaonice/operater/povezi", { kod: nepovezana.kod, zaposlenikId: odabraniZaPovezati });
+      setNepovezana(null); setOdabraniZaPovezati("");
+      postaviOperatera(z);
+    } catch (e) { setPoruka({ vrsta: "greska", naslov: "Kartica nije povezana", detalj: e.message }); }
+  };
   const kraj = () => { try { localStorage.removeItem(KLJUC_OPERATERA_STANICE); } catch { /* */ } setOperaterSt(null); setPoruka({ vrsta: "info", naslov: "Skenirajte svoju karticu operatera", detalj: "" }); };
   const ponisti = async (z) => {
     try { await ponistiDio(z.id); setPovijest((p) => p.map((x) => (x.id === z.id ? { ...x, ponisteno: true } : x))); setPoruka({ vrsta: "upozorenje", naslov: `Poništeno: ${z.opis}`, detalj: "" }); } catch (e) { showToast(e.message, 7000); }
@@ -13969,6 +13991,16 @@ function SkenerStanica({ db, showToast, onClose }) {
         <div className="card" style={{ padding: 20, marginBottom: 14, borderColor: boje[0], background: boje[1] }}>
           <div style={{ fontSize: 28, fontWeight: 700, color: boje[0] }}>{poruka.naslov}</div>
           {poruka.detalj && <div style={{ fontSize: 16, marginTop: 6 }}>{poruka.detalj}</div>}
+          {nepovezana?.mozePovezati && (
+            <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 12, flexWrap: "wrap" }}>
+              <select className="select" style={{ fontSize: 18, padding: "8px 10px", minWidth: 280 }} value={odabraniZaPovezati} onChange={(e) => setOdabraniZaPovezati(e.target.value)}>
+                <option value="">— odaberite zaposlenika —</option>
+                {(db.zaposlenici || []).filter((z) => z.status !== "Neaktivan").slice().sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr")).map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
+              </select>
+              <Btn variant="primary" disabled={!odabraniZaPovezati} onClick={povezi}>Poveži karticu</Btn>
+              <Btn variant="ghost" onClick={() => { setNepovezana(null); setOdabraniZaPovezati(""); setPoruka({ vrsta: "info", naslov: "Skenirajte svoju karticu operatera", detalj: "" }); }}>Odustani</Btn>
+            </div>
+          )}
         </div>
         {povijest.length > 0 && (
           <div className="card" style={{ padding: 12, marginBottom: 14 }}>
@@ -29396,6 +29428,14 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
                 {kodNeSpremljen && <div style={{ color: "var(--rust)", marginTop: 3 }}>Kod još nije spremljen — najprije spremite zaposlenika, pa ispišite karticu.</div>}
               </div>
               <Btn variant="ghost" size="sm" icon={Printer} disabled={kodNeSpremljen} onClick={() => ispisiKarticeOperatera([{ ime: zapForm.ime, prezime: zapForm.prezime, kod: spremljeniKod }], db.postavkeTvrtke?.naziv).catch(() => showToast("Greška pri pripremi kartice."))}>Ispiši karticu</Btn>
+            </div>
+          )}
+          {zapForm.id && (db.zaposlenici || []).find((z) => z.id === zapForm.id)?.karticaPrese && (
+            <div className="card" style={{ padding: 10, marginBottom: 14, background: "var(--surface-alt)", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <div style={{ flex: 1, minWidth: 200, fontSize: 11.5, color: "var(--ink-soft)" }}>
+                <strong style={{ color: "var(--ink)" }}>Kartica na preši (Weintek) je povezana</strong> — kad prisloni karticu na zaslon uz prešu, stanica ga prepoznaje. Oznaka na zaslonu: <span className="f-mono" style={{ color: "var(--ink)" }}>{(db.zaposlenici || []).find((z) => z.id === zapForm.id)?.karticaPrese}</span>.
+              </div>
+              <Btn variant="ghost" size="sm" onClick={async () => { try { await potrosniApi("POST", "/api/kupaonice/operater/odvezi", { zaposlenikId: zapForm.id }); await refetchKljuc("zaposlenici"); showToast("Kartica na preši više nije povezana s ovim zaposlenikom."); } catch (e) { showToast(e.message, 7000); } }}>Ukloni povezivanje</Btn>
             </div>
           )}
           <Field label="Kompetencije — poslovi/faze proizvodnje koje ova osoba smije raditi">

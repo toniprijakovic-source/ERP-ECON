@@ -162,21 +162,83 @@ function registrirajDijeloveKupaonica(app, d) {
     res.json({ ok: true, promjene: odg.promjene || [], projekti: odg.projekti });
   }));
 
-  // Kartica operatera (QR "OP:<kiosk kod>"): kod pretvara poslužitelj — kiosk kodove preglednik vidi samo uz pravo mijenjanja zaposlenika.
+  // Kartica operatera (QR "OP:<kiosk kod>" ili Weintek zaslon uz prešu ?op=<oznaka>): kod pretvara poslužitelj — kiosk kodove preglednik
+  // vidi samo uz pravo mijenjanja zaposlenika. Redom: točan kiosk kod; isti kod bez vodećih nula (samo ako je takav zaposlenik jedan);
+  // oznaka kartice na preši (zaposlenik.karticaPrese, povezuje se jednom na stanici — POST /api/kupaonice/operater/povezi).
+  // Nepoznata kartica s Weinteka (izvor "presa") vraća nepovezana: true, pa stanica nudi povezivanje sa zaposlenikom.
+  const danasZg = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zagreb" });
+  const aktivan = (x, danas) => !!x && x.status !== "Neaktivan" && !(x.datumOdlaska && x.datumOdlaska < danas);
+  const OZNAKA_PRESE = /^[A-Za-z0-9]{1,16}$/;
+  const smijePovezati = (poz) => !!poz && (poz.moduli || []).includes("zaposlenici") && !!dozvolaZaKarticu(poz, "zaposlenici", "zaposlenici").izmjene;
   app.post("/api/kupaonice/operater", autentikacija, obradi(async (req, res) => {
     const pr = await prava(req);
     if (!pr.evidentira) throw greska(403, "Kartice operatera čita stanica koja upisuje savijanje ili gotovost dijelova.");
     const kod = String(req.body?.kod ?? "").trim().toUpperCase();
     if (!kod || kod.length > 40) throw greska(400, "Neispravan kod kartice.");
-    const danas = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zagreb" });
-    const aktivni = ((await ucitajKljuc("zaposlenici")) || []).filter((x) => String(x.rfidKod || "").trim() && x.status !== "Neaktivan" && !(x.datumOdlaska && x.datumOdlaska < danas));
+    const danas = danasZg();
+    const zivi = ((await ucitajKljuc("zaposlenici")) || []).filter((x) => aktivan(x, danas));
     const kodZap = (x) => String(x.rfidKod || "").trim().toUpperCase();
-    // Točan kod; inače isti kod bez vodećih nula (npr. operater na Weintek zaslonu upisan bez jedne nule) — samo ako je takav zaposlenik jedan.
     const bezNula = (k) => k.replace(/^0+/, "");
-    const pribl = aktivni.filter((x) => bezNula(kodZap(x)) === bezNula(kod));
-    const z = aktivni.find((x) => kodZap(x) === kod) || (bezNula(kod) && pribl.length === 1 ? pribl[0] : null);
-    if (!z) throw greska(404, "Kartica nije prepoznata — nijedan aktivni zaposlenik nema taj kod.");
+    const sKodom = zivi.filter((x) => kodZap(x));
+    const pribl = sKodom.filter((x) => bezNula(kodZap(x)) === bezNula(kod));
+    const z = sKodom.find((x) => kodZap(x) === kod)
+      || (bezNula(kod) && pribl.length === 1 ? pribl[0] : null)
+      || zivi.find((x) => String(x.karticaPrese || "").toUpperCase() === kod);
+    if (!z) {
+      const presa = req.body?.izvor === "presa" && OZNAKA_PRESE.test(kod);
+      return res.status(404).json({
+        error: presa ? "Kartica još nije povezana sa zaposlenikom." : "Kartica nije prepoznata — nijedan aktivni zaposlenik nema taj kod.",
+        ...(presa ? { nepovezana: true, mozePovezati: smijePovezati(await ucitajPozicijuZaposlenika(req.zaposlenikId)) } : {}),
+      });
+    }
     res.json({ id: z.id, ime: z.ime || "", prezime: z.prezime || "" });
+  }));
+
+  // Povezivanje / uklanjanje oznake kartice na preši (Weintek). Smije tko smije mijenjati zaposlenike. Oznaka je jedinstvena: ako je
+  // imao netko drugi, njemu se uklanja. Polje karticaPrese upravlja samo poslužitelj (PUT /api/data/zaposlenici ga zadržava iz baze).
+  const promijeniKarticuPrese = async (zaposlenikId, oznaka) => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const r = await client.query("SELECT value FROM app_data WHERE key = 'zaposlenici' FOR UPDATE");
+      const popis = Array.isArray(r.rows[0]?.value) ? r.rows[0].value : [];
+      const z = popis.find((x) => x && x.id === zaposlenikId);
+      if (!z || (oznaka && !aktivan(z, danasZg()))) throw greska(404, "Zaposlenik nije pronađen ili nije aktivan.");
+      const bez = (x) => { const { karticaPrese: _k, ...ostalo } = x; return ostalo; };
+      const novi = popis.map((x) => {
+        if (!x || typeof x !== "object") return x;
+        if (x.id === zaposlenikId) return oznaka ? { ...x, karticaPrese: oznaka } : bez(x);
+        return oznaka && String(x.karticaPrese || "").toUpperCase() === oznaka ? bez(x) : x;
+      });
+      await client.query(
+        `INSERT INTO app_data (key, value, updated_at) VALUES ('zaposlenici', $1, now())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+        [JSON.stringify(novi)]
+      );
+      await client.query("COMMIT");
+      return z;
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  };
+  app.post("/api/kupaonice/operater/povezi", autentikacija, obradi(async (req, res) => {
+    if (!smijePovezati(await ucitajPozicijuZaposlenika(req.zaposlenikId))) throw greska(403, "Karticu povezuje tko smije mijenjati zaposlenike.");
+    const oznaka = String(req.body?.kod ?? "").trim().toUpperCase();
+    const zaposlenikId = tekst(req.body?.zaposlenikId, 80);
+    if (!OZNAKA_PRESE.test(oznaka)) throw greska(400, "Neispravna oznaka kartice.");
+    if (!ID.test(zaposlenikId)) throw greska(400, "Odaberi zaposlenika.");
+    const z = await promijeniKarticuPrese(zaposlenikId, oznaka);
+    res.json({ id: z.id, ime: z.ime || "", prezime: z.prezime || "" });
+  }));
+  app.post("/api/kupaonice/operater/odvezi", autentikacija, obradi(async (req, res) => {
+    if (!smijePovezati(await ucitajPozicijuZaposlenika(req.zaposlenikId))) throw greska(403, "Karticu uklanja tko smije mijenjati zaposlenike.");
+    const zaposlenikId = tekst(req.body?.zaposlenikId, 80);
+    if (!ID.test(zaposlenikId)) throw greska(400, "Neispravan zaposlenik.");
+    await promijeniKarticuPrese(zaposlenikId, "");
+    res.json({ ok: true });
   }));
 
   // Broj stranica (MK) tipa kompleta: sprema se i u istoj transakciji preračunava "spremno" kompleta svih PB-ova tog tipa.

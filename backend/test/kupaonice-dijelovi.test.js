@@ -12,11 +12,12 @@ const hash = bcrypt.hashSync("Test-lozinka-1!", 4);
 const zap = (id, ime, prezime, pozicijaId) => ({ id, ime, prezime, status: "Aktivan", pozicijaId, lozinkaHash: hash, prijavaUAplikaciju: true, datumZaposlenja: "2020-03-15" });
 
 const seed = {
-  zaposlenici: [zap("v1", "Vera", "Voditelj", "poz-projekti"), zap("b1", "Bruno", "Presa", "poz-presa"), zap("c1", "Cvita", "Citac", "poz-citac"), zap("i1", "Iva", "Isporuke", "poz-isporuke"), { ...zap("o1", "Oto", "Operater", "poz-presa"), rfidKod: "0011223344" }],
+  zaposlenici: [zap("v1", "Vera", "Voditelj", "poz-projekti"), zap("b1", "Bruno", "Presa", "poz-presa"), zap("c1", "Cvita", "Citac", "poz-citac"), zap("i1", "Iva", "Isporuke", "poz-isporuke"), zap("s1", "Sanja", "Sef", "poz-sef"), { ...zap("n1", "Neva", "Neaktivna", "poz-presa"), status: "Neaktivan" }, { ...zap("o1", "Oto", "Operater", "poz-presa"), rfidKod: "0011223344" }],
   pozicijeZaposlenika: [
     { id: "poz-projekti", naziv: "Projekti", moduli: ["dashboard", "projekti"] },
     { id: "poz-presa", naziv: "Preša", moduli: ["dashboard", "proizvodnja"], karticeDozvole: { proizvodnja: { isporuke: { pristup: false, izmjene: false } } } },
     { id: "poz-citac", naziv: "Samo čita", moduli: ["dashboard", "proizvodnja"], karticeDozvole: { proizvodnja: { savijanje: { pristup: true, izmjene: false }, isporuke: { pristup: true, izmjene: false } } } },
+    { id: "poz-sef", naziv: "Šef preše", moduli: ["dashboard", "proizvodnja", "zaposlenici"] },
     { id: "poz-isporuke", naziv: "Isporuke", moduli: ["dashboard", "proizvodnja"], karticeDozvole: { proizvodnja: { savijanje: { pristup: false, izmjene: false }, isporuke: { pristup: true, izmjene: true } } } },
   ],
   projekti: [{
@@ -57,7 +58,7 @@ const isporuka = async (V, id) => ((await h("GET", "/api/data/projekti", undefin
 (async () => {
   await pauza(1800);
   const prijava = async (id, ip) => { const r = await h("POST", "/api/auth/login", { zaposlenikId: id, lozinka: "Test-lozinka-1!" }, { "CF-Connecting-IP": ip }); return { Authorization: `Bearer ${r.j?.token}` }; };
-  const V = await prijava("v1", "198.51.100.181"), B = await prijava("b1", "198.51.100.182"), C = await prijava("c1", "198.51.100.183"), I = await prijava("i1", "198.51.100.184");
+  const V = await prijava("v1", "198.51.100.181"), B = await prijava("b1", "198.51.100.182"), C = await prijava("c1", "198.51.100.183"), I = await prijava("i1", "198.51.100.184"), S = await prijava("s1", "198.51.100.185");
   let r;
 
   console.log("— ovlasti");
@@ -135,6 +136,36 @@ const isporuka = async (V, id) => ((await h("GET", "/api/data/projekti", undefin
   provjeri("kod bez jedne vodeće nule (Weintek) → isti operater", r.s === 200 && r.j.id === "o1", kratko(r));
   r = await h("POST", "/api/kupaonice/operater", { kod: "000" }, B);
   provjeri("same nule nisu kod → 404", r.s === 404, kratko(r));
+  console.log("— kartica na preši (Weintek) povezana sa zaposlenikom");
+  r = await h("POST", "/api/kupaonice/operater", { kod: "PRESA7", izvor: "presa" }, B);
+  provjeri("nepovezana kartica s preše → 404 nepovezana, preša ne smije povezati", r.s === 404 && r.j.nepovezana === true && r.j.mozePovezati === false, kratko(r));
+  r = await h("POST", "/api/kupaonice/operater", { kod: "PRESA7" }, B);
+  provjeri("QR (bez izvora preša) ne nudi povezivanje", r.s === 404 && !r.j.nepovezana, kratko(r));
+  r = await h("POST", "/api/kupaonice/operater", { kod: "PRESA7", izvor: "presa" }, S);
+  provjeri("šef (mijenja zaposlenike) smije povezati", r.s === 404 && r.j.mozePovezati === true, kratko(r));
+  r = await h("POST", "/api/kupaonice/operater/povezi", { kod: "presa7", zaposlenikId: "o1" }, B);
+  provjeri("povezi: preša → 403", r.s === 403, kratko(r));
+  r = await h("POST", "/api/kupaonice/operater/povezi", { kod: "presa7", zaposlenikId: "n1" }, S);
+  provjeri("povezi: neaktivan zaposlenik → 404", r.s === 404, kratko(r));
+  r = await h("POST", "/api/kupaonice/operater/povezi", { kod: "ne valja!", zaposlenikId: "o1" }, S);
+  provjeri("povezi: kriva oznaka → 400", r.s === 400, kratko(r));
+  r = await h("POST", "/api/kupaonice/operater/povezi", { kod: "presa7", zaposlenikId: "o1" }, S);
+  provjeri("povezi: šef povezuje karticu s Otom", r.s === 200 && r.j.id === "o1", kratko(r));
+  r = await h("POST", "/api/kupaonice/operater", { kod: "PRESA7", izvor: "presa" }, B);
+  provjeri("povezana kartica → operater Oto", r.s === 200 && r.j.id === "o1", kratko(r));
+  let zap1 = (await h("GET", "/api/data/zaposlenici", undefined, S)).j;
+  const lista = Array.isArray(zap1) ? zap1 : zap1?.value || zap1?.podaci || [];
+  provjeri("šef vidi oznaku kartice u zaposlenicima", lista.find((x) => x.id === "o1")?.karticaPrese === "PRESA7", JSON.stringify(lista.find((x) => x.id === "o1") || {}).slice(0, 200));
+  const bezOznake = lista.map((x) => { const { karticaPrese: _k, ...o } = x; return o; });
+  r = await h("PUT", "/api/data/zaposlenici", bezOznake, S);
+  r = await h("POST", "/api/kupaonice/operater", { kod: "PRESA7", izvor: "presa" }, B);
+  provjeri("spremanje popisa zaposlenika (stari prozor bez oznake) ne briše povezivanje", r.s === 200 && r.j.id === "o1", kratko(r));
+  r = await h("POST", "/api/kupaonice/operater/povezi", { kod: "PRESA7", zaposlenikId: "v1" }, S);
+  r = await h("POST", "/api/kupaonice/operater", { kod: "PRESA7", izvor: "presa" }, B);
+  provjeri("ista oznaka drugome → prelazi na Veru (jedinstvena)", r.s === 200 && r.j.id === "v1", kratko(r));
+  r = await h("POST", "/api/kupaonice/operater/odvezi", { zaposlenikId: "v1" }, S);
+  r = await h("POST", "/api/kupaonice/operater", { kod: "PRESA7", izvor: "presa" }, B);
+  provjeri("odvezi: kartica opet nepovezana", r.s === 404 && r.j.nepovezana === true, kratko(r));
   r = await h("POST", "/api/kupaonice/operater", { kod: "0011223344" }, C);
   provjeri("samo čita ne čita kartice → 403", r.s === 403, kratko(r));
   r = await h("POST", "/api/kupaonice/dijelovi", { zapisi: [zapis("pb2", "s1"), zapis("pb2", "s5")] }, B); // s1 je gore poništen

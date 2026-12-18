@@ -442,9 +442,10 @@ const ZAPOSLENIK_TAJNA_POLJA = ["lozinkaHash", "pinHash", "pin"];
 const ZAPOSLENIK_PLACNA_POLJA = ["bodovi", "satnicaKooperant", "fiksniMjesecniIznos", "naknadaPrijevoz"];
 const zaposleniciZaKlijenta = (popis, vidiKartice, vidiPlace = false) => (Array.isArray(popis) ? popis : []).map((z) => {
   if (!z || typeof z !== "object") return z;
-  const { lozinkaHash, pinHash, pin, rfidKod, ...ostalo } = z;
+  const { lozinkaHash, pinHash, pin, rfidKod, karticaPrese, ...ostalo } = z;
   if (!vidiPlace) ZAPOSLENIK_PLACNA_POLJA.forEach((k) => { delete ostalo[k]; });
-  return { ...ostalo, imaJakuLozinku: !!lozinkaHash, ...(vidiKartice && rfidKod !== undefined ? { rfidKod } : {}) };
+  // karticaPrese = oznaka kartice na Weintek zaslonu uz prešu (kupaonice-dijelovi.js) — kao kiosk kod, vide je samo oni koji uređuju zaposlenike.
+  return { ...ostalo, imaJakuLozinku: !!lozinkaHash, ...(vidiKartice && rfidKod !== undefined ? { rfidKod } : {}), ...(vidiKartice && karticaPrese !== undefined ? { karticaPrese } : {}) };
 });
 // Datum odlaska (zaposlenik.datumOdlaska = zadnji dan u tvrtki): od sljedećeg dana (po zagrebačkom datumu) zaposlenik se više ne može prijaviti
 // ni otvoriti podatke, a kartica na kiosku ne bilježi dolazak, kao da je Neaktivan.
@@ -2158,13 +2159,15 @@ app.put("/api/data/:key", autentikacija, async (req, res, next) => {
       const rezultat = req.body.map((z) => {
         if (!z || typeof z !== "object") return z;
         // Klijent ne vidi (a time ni ne smije mijenjati) hasheve lozinki ni oznaku prijave: sve to ostaje onako kako je u bazi.
-        const { prijavaUAplikaciju: _poslano, imaJakuLozinku: _izvedeno, lozinkaHash: _h, pinHash: _ph, pin: _pin, ...ostalo } = z;
+        // karticaPrese (Weintek uz prešu) mijenja samo POST /api/kupaonice/operater/povezi|odvezi — ovdje uvijek ostaje iz baze.
+        const { prijavaUAplikaciju: _poslano, imaJakuLozinku: _izvedeno, lozinkaHash: _h, pinHash: _ph, pin: _pin, karticaPrese: _kp, ...ostalo } = z;
         const prije = stari.get(z.id);
         if (!smijePlace) ZAPOSLENIK_PLACNA_POLJA.forEach((k) => { if (prije?.[k] !== undefined) ostalo[k] = prije[k]; else delete ostalo[k]; });
         if (!prije) return { ...ostalo, prijavaUAplikaciju: false };
         const zadrzano = {};
         ZAPOSLENIK_TAJNA_POLJA.forEach((k) => { if (prije[k] !== undefined) zadrzano[k] = prije[k]; });
         if (prije.prijavaUAplikaciju !== undefined) zadrzano.prijavaUAplikaciju = prije.prijavaUAplikaciju;
+        if (prije.karticaPrese !== undefined) zadrzano.karticaPrese = prije.karticaPrese;
         return { ...ostalo, ...zadrzano };
       });
       await client.query(
