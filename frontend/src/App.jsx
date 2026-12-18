@@ -770,7 +770,10 @@ const jePraznik = (datumISO, praznici) => (praznici || []).some((p) => p.datum =
 // obračunu ne broje (praznik se ne plaća, fiksna plaća ureda razmjerno se umanjuje). Bez datuma odlaska sve je kao prije (samo status).
 const danasMjesno = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const otisaoPrije = (z, datum) => !!z?.datumOdlaska && z.datumOdlaska < datum;
-const aktivanDanas = (z) => !!z && z.status !== "Neaktivan" && !otisaoPrije(z, danasMjesno());
+// Račun stanice (status "Stanica", npr. Weintek zaslon uz prešu): prijavljuje se kao korisnik, ali nije radnik — nije u evidenciji rada,
+// obračunu plaće, upozorenjima ni popisima osoba (svi oni uzimaju samo status "Aktivan"; aktivanDanas i izborZaposlenika ga izostavljaju).
+const jeRacunStanice = (z) => z?.status === "Stanica";
+const aktivanDanas = (z) => !!z && z.status !== "Neaktivan" && !jeRacunStanice(z) && !otisaoPrije(z, danasMjesno());
 // Tko je u Evidenciji rada / Obračunu plaća za mjesec "YYYY-MM": aktivni bez odlaska prije tog mjeseca i otišli (i neaktivni) kojima je odlazak u tom ili kasnijem mjesecu.
 const uEvidencijiMjeseca = (z, mjesec) => !!z && (z.status === "Aktivan" || !!z.datumOdlaska) && !otisaoPrije(z, `${mjesec}-01`);
 
@@ -1409,7 +1412,7 @@ const jeVanjskiSuradnik = (zaposlenik, pozicije) => NAZIVI_FIKSNOG_SURADNIKA.inc
 // Lokacija i neto iznos pamte se u doplaciPlaca (lokacijaDE, netoDE), isto kao ostali ručni mjesečni unosi.
 const jeMontazaDE = (zaposlenik, pozicije) => (pozicije || []).find((p) => p.id === zaposlenik?.pozicijaId)?.naziv?.trim().toLowerCase() === "montaža de";
 // Popisi za izbor osobe (izdao, potpisuje, zadatak…) ne nude radnike Montaže DE.
-const izborZaposlenika = (db) => (db.zaposlenici || []).filter((z) => !jeMontazaDE(z, db.pozicijeZaposlenika));
+const izborZaposlenika = (db) => (db.zaposlenici || []).filter((z) => !jeMontazaDE(z, db.pozicijeZaposlenika) && !jeRacunStanice(z));
 const obracunMjesecaMontazaDE = (zaposlenik, mjesec, db) => {
   const postavke = db.postavkePlaca;
   const doplatak = (db.doplaciPlaca || []).find((d) => d.zaposlenikId === zaposlenik.id && d.mjesec === mjesec) || {};
@@ -1441,6 +1444,7 @@ const jeOperaterLasera = (pozicija) => (pozicija?.naziv || "").trim().toLowerCas
 // spadaju u "ostalo" (tehnički ured i administracija).
 const RADIONA_POZICIJE = ["voditelj proizvodnje", "skladištar", "zaposlenik", "operater na laseru"];
 const grupaEvidencije = (zaposlenik, pozicije) => {
+  if (jeRacunStanice(zaposlenik)) return "stanica";
   const naziv = (pozicije || []).find((p) => p.id === zaposlenik?.pozicijaId)?.naziv?.trim().toLowerCase() || "";
   if (naziv === "kooperant") return "kooperant";
   if (naziv === "montaža de") return "montazaDE";
@@ -1700,7 +1704,7 @@ const STATUS_TONE = {
   "U tijeku": "warning", "Pauziran": "warning", "Djelomično plaćeno": "warning",
   "Primljeno": "success", "Prevezeno": "success", "Završen": "success", "Arhiviran": "muted", "Prihvaćena": "success", "Plaćeno": "success",
   "Otkazan": "danger", "Odbijena": "danger", "Kasni": "danger",
-  "Aktivan": "success", "Neaktivan": "muted",
+  "Aktivan": "success", "Neaktivan": "muted", "Stanica": "info",
   "Čeka": "muted", "Obrada": "warning", "Valjano": "success", "Nevaljano": "danger", "Greška": "danger", "Otkazano": "muted", "Gotovo": "success",
   "Novo": "info", "U razmatranju": "warning", "Planirano": "info", "Odbijeno": "danger",
   "Čeka rezultat": "warning", "Obavljeno": "success", "Poništena": "muted", "Odobreno": "success",
@@ -7809,6 +7813,7 @@ function SkladistePage({ db, update, showToast, mojaPozicija, dodajMaticne, refe
 const potrosniApi = async (metoda, putanja, tijelo) => {
   const res = await fetch(`${API_URL}${putanja}`, { method: metoda, headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("erp_token")}` }, body: tijelo === undefined ? undefined : JSON.stringify(tijelo) });
   const podaci = await res.json().catch(() => ({}));
+  if (res.status === 401) window.dispatchEvent(new Event("erp-prijava-istekla"));
   if (!res.ok) throw new Error(podaci.error || "Greška na poslužitelju — pokušaj ponovno.");
   return podaci;
 };
@@ -13864,6 +13869,33 @@ function DioQrModal({ kod, db, showToast, onClose }) {
   );
 }
 
+// Kartica na preši (Weintek): voditelj upisuje oznaku koju zaslon uz prešu pokaže za novu karticu (korisnik "op37" → oznaka 37).
+function PoveziKarticuPrese({ zaposlenikId, refetchKljuc, showToast }) {
+  const [oznaka, setOznaka] = useState("");
+  const [radi, setRadi] = useState(false);
+  const ocisceno = oznaka.trim().replace(/^op/i, "");
+  const valjano = /^[A-Za-z0-9]{1,16}$/.test(ocisceno);
+  const povezi = async () => {
+    if (!valjano || radi) return;
+    setRadi(true);
+    try {
+      await potrosniApi("POST", "/api/kupaonice/operater/povezi", { kod: ocisceno, zaposlenikId });
+      await refetchKljuc("zaposlenici");
+      setOznaka("");
+      showToast(`Kartica na preši (oznaka ${ocisceno.toUpperCase()}) povezana sa zaposlenikom.`);
+    } catch (e) { showToast(e.message, 7000); } finally { setRadi(false); }
+  };
+  return (
+    <div className="card" style={{ padding: 10, marginBottom: 14, background: "var(--surface-alt)", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+      <div style={{ flex: 1, minWidth: 200, fontSize: 11.5, color: "var(--ink-soft)" }}>
+        <strong style={{ color: "var(--ink)" }}>Kartica na preši (Weintek)</strong> — kad zaslon uz prešu za novu karticu javi „Kartica s oznakom … još nije povezana”, upišite tu oznaku ovdje i dodirnite Poveži.
+      </div>
+      <input className="input f-mono" style={{ width: 110 }} placeholder="npr. 37" value={oznaka} maxLength={20} onChange={(e) => setOznaka(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); povezi(); } }} />
+      <Btn variant="ghost" size="sm" disabled={!valjano || radi} onClick={povezi}>{radi ? "Povezujem…" : "Poveži"}</Btn>
+    </div>
+  );
+}
+
 // Stanica sa skenerom (računalo uz prešu): operater skenira svoju karticu, zatim QR listu savijanja (upis komada, Enter sprema) ili naljepnicu
 // dijela kupaonice (odmah evidentira gotovo). Ručni skener tipka kao američka tipkovnica — znakovi se čitaju iz fizičkih tipaka (kupaonicaDijelovi.js),
 // a tipkanje skenera ne završava u poljima za unos (početak koda je slovo; znamenke i Enter ostaju čovjeku dok skener ne počne).
@@ -13894,10 +13926,11 @@ function SkenerStanica({ db, showToast, onClose }) {
       try {
         // izvor "presa" = kartica na Weintek zaslonu uz prešu: ako je poslužitelj ne zna, stanica nudi povezivanje sa zaposlenikom.
         const res = await fetch(`${API_URL}/api/kupaonice/operater`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("erp_token")}` }, body: JSON.stringify({ kod: r.kod, ...(izvor === "presa" ? { izvor: "presa" } : {}) }) });
+        if (res.status === 401) { window.dispatchEvent(new Event("erp-prijava-istekla")); return; }
         const z = await res.json().catch(() => ({}));
         if (!res.ok && z.nepovezana) {
           setNepovezana({ kod: r.kod, mozePovezati: !!z.mozePovezati });
-          setPoruka({ vrsta: "upozorenje", naslov: "Nova kartica — tko je ovo?", detalj: z.mozePovezati ? "Odaberite zaposlenika ispod i dodirnite Poveži. Kartica se pamti, pa idući put ide odmah." : "Karticu jednom poveže voditelj (tko smije mijenjati zaposlenike) — neka se prijavi na ovoj stanici i prisloni karticu." });
+          setPoruka({ vrsta: "upozorenje", naslov: z.mozePovezati ? "Nova kartica — tko je ovo?" : "Kartica nije povezana", detalj: z.mozePovezati ? "Odaberite zaposlenika ispod i dodirnite Poveži. Kartica se pamti, pa idući put ide odmah." : `Kartica s oznakom ${r.kod} još nije povezana — javite voditelju. Voditelj u ERP-u: Zaposlenici → zaposlenik → Kartica na preši → upiše ${r.kod} → Poveži.` });
           return;
         }
         if (!res.ok) throw new Error(z.error || "Greška na poslužitelju — pokušaj ponovno.");
@@ -13971,6 +14004,13 @@ function SkenerStanica({ db, showToast, onClose }) {
       postaviOperatera(z);
     } catch (e) { setPoruka({ vrsta: "greska", naslov: "Kartica nije povezana", detalj: e.message }); }
   };
+  // Prijava stanice istekla ili je ukinuta (poslužitelj vrati 401): natrag na ekran prijave. Adresa (?stanica=1…) ostaje, pa se nakon
+  // prijave opet otvara stanica. Ne gleda se sat uređaja (Weintek može imati krivo vrijeme) — odlučuje poslužitelj.
+  useEffect(() => {
+    const naPrijavu = () => { try { localStorage.removeItem("erp_token"); } catch { /* */ } window.location.reload(); };
+    window.addEventListener("erp-prijava-istekla", naPrijavu);
+    return () => window.removeEventListener("erp-prijava-istekla", naPrijavu);
+  }, []);
   const kraj = () => { try { localStorage.removeItem(KLJUC_OPERATERA_STANICE); } catch { /* */ } setOperaterSt(null); setPoruka({ vrsta: "info", naslov: "Skenirajte svoju karticu operatera", detalj: "" }); };
   const ponisti = async (z) => {
     try { await ponistiDio(z.id); setPovijest((p) => p.map((x) => (x.id === z.id ? { ...x, ponisteno: true } : x))); setPoruka({ vrsta: "upozorenje", naslov: `Poništeno: ${z.opis}`, detalj: "" }); } catch (e) { showToast(e.message, 7000); }
@@ -13997,7 +14037,7 @@ function SkenerStanica({ db, showToast, onClose }) {
             <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 12, flexWrap: "wrap" }}>
               <select className="select" style={{ fontSize: 18, padding: "8px 10px", minWidth: 280 }} value={odabraniZaPovezati} onChange={(e) => setOdabraniZaPovezati(e.target.value)}>
                 <option value="">— odaberite zaposlenika —</option>
-                {(db.zaposlenici || []).filter((z) => z.status !== "Neaktivan").slice().sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr")).map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
+                {(db.zaposlenici || []).filter((z) => aktivanDanas(z)).slice().sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr")).map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
               </select>
               <Btn variant="primary" disabled={!odabraniZaPovezati} onClick={povezi}>Poveži karticu</Btn>
               <Btn variant="ghost" onClick={() => { setNepovezana(null); setOdabraniZaPovezati(""); setPoruka({ vrsta: "info", naslov: "Skenirajte svoju karticu operatera", detalj: "" }); }}>Odustani</Btn>
@@ -25886,7 +25926,7 @@ function PostaviLozinkuModal({ zaposlenik, onClose, showToast, refetchKljuc }) {
 // Izbornik za prijavu: označi koji se zaposlenici vide na ekranu za prijavu i smiju se prijaviti u aplikaciju (kiosk/kartica
 // ne ovisi o tome). Sprema se posebnom rutom PUT /api/zaposlenici/prijava koja mijenja samo tu oznaku.
 function IzbornikPrijaveModal({ db, mojId, onClose, showToast, refetchKljuc }) {
-  const aktivni = useMemo(() => [...db.zaposlenici].filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danasMjesno())).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")), [db.zaposlenici]);
+  const aktivni = useMemo(() => [...db.zaposlenici].filter((z) => (z.status === "Aktivan" || jeRacunStanice(z)) && !otisaoPrije(z, danasMjesno())).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")), [db.zaposlenici]);
   const pocetno = useMemo(() => new Set(aktivni.filter((z) => z.prijavaUAplikaciju !== false).map((z) => z.id)), [aktivni]);
   const [odabrani, setOdabrani] = useState(pocetno);
   const [trazi, setTrazi] = useState("");
@@ -29249,7 +29289,7 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
               {mozeZaposlenici && <Btn icon={Printer} onClick={() => setKarticeOperatera(true)}>QR kartice operatera</Btn>}
               {vidiIzbornikPrijave && (
                 <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
-                  Na ekranu za prijavu prikazuje se <strong>{db.zaposlenici.filter((z) => aktivanDanas(z) && z.status === "Aktivan" && z.prijavaUAplikaciju !== false).length}</strong> od {db.zaposlenici.filter((z) => aktivanDanas(z) && z.status === "Aktivan").length} aktivnih zaposlenika.
+                  Na ekranu za prijavu prikazuje se <strong>{db.zaposlenici.filter((z) => (aktivanDanas(z) && z.status === "Aktivan" || jeRacunStanice(z) && !otisaoPrije(z, danasMjesno())) && z.prijavaUAplikaciju !== false).length}</strong> od {db.zaposlenici.filter((z) => aktivanDanas(z) && z.status === "Aktivan").length} aktivnih zaposlenika.
                 </span>
               )}
             </div>
@@ -29257,8 +29297,8 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
           <EntityPage
             title="" data={[...db.zaposlenici].sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr"))}
             grupiraj={(z) => grupaEvidencije(z, db.pozicijeZaposlenika)}
-            redoslijedGrupa={["radiona", "praktikant", "ostalo", "kooperant", "montazaDE"]}
-            nazivGrupe={(k) => ({ radiona: "Radiona", praktikant: "Praktikanti", ostalo: "Tehnički ured i administracija", kooperant: "Kooperanti", montazaDE: "Montaža DE" }[k])}
+            redoslijedGrupa={["radiona", "praktikant", "ostalo", "kooperant", "montazaDE", "stanica"]}
+            nazivGrupe={(k) => ({ radiona: "Radiona", praktikant: "Praktikanti", ostalo: "Tehnički ured i administracija", kooperant: "Kooperanti", montazaDE: "Montaža DE", stanica: "Računi stanica (zasloni uz strojeve)" }[k])}
             onAdd={() => { setZapForm(emptyZap); setModal("zap"); }}
             onEdit={(row) => { setZapForm({ ...emptyZap, ...row, kompetencije: row.kompetencije || [], rfidKod: row.rfidKod || "" }); setModal("zap"); }}
             onDelete={(r) => setDel({ type: "zap", row: r })}
@@ -29341,7 +29381,7 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <Field label="E-mail"><input className="input" value={zapForm.email} onChange={(e) => setZapForm({ ...zapForm, email: e.target.value })} /></Field>
             <Field label="Telefon"><input className="input" value={zapForm.telefon} onChange={(e) => setZapForm({ ...zapForm, telefon: e.target.value })} /></Field>
-            <Field label="Status"><select className="select" value={zapForm.status} onChange={(e) => setZapForm({ ...zapForm, status: e.target.value })}><option>Aktivan</option><option>Neaktivan</option></select></Field>
+            <Field label="Status"><select className="select" value={zapForm.status} onChange={(e) => setZapForm({ ...zapForm, status: e.target.value })}><option>Aktivan</option><option>Neaktivan</option><option value="Stanica">Stanica (račun zaslona, nije radnik)</option></select>{zapForm.status === "Stanica" && <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>Račun za zaslon uz stroj: prijavljuje se, ali nije u evidenciji rada, obračunu plaće ni popisima osoba. Ako pozicija ne smije ništa mijenjati, prijava traje 30 dana.</div>}</Field>
             <Field label="Zaposlen od"><input className="input" type="date" value={zapForm.datumZaposlenja} onChange={(e) => setZapForm({ ...zapForm, datumZaposlenja: e.target.value })} /></Field>
             <Field label="Datum odlaska (zadnji dan u tvrtki)">
               <input className="input" type="date" value={zapForm.datumOdlaska || ""} onChange={(e) => setZapForm({ ...zapForm, datumOdlaska: e.target.value })} />
@@ -29439,6 +29479,9 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
               </div>
               <Btn variant="ghost" size="sm" onClick={async () => { try { await potrosniApi("POST", "/api/kupaonice/operater/odvezi", { zaposlenikId: zapForm.id }); await refetchKljuc("zaposlenici"); showToast("Kartica na preši više nije povezana s ovim zaposlenikom."); } catch (e) { showToast(e.message, 7000); } }}>Ukloni povezivanje</Btn>
             </div>
+          )}
+          {zapForm.id && zapForm.status !== "Stanica" && !(db.zaposlenici || []).find((z) => z.id === zapForm.id)?.karticaPrese && (
+            <PoveziKarticuPrese zaposlenikId={zapForm.id} refetchKljuc={refetchKljuc} showToast={showToast} />
           )}
           <Field label="Kompetencije — poslovi/faze proizvodnje koje ova osoba smije raditi">
             <div className="card" style={{ padding: 10, background: "var(--surface-alt)" }}>

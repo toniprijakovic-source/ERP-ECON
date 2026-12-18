@@ -12,12 +12,13 @@ const hash = bcrypt.hashSync("Test-lozinka-1!", 4);
 const zap = (id, ime, prezime, pozicijaId) => ({ id, ime, prezime, status: "Aktivan", pozicijaId, lozinkaHash: hash, prijavaUAplikaciju: true, datumZaposlenja: "2020-03-15" });
 
 const seed = {
-  zaposlenici: [zap("v1", "Vera", "Voditelj", "poz-projekti"), zap("b1", "Bruno", "Presa", "poz-presa"), zap("c1", "Cvita", "Citac", "poz-citac"), zap("i1", "Iva", "Isporuke", "poz-isporuke"), zap("s1", "Sanja", "Sef", "poz-sef"), { ...zap("n1", "Neva", "Neaktivna", "poz-presa"), status: "Neaktivan" }, { ...zap("o1", "Oto", "Operater", "poz-presa"), rfidKod: "0011223344" }],
+  zaposlenici: [zap("v1", "Vera", "Voditelj", "poz-projekti"), zap("b1", "Bruno", "Presa", "poz-presa"), zap("c1", "Cvita", "Citac", "poz-citac"), zap("i1", "Iva", "Isporuke", "poz-isporuke"), zap("s1", "Sanja", "Sef", "poz-sef"), { ...zap("n1", "Neva", "Neaktivna", "poz-presa"), status: "Neaktivan" }, { ...zap("o1", "Oto", "Operater", "poz-presa"), rfidKod: "0011223344" }, { ...zap("st1", "Stanica", "Probna", "poz-stanica"), status: "Stanica" }, { ...zap("st2", "Stanica", "Sef", "poz-sef"), status: "Stanica" }],
   pozicijeZaposlenika: [
     { id: "poz-projekti", naziv: "Projekti", moduli: ["dashboard", "projekti"] },
     { id: "poz-presa", naziv: "Preša", moduli: ["dashboard", "proizvodnja"], karticeDozvole: { proizvodnja: { isporuke: { pristup: false, izmjene: false } } } },
     { id: "poz-citac", naziv: "Samo čita", moduli: ["dashboard", "proizvodnja"], karticeDozvole: { proizvodnja: { savijanje: { pristup: true, izmjene: false }, isporuke: { pristup: true, izmjene: false } } } },
     { id: "poz-sef", naziv: "Šef preše", moduli: ["dashboard", "proizvodnja", "zaposlenici"] },
+    { id: "poz-stanica", naziv: "Stanica", moduli: ["proizvodnja"], karticeDozvole: { proizvodnja: { tablica: { pristup: false, izmjene: false }, gantogram: { pristup: false, izmjene: false }, rezanje: { pristup: false, izmjene: false }, isporuke: { pristup: false, izmjene: false }, obavijesti: { pristup: false, izmjene: false }, savijanje: { pristup: true, izmjene: true } } } },
     { id: "poz-isporuke", naziv: "Isporuke", moduli: ["dashboard", "proizvodnja"], karticeDozvole: { proizvodnja: { savijanje: { pristup: false, izmjene: false }, isporuke: { pristup: true, izmjene: true } } } },
   ],
   projekti: [{
@@ -166,6 +167,25 @@ const isporuka = async (V, id) => ((await h("GET", "/api/data/projekti", undefin
   r = await h("POST", "/api/kupaonice/operater/odvezi", { zaposlenikId: "v1" }, S);
   r = await h("POST", "/api/kupaonice/operater", { kod: "PRESA7", izvor: "presa" }, B);
   provjeri("odvezi: kartica opet nepovezana", r.s === 404 && r.j.nepovezana === true, kratko(r));
+  console.log("— račun stanice (status Stanica)");
+  const trajanje = (t) => { const p = JSON.parse(Buffer.from(String(t).split(".")[1], "base64url").toString()); return (p.exp - p.iat) / 3600; };
+  const lst = (await h("GET", "/api/auth/zaposlenici")).j || [];
+  provjeri("račun stanice je na popisu za prijavu", lst.some((x) => x.id === "st1"), JSON.stringify(lst).slice(0, 200));
+  const pst1 = await h("POST", "/api/auth/login", { zaposlenikId: "st1", lozinka: "Test-lozinka-1!" }, { "CF-Connecting-IP": "198.51.100.186" });
+  const pst2 = await h("POST", "/api/auth/login", { zaposlenikId: "st2", lozinka: "Test-lozinka-1!" }, { "CF-Connecting-IP": "198.51.100.187" });
+  const pb1 = await h("POST", "/api/auth/login", { zaposlenikId: "b1", lozinka: "Test-lozinka-1!" }, { "CF-Connecting-IP": "198.51.100.188" });
+  provjeri("stanica bez prava pisanja: prijava 30 dana", pst1.s === 200 && trajanje(pst1.j.token) === 720, kratko(pst1));
+  provjeri("status Stanica, ali pozicija smije mijenjati podatke: 12 h", pst2.s === 200 && trajanje(pst2.j.token) === 12, kratko(pst2));
+  provjeri("obični radnik: 12 h", pb1.s === 200 && trajanje(pb1.j.token) === 12, kratko(pb1));
+  const ST = { Authorization: `Bearer ${pst1.j?.token}` };
+  r = await h("POST", "/api/kupaonice/operater", { kod: "PRESA9", izvor: "presa" }, ST);
+  provjeri("stanica čita kartice; nepovezanu ne smije povezati", r.s === 404 && r.j.nepovezana === true && r.j.mozePovezati === false, kratko(r));
+  r = await h("POST", "/api/kupaonice/operater/povezi", { kod: "PRESA9", zaposlenikId: "o1" }, ST);
+  provjeri("stanica: povezi → 403", r.s === 403, kratko(r));
+  r = await h("PUT", "/api/data/projekti", [], ST);
+  provjeri("stanica ne sprema podatke (PUT projekti → 403)", r.s === 403, kratko(r));
+  r = await h("POST", "/api/kupaonice/operater", { kod: "PRESA9", izvor: "presa" }, { Authorization: "Bearer istekao.ili.krivi" });
+  provjeri("neispravna/istekla prijava → 401 (stanica se vraća na prijavu)", r.s === 401, kratko(r));
   r = await h("POST", "/api/kupaonice/operater", { kod: "0011223344" }, C);
   provjeri("samo čita ne čita kartice → 403", r.s === 403, kratko(r));
   r = await h("POST", "/api/kupaonice/dijelovi", { zapisi: [zapis("pb2", "s1"), zapis("pb2", "s5")] }, B); // s1 je gore poništen

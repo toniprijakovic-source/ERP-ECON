@@ -480,7 +480,7 @@ const PRACENA_POLJA_POSTAVKI = [
 ];
 const tekstKorekcije = ({ polje, tip }, v, pozicije) => {
   if (polje === "radnoVrijeme") return v === "pola" ? "Pola radnog vremena" : "Puno radno vrijeme";
-  if (polje === "status") return v === "Neaktivan" ? "Neaktivan" : "Aktivan";
+  if (polje === "status") return v === "Neaktivan" ? "Neaktivan" : v === "Stanica" ? "Stanica (račun zaslona)" : "Aktivan";
   if (polje === "pozicijaId") return (pozicije.find((p) => p.id === v)?.naziv) || "";
   if (tip === "broj") return String(Number(v) || 0);
   if (tip === "logicko") return v ? "Da" : "Ne";
@@ -554,7 +554,7 @@ const smijeFunkciju = (pozicija, kljuc) => dozvolaZaKarticu(pozicija, "zaposleni
 app.get("/api/auth/zaposlenici", async (req, res) => {
   const zaposlenici = (await ucitajKljuc("zaposlenici")) || [];
   const lista = zaposlenici
-    .filter((z) => z.status === "Aktivan" && !otisao(z) && z.prijavaUAplikaciju !== false)
+    .filter((z) => (z.status === "Aktivan" || z.status === "Stanica") && !otisao(z) && z.prijavaUAplikaciju !== false)
     .map((z) => ({ id: z.id, ime: z.ime, prezime: z.prezime })) // pozicija se ne otkriva prije prijave (izbornik je ne koristi)
     .sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr"));
   res.json(lista);
@@ -599,7 +599,10 @@ app.post("/api/auth/login", async (req, res) => {
     return res.status(401).json({ error: "Pogrešna lozinka." });
   }
   pokusajiLogina.delete(zaposlenikId);
-  const token = jwt.sign({ zaposlenikId }, JWT_SECRET, { expiresIn: "12h", algorithm: "HS256" });
+  // Račun stanice (status "Stanica", zaslon uz stroj bez čovjeka za tipkovnicom): prijava traje 30 dana, ali samo ako njegova pozicija
+  // ne smije mijenjati nijedan ključ podataka (npr. samo Savijanje profila — evidencija ide posebnim rutama). Svi ostali: 12 h.
+  const dugaPrijava = zaposlenik.status === "Stanica" && izracunajDozvoljeneKljuceve(await ucitajPozicijuZaposlenika(zaposlenikId)).pisivo.size === 0;
+  const token = jwt.sign({ zaposlenikId }, JWT_SECRET, { expiresIn: dugaPrijava ? "30d" : "12h", algorithm: "HS256" });
   res.json({ token, zaposlenik: { id: zaposlenik.id, ime: zaposlenik.ime, prezime: zaposlenik.prezime, pozicijaId: zaposlenik.pozicijaId } });
 });
 
