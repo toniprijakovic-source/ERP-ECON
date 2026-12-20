@@ -2489,13 +2489,13 @@ const KARTICE_MODULA = {
 // Kartice kojima izmjene po zadanom (dok ih admin izričito ne uključi ili isključi u Pozicijama) imaju samo navedene pozicije (po nazivu); ostale pozicije s
 // modulom karticu vide, ali je ne mijenjaju. Obavijest o radnom vremenu: modul Proizvodnja imaju i radnici (Zaposlenik, Operater na laseru), a obavijest
 // objavljuje voditelj proizvodnje. Isti popis je u backend/server.js.
-const IZMJENE_ZADANO_SAMO = { proizvodnja: { obavijesti: ["voditelj proizvodnje", "direktor", "glavni administrator", "administrator"] } };
+const IZMJENE_ZADANO_SAMO = { proizvodnja: { obavijesti: ["voditelj proizvodnje", "direktor", "glavni administrator", "direktor i glavni administrator", "administrator"] } };
 const dozvolaZaKarticu = (pozicija, modulKey, karticaKey) => {
   const eksplicitno = pozicija?.karticeDozvole?.[modulKey]?.[karticaKey];
   const samo = IZMJENE_ZADANO_SAMO[modulKey]?.[karticaKey];
   const zadanoIzmjene = !samo || samo.includes(String(pozicija?.naziv || "").trim().toLowerCase());
   // grupe: popis grupa zaposlenika čiji se podaci vide u kartici (Evidencija rada: radiona, praktikant, ostalo, kooperant); null = sve
-  return { pristup: eksplicitno?.pristup !== false, izmjene: eksplicitno?.izmjene === undefined ? zadanoIzmjene : eksplicitno.izmjene !== false, grupe: Array.isArray(eksplicitno?.grupe) ? eksplicitno.grupe : null };
+  return { pristup: eksplicitno?.pristup !== false, izmjene: pozicija?.samoPregled === true ? false : eksplicitno?.izmjene === undefined ? zadanoIzmjene : eksplicitno.izmjene !== false, grupe: Array.isArray(eksplicitno?.grupe) ? eksplicitno.grupe : null };
 };
 
 // Kvačica funkcije u Pozicijama: obične funkcije su uključene dok ih admin ne isključi; funkcija sa zadano: false mora se izričito uključiti.
@@ -3610,7 +3610,7 @@ export default function App() {
             <div className="samo-racunalo" style={{ width: 1, height: 26, background: "var(--line)" }} />
             <div className="samo-racunalo" style={{ textAlign: "right" }}>
               <div style={{ fontSize: 12.5, fontWeight: 600 }}>{zaposlenik?.ime} {zaposlenik?.prezime}</div>
-              <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{mojaPozicija?.naziv || "—"}</div>
+              <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{mojaPozicija?.naziv || "—"}{mojaPozicija?.samoPregled ? " · samo pregled" : ""}</div>
             </div>
             <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={promijeniTemu}
               aria-label={tema === "light" ? "Prebaci na tamnu temu" : "Prebaci na svijetlu temu"} title={tema === "light" ? "Tamna tema" : "Svijetla tema"}>
@@ -3654,7 +3654,7 @@ export default function App() {
               </div>
               <div style={{ padding: "12px 16px", borderTop: "1px solid rgba(255,255,255,0.08)", color: "var(--sidebar-ink)" }}>
                 <div style={{ fontSize: 13, fontWeight: 600, color: "#fff" }}>{zaposlenik?.ime} {zaposlenik?.prezime}</div>
-                <div style={{ fontSize: 11.5, marginBottom: 10 }}>{mojaPozicija?.naziv || "—"}</div>
+                <div style={{ fontSize: 11.5, marginBottom: 10 }}>{mojaPozicija?.naziv || "—"}{mojaPozicija?.samoPregled ? " · samo pregled" : ""}</div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <Btn variant="primary" size="sm" icon={Lightbulb} onClick={() => { setIzbornikOtvoren(false); setPrijedloziOtvoreno(true); }}>Prijedlog</Btn>
                   {mojaPozicija?.id === "poz-administrator" && <Btn variant="primary" size="sm" icon={Database} onClick={() => { setIzbornikOtvoren(false); setBackupOpen(true); }}>Backup</Btn>}
@@ -3943,7 +3943,7 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
   return (
     <div>
       <PageHeader title="Pregled poslovanja" icon={Gauge}
-        subtitle={tab === "kpi" ? "Mjesečni pokazatelji poslovanja i ciljevi — vide samo direktor i glavni administrator" : tab === "zarada" ? "Fakturirano iz izlaznih računa u Konplastu i zarada po projektu — vide samo direktor i glavni administrator" : tab === "server" ? "Kiosk zasloni i server ECON-R550: most, sigurnosne kopije, probna obnova i mape projekata" : `Najveći aktivni projekti i iznimke koje traže pažnju — stanje na dan ${fmtDate(danas)}`}
+        subtitle={tab === "kpi" ? "Mjesečni pokazatelji poslovanja i ciljevi — vide samo direktor, prokurist i glavni administrator" : tab === "zarada" ? "Fakturirano iz izlaznih računa u Konplastu i zarada po projektu — vide samo direktor, prokurist i glavni administrator" : tab === "server" ? "Kiosk zasloni i server ECON-R550: most, sigurnosne kopije, probna obnova i mape projekata" : `Najveći aktivni projekti i iznimke koje traže pažnju — stanje na dan ${fmtDate(danas)}`}
         action={tab === "pregled" ? <Btn icon={FileText} onClick={izradiPdf} disabled={izrada}>{izrada ? "Izrada…" : "Ispis / PDF"}</Btn> : undefined} />
       {tabovi.length === 0 && <EmptyState text="Nemate pristup ni jednoj kartici ovog modula." />}
       {tabovi.length > 1 && (
@@ -3955,8 +3955,8 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
         <KioskStatusPanel db={db} showToast={showToast} mozeUredi={dozvolaZaKarticu(mojaPozicija, "direktor", "server").izmjene} />
         <StanjeServeraTab db={db} showToast={showToast} mozeMijenjati={dozvolaZaKarticu(mojaPozicija, "direktor", "server").izmjene} />
       </>}
-      {tab === "kpi" && vidiZaradu && <KpiTab db={db} otvoriProjekt={otvoriProjekt} showToast={showToast} />}
-      {tab === "zarada" && vidiZaradu && <ZaradaPoProjektimaTab db={db} otvoriProjekt={otvoriProjekt} showToast={showToast} />}
+      {tab === "kpi" && vidiZaradu && <KpiTab mozeUredi={!mojaPozicija?.samoPregled} db={db} otvoriProjekt={otvoriProjekt} showToast={showToast} />}
+      {tab === "zarada" && vidiZaradu && <ZaradaPoProjektimaTab mozeUredi={!mojaPozicija?.samoPregled} db={db} otvoriProjekt={otvoriProjekt} showToast={showToast} />}
       {tab === "pregled" && dozvKartice.some((k) => k.key === "pregled") && (<>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, marginBottom: 18 }}>
@@ -4629,7 +4629,7 @@ function Dashboard({ db, update, showToast, setPage, otvoriProjekt, mojId, mojaP
   const cekaObracunProjekata = db.projekti.filter((p) => p.status === "Završen");
   // P1 (15.12.2026., samo upozorenje): nalozi koji su potrošili 80 % / 100 % planiranih sati — voditelj projekta vidi svoje,
   // uprava i voditelj proizvodnje sve.
-  const vidiSveNaloge = ["poz-direktor", "poz-administrator", "poz-voditelj-proizvodnje"].includes(mojaPozicija?.id);
+  const vidiSveNaloge = [...NADZOR_POZICIJE, "poz-voditelj-proizvodnje"].includes(mojaPozicija?.id);
   const naloziPriKraju = naloziPriKrajuSati(db.radniNalozi || [], db.projekti || [], { aktivan: projektAktivan }).filter((x) => vidiSveNaloge || x.projekt.voditeljId === mojId);
   const [sviPriKraju, setSviPriKraju] = useState(false);
 
@@ -4637,7 +4637,7 @@ function Dashboard({ db, update, showToast, setPage, otvoriProjekt, mojId, mojaP
   // označi izvršenima, nestaju odavde (nema arhive na nadzornoj ploči).
   // Tko ima pristup projektima može izabrati i zadatke bilo koje druge osobe (samo pregled).
   // Zadatke svih zaposlenika vide samo direktor i glavni administrator; ostali vide samo svoje.
-  const mozeVidjetiTudje = ["poz-direktor", "poz-administrator"].includes(mojaPozicija?.id);
+  const mozeVidjetiTudje = NADZOR_POZICIJE.includes(mojaPozicija?.id);
   // Zadatak drugoj osobi smije zadati svatko (u "Novi zadatak" bira kome), a uređivati i brisati TUĐE zadatke
   // smiju samo direktor, administrator, voditelj proizvodnje i korisnici s pristupom projektima (isto pravilo kao
   // na poslužitelju: POZICIJE_ZADAVANJE_ZADATAKA).
@@ -4747,7 +4747,7 @@ function Dashboard({ db, update, showToast, setPage, otvoriProjekt, mojId, mojaP
           <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 10 }}>
             <CheckCircle2 size={15} color="var(--steel)" />
             <h3 className="f-display" style={{ fontSize: 14.5, fontWeight: 600 }}>{skupinaZadataka === "zavrseni" ? "Završeni zadaci" : skupinaZadataka === "dodijeljeni" ? "Dodijeljeni zadaci" : odabrano === "moji" ? "Moji zadaci" : odabrano === "svi" ? "Zadaci svih zaposlenika" : `Zadaci: ${imeZaposlenika(odabrano)}`}</h3>
-            <Btn variant="ghost" size="sm" icon={Plus} onClick={() => setDodajZadatakOtvoreno((o) => !o)} style={{ marginLeft: "auto" }}>Novi zadatak</Btn>
+            {!mojaPozicija?.samoPregled && <Btn variant="ghost" size="sm" icon={Plus} onClick={() => setDodajZadatakOtvoreno((o) => !o)} style={{ marginLeft: "auto" }}>Novi zadatak</Btn>}
             {mozeVidjetiTudje && skupinaZadataka === "aktualni" && (
               <select className="select" style={{ width: 210, fontSize: 12, padding: "4px 8px" }} value={zadaciZa} onChange={(e) => setZadaciZa(e.target.value)}>
                 <option value="moji">Moji zadaci</option>
@@ -9992,7 +9992,7 @@ function NabavaPage({ db, update, patchUpiti, showToast, mojaPozicija, mojId, do
             { key: "iznos", label: "Iznos", render: (r) => <span className="f-mono">{fmtCurDec(iznos(r))}</span> },
             { key: "status", label: "Status", render: (r) => <div><Badge status={r.status} />{r.otpremnicaDobavljaca && <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 2 }}>otp. {r.otpremnicaDobavljaca}</div>}<StanjeZ stanje={stanjeZ.narudzbenica?.[r.id]} onPonovi={mozeNarudzbenice ? () => spremiNarudzbenicuNaZ(r) : null} /></div> },
             { key: "print", label: "", render: (r) => <Btn size="sm" icon={Eye} onClick={() => otvoriPrintNarudzba(r)}>PDF</Btn> },
-            { key: "primi", label: "", render: (r) => r.status !== "Primljeno" && r.stavke.length > 0 ? <Btn size="sm" icon={PackageCheck} onClick={() => setZaprimanjeZa(r)}>Primi robu</Btn> : null },
+            { key: "primi", label: "", render: (r) => mozeNarudzbenice && r.status !== "Primljeno" && r.stavke.length > 0 ? <Btn size="sm" icon={PackageCheck} onClick={() => setZaprimanjeZa(r)}>Primi robu</Btn> : null },
           ]}
         />
       </>)}
@@ -21825,7 +21825,7 @@ function izracunNedovrseneProizvodnje(db, mjesec, trosakSata, rucno = {}) {
 }
 
 // ---------- Zarada po projektu: izlazni računi iz Konplasta (izlazniRacuni.js, backend/izlazni-racuni.js) — SAMO direktor i glavni administrator ----------
-const NADZOR_POZICIJE = ["poz-direktor", "poz-administrator"];
+const NADZOR_POZICIJE = ["poz-direktor", "poz-administrator", "poz-prokurist"]; // isto u backend/server.js (POZICIJE_SVI_ZADACI); prokurist samo gleda (samoPregled)
 const DO_KRAJA = "9999-12-31";
 // Materijal izdan na projekte do datuma: (izdano − vraćeno) × cijena sa stavke izdatnice, inače cijena kartice materijala.
 function materijalIzdatnicaPoProjektu(db, doDatuma) {
@@ -21910,7 +21910,7 @@ const bojaZarade = (n) => (n < 0 ? "var(--rust)" : n > 0 ? "var(--green, #1F6B3A
 const fmtPostoZarade = (n) => (n == null ? "—" : `${(Math.round(n * 10) / 10).toLocaleString("hr-HR")} %`);
 const AKTIVNI_ZA_ZARADU = (p) => !["Završen", "Arhiviran"].includes(p.status);
 
-function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
+function ZaradaPoProjektimaTab({ mozeUredi, db, otvoriProjekt, showToast }) {
   const { podaci, greska, ucitaj } = useIzlazniRacuni(true);
   const [filtar, setFiltar] = useState("racuni"); // racuni | aktivni | svi
   const [trazi, setTrazi] = useState("");
@@ -21988,7 +21988,7 @@ function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
               <td style={tdD} className="f-mono">{fmtCurDec(r.iznosi?.neto)}</td>
               <td style={{ ...td, fontSize: 12 }}>{razlog}{r.napomena && <div style={{ fontSize: 11, color: "var(--ink-faint)" }} title={r.napomena}>{r.napomena.slice(0, 90)}</div>}</td>
               <td style={td}>
-                <select className="select" style={{ minWidth: 190 }} disabled={radi} value={vrijednostIzbora(r)} onChange={(e) => dodijeli(r, e.target.value)} aria-label={`Projekt za račun ${r.broj}`}>
+                <select className="select" style={{ minWidth: 190 }} disabled={radi || !mozeUredi} value={vrijednostIzbora(r)} onChange={(e) => dodijeli(r, e.target.value)} aria-label={`Projekt za račun ${r.broj}`}>
                   <option value="auto">— automatski po RN-u —</option>
                   <option value="nije">Nije projekt</option>
                   {projektiZaIzbor.map((p) => <option key={p.id} value={p.id}>{p.sifra} {p.naziv}</option>)}
@@ -22023,7 +22023,7 @@ function ZaradaPoProjektimaTab({ db, otvoriProjekt, showToast }) {
           <input className="input" style={{ maxWidth: 260 }} placeholder="Traži projekt ili kupca…" value={trazi} onChange={(e) => setTrazi(e.target.value)} />
           <span style={{ color: "var(--ink-soft)" }}>Trošak rada vlastitih radnika:</span>
           {trosakUnos === null ? (
-            <><strong className="f-mono">{fmtCurDec(trosakSata)}/h</strong><Btn size="sm" variant="ghost" icon={Pencil} onClick={() => setTrosakUnos(String(trosakSata))}>Promijeni</Btn></>
+            <><strong className="f-mono">{fmtCurDec(trosakSata)}/h</strong>{mozeUredi && <Btn size="sm" variant="ghost" icon={Pencil} onClick={() => setTrosakUnos(String(trosakSata))}>Promijeni</Btn>}</>
           ) : (
             <><input className="input f-mono" style={{ width: 90 }} inputMode="decimal" value={trosakUnos} onChange={(e) => setTrosakUnos(e.target.value)} aria-label="Trošak sata u €/h" /> €/h
               <Btn size="sm" variant="primary" icon={Save} disabled={radi} onClick={spremiTrosak}>Spremi</Btn><Btn size="sm" onClick={() => setTrosakUnos(null)}>Odustani</Btn></>
@@ -22835,7 +22835,7 @@ const kpiStavka = (p, s) => {
   }
 };
 
-function KpiTab({ db, otvoriProjekt, showToast }) {
+function KpiTab({ mozeUredi, db, otvoriProjekt, showToast }) {
   const tekuci = todayISO().slice(0, 7);
   const [mjesec, setMjesec] = useState(tekuci);
   const [otvoren, setOtvoren] = useState(null); // ključ pokazatelja čiji je popis otvoren
@@ -22888,7 +22888,7 @@ function KpiTab({ db, otvoriProjekt, showToast }) {
           {[...mjeseci].reverse().map((m) => <option key={m} value={m}>{nazivMjeseca(m)}{m === tekuci ? " (u tijeku)" : ""}</option>)}
         </select>
         <Btn size="sm" icon={ChevronRight} disabled={i >= mjeseci.length - 1} onClick={() => setMjesec(mjeseci[i + 1])} aria-label="Sljedeći mjesec" />
-        <Btn size="sm" icon={Pencil} style={{ marginLeft: "auto" }} onClick={() => setUnosCiljeva(Object.fromEntries(POKAZATELJI.map((p) => [p.key, ciljevi[p.key] == null ? "" : Number(ciljevi[p.key]).toLocaleString("hr-HR")])))}>Ciljevi</Btn>
+        {mozeUredi && <Btn size="sm" icon={Pencil} style={{ marginLeft: "auto" }} onClick={() => setUnosCiljeva(Object.fromEntries(POKAZATELJI.map((p) => [p.key, ciljevi[p.key] == null ? "" : Number(ciljevi[p.key]).toLocaleString("hr-HR")])))}>Ciljevi</Btn>}
       </div>
       {izlazni.greska && <p style={{ color: "var(--rust)", fontSize: 12.5 }}>{izlazni.greska} Fakturirano i marža nisu izračunati, a u satima mogu biti i stariji projekti.</p>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 12, marginBottom: 16 }}>
@@ -29686,6 +29686,10 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
         <Modal title={pozForm.id ? "Uredi poziciju" : "Nova pozicija"} onClose={() => setModal(null)} footer={<><Btn onClick={() => setModal(null)}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={savePoz}>Spremi</Btn></>}>
           <Field label="Naziv pozicije"><input className="input" placeholder="npr. Voditelj proizvodnje" value={pozForm.naziv} onChange={(e) => setPozForm({ ...pozForm, naziv: e.target.value })} /></Field>
           <Field label="Opis"><textarea className="textarea" rows={2} value={pozForm.opis} onChange={(e) => setPozForm({ ...pozForm, opis: e.target.value })} /></Field>
+          <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13, marginBottom: 14, cursor: "pointer" }}>
+            <input type="checkbox" style={{ marginTop: 2 }} checked={pozForm.samoPregled === true} onChange={(e) => setPozForm({ ...pozForm, samoPregled: e.target.checked })} />
+            <span><strong>Samo pregled</strong><span style={{ display: "block", fontSize: 11.5, color: "var(--ink-faint)" }}>Pozicija vidi uključene module i kartice, ali ništa ne može dodati, promijeniti ni ovjeriti.</span></span>
+          </label>
           <Field label="Ograničenja za aplikaciju — moduli i kartice">
             <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: -4, marginBottom: 8 }}>
               Uključi modul da bude vidljiv poziciji. Svaka kartica unutar modula ima svoju kvačicu za pristup (vidljivost) i posebno za izmjene (upis) — po zadanom su obje uključene čim je modul uključen.
@@ -29719,8 +29723,8 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
                                 <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
                                   <input type="checkbox" checked={pristup} onChange={(e) => postaviKarticu(m.key, k.key, "pristup", e.target.checked)} /> Pristup
                                 </label>
-                                <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: pristup ? "pointer" : "not-allowed", opacity: pristup ? 1 : 0.4 }}>
-                                  <input type="checkbox" checked={izmjene} disabled={!pristup} onChange={(e) => postaviKarticu(m.key, k.key, "izmjene", e.target.checked)} /> Izmjene
+                                <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: pristup && !pozForm.samoPregled ? "pointer" : "not-allowed", opacity: pristup && !pozForm.samoPregled ? 1 : 0.4 }}>
+                                  <input type="checkbox" checked={izmjene} disabled={!pristup || pozForm.samoPregled === true} onChange={(e) => postaviKarticu(m.key, k.key, "izmjene", e.target.checked)} /> Izmjene
                                 </label>
                               </div>
                               {ogranicivaGrupe && pristup && (

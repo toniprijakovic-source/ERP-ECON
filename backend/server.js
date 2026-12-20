@@ -244,7 +244,8 @@ const KARTICE_MODULA = {
 // uopće ne može ispravno prikazati (ime tvrtke, vlastita pozicija/navigacija).
 // Zadatke svih zaposlenika (slobodniZadaci) vide samo ove pozicije; ostali dobivaju samo zadatke
 // koji su njima dodijeljeni ili koje su sami dodali.
-const POZICIJE_SVI_ZADACI = ["poz-direktor", "poz-administrator"];
+// Prokurist (poz-prokurist) vidi sve kao direktor, ali ima samoPregled: ništa ne mijenja (vidi samoPregledSmije).
+const POZICIJE_SVI_ZADACI = ["poz-direktor", "poz-administrator", "poz-prokurist"];
 // Ove pozicije smiju zadavati zadatke drugima s nadzorne ploče i bez pristupa projektima (npr. voditelj proizvodnje).
 const POZICIJE_ZADAVANJE_ZADATAKA = ["poz-voditelj-proizvodnje"];
 const filtrirajSlobodneZadatke = (zadaci, pozicija, zaposlenikId) => (Array.isArray(zadaci) && !POZICIJE_SVI_ZADACI.includes(pozicija?.id)
@@ -276,7 +277,7 @@ async function ucitajPozicijuZaposlenika(zaposlenikId) {
 // Kartice kojima izmjene po zadanom (dok ih admin izričito ne uključi ili isključi u Zaposlenici → Pozicije) imaju samo navedene pozicije
 // (po nazivu); ostale pozicije s modulom karticu vide, ali je ne mijenjaju. Obavijest o radnom vremenu: modul Proizvodnja imaju i radnici
 // (pozicija Zaposlenik, Operater na laseru), a obavijest objavljuje voditelj proizvodnje. Isti popis je u App.jsx.
-const IZMJENE_ZADANO_SAMO = { proizvodnja: { obavijesti: ["voditelj proizvodnje", "direktor", "glavni administrator", "administrator"] } };
+const IZMJENE_ZADANO_SAMO = { proizvodnja: { obavijesti: ["voditelj proizvodnje", "direktor", "glavni administrator", "direktor i glavni administrator", "administrator"] } };
 
 // Dozvola za jednu karticu jednog modula — po zadanom TRUE (naslijeđeno od dodjele modula),
 // osim ako je admin za tu točno tu poziciju/modul/karticu eksplicitno postavio false (ili kartica ima IZMJENE_ZADANO_SAMO).
@@ -284,7 +285,7 @@ function dozvolaZaKarticu(pozicija, modulKey, karticaKey) {
   const eksplicitno = pozicija?.karticeDozvole?.[modulKey]?.[karticaKey];
   const samo = IZMJENE_ZADANO_SAMO[modulKey]?.[karticaKey];
   const zadanoIzmjene = !samo || samo.includes(String(pozicija?.naziv || "").trim().toLowerCase());
-  return { pristup: eksplicitno?.pristup !== false, izmjene: eksplicitno?.izmjene === undefined ? zadanoIzmjene : eksplicitno.izmjene !== false };
+  return { pristup: eksplicitno?.pristup !== false, izmjene: pozicija?.samoPregled === true ? false : eksplicitno?.izmjene === undefined ? zadanoIzmjene : eksplicitno.izmjene !== false };
 }
 
 // Za danu poziciju izračunava skup ključeva koje smije ČITATI i skup koje smije MIJENJATI,
@@ -420,6 +421,17 @@ async function prijavaStaniceVrijedi(p) {
   if (!z || z.status !== "Stanica" || !smijeUAplikaciju(z) || p.st !== otisakLozinke(z)) return false;
   return jePozicijaStanice((pozicije || []).find((x) => x.id === z.pozicijaId));
 }
+// Pozicija "samo pregled" (pozicija.samoPregled, npr. Prokurist) ne smije promijeniti NIŠTA, ni rutama koje ne gledaju kartice (ovjera računa,
+// ciljevi KPI-ja, razduženje…). Zato se provjerava ovdje, na jednom mjestu, za svaki poziv koji nije čitanje. Iznimke: potvrda da je obavijest
+// viđena, vlastiti prijedlog (bez uloge upravitelja) i bilježenje aktivnosti.
+const SAMO_PREGLED_SMIJE = new Set(["PUT /api/obavijesti/potvrdi", "PUT /api/prijedlozi/patch", "POST /api/aktivnost/ping"]);
+function zaustaviSamoPregled(req, res, next) {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method) || SAMO_PREGLED_SMIJE.has(`${req.method} ${req.path.replace(/\/+$/, "")}`)) return next();
+  ucitajPozicijuZaposlenika(req.zaposlenikId).then(
+    (poz) => (poz?.samoPregled === true ? res.status(403).json({ error: "Vaša pozicija ima samo pregled — izmjene nisu moguće." }) : next()),
+    () => res.status(503).json({ error: "Greška pri provjeri ovlasti — pokušajte ponovno." })
+  );
+}
 function autentikacija(req, res, next) {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : null;
@@ -431,9 +443,9 @@ function autentikacija(req, res, next) {
     return res.status(401).json({ error: "Token nije valjan ili je istekao." });
   }
   req.zaposlenikId = p.zaposlenikId;
-  if (!p.st) return next();
+  if (!p.st) return zaustaviSamoPregled(req, res, next);
   prijavaStaniceVrijedi(p).then(
-    (ok) => (ok ? next() : res.status(401).json({ error: "Prijava stanice više ne vrijedi — prijavite se ponovno." })),
+    (ok) => (ok ? zaustaviSamoPregled(req, res, next) : res.status(401).json({ error: "Prijava stanice više ne vrijedi — prijavite se ponovno." })),
     () => res.status(503).json({ error: "Greška pri provjeri prijave — pokušajte ponovno." })
   );
 }
@@ -2708,7 +2720,7 @@ require("./korekcije-sati").registrirajKorekcijeSati(app, { pool, autentikacija,
 // administrator vide sve, mijenjaju status i pišu odgovor. Autora, vrijeme i početni status postavlja poslužitelj.
 app.put("/api/prijedlozi/patch", autentikacija, async (req, res) => {
   const pozicija = await ucitajPozicijuZaposlenika(req.zaposlenikId);
-  const upravitelj = POZICIJE_SVI_ZADACI.includes(pozicija?.id);
+  const upravitelj = POZICIJE_SVI_ZADACI.includes(pozicija?.id) && pozicija.samoPregled !== true;
   const upsert = Array.isArray(req.body.upsert) ? req.body.upsert.slice(0, 20) : [];
   const remove = Array.isArray(req.body.remove) ? req.body.remove.slice(0, 50) : [];
   const sada = new Date().toISOString();
