@@ -74,6 +74,17 @@ assert.deepStrictEqual(uv.preskoceno.map((x) => x.red), [2, 3, 4, 5]);
 assert.strictEqual(uv.artikli.length, A.length + 1);
 assert.match(P.uvezi(A, [], DAN).greska, /Nema redaka/);
 
+// veličine: zapis po veličini, puni naziv slaže poslužitelj
+const v9 = P.uvezi(A, [{ naziv: "Rukavica kožna", velicina: "9", jm: "par", stanje: 30, minZaliha: 10 }, { naziv: "Rukavica kožna", velicina: "10", jm: "par", stanje: 5, minZaliha: 10 }, { naziv: "Rukavica kožna", velicina: "9" }], DAN);
+assert.deepStrictEqual(v9.dodano.map((x) => [x.naziv, x.osnovno, x.velicina, x.stanje, x.naruciti]), [["Rukavica kožna – 9", "Rukavica kožna", "9", 30, false], ["Rukavica kožna – 10", "Rukavica kožna", "10", 5, true]]);
+assert.deepStrictEqual(v9.preskoceno.map((x) => x.red), [3], "ista veličina dvaput se preskače");
+const idV = v9.dodano[0].id;
+assert.strictEqual(P.upisiArtikl(v9.artikli, { id: idV, naziv: "Rukavica kožna – 9", jm: "par", minZaliha: 12 }, DAN).artikl.velicina, "9", "stari prozor bez polja veličina je ne briše");
+assert.strictEqual(P.upisiArtikl(v9.artikli, { id: idV, naziv: "Rukavica kožna", velicina: "8", jm: "par" }, DAN).artikl.naziv, "Rukavica kožna – 8");
+assert.match(P.upisiArtikl(v9.artikli, { id: idV, naziv: "Rukavica kožna", velicina: "10", jm: "par" }, DAN).greska, /već postoji/);
+const bezV = P.upisiArtikl(v9.artikli, { id: idV, naziv: "Rukavica univerzalna", velicina: "", jm: "par" }, DAN).artikl;
+assert.deepStrictEqual([bezV.naziv, bezV.osnovno, bezV.velicina], ["Rukavica univerzalna", "", ""]);
+
 // agregacija po radniku i mjesecu (zona Europe/Zagreb), bez storniranih i bez zaprimanja
 const redovi = [
   { vrijeme: "2026-10-31T23:30:00Z", zaposlenik_id: "z1", zaposlenik: "Ana Anić", artikl_id: "a1", artikl: "Rukavice", jm: "kom", kolicina: "2", vrsta: "uzimanje", storno: false }, // 1.11. 00:30 po Zagrebu

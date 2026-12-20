@@ -25,7 +25,7 @@ import { izracunajKpi, mjeseciZaPrikaz, ocjena, procitajCilj, POKAZATELJI, CILJE
 import { direktorskiPregled, PRAGOVI as PRAGOVI_PREGLEDA, OPIS_SEMAFORA as OPIS_SEMAFORA_PREGLEDA } from "./direktorskiPregled";
 import { stavkeIzRezervacija, pregledZaIzdavanje, ukloniRezervacije, rasporediSPrvim } from "./izdavanjeRezervirano";
 import { ODREDISTE_SKLADISTE, odredisteStavke, postaviOdrediste, prepoznajProjekt, odredisteIzUpita, stavkeBezOdredista, jedinicnaCijena, izdatniceZaprimanja, troskoviRucnihStavki, namjenskoRaspolozivo, planProgramaMaterijala, finalizacijaPrograma, RAZLOZI_SMANJENJA, zapisKorekcije, jeKomadnaStavka, narucenoStavke, primljenoStavke, preostaloStavke, imaZaprimanja, raspodjelaIsporuke, statusNakonZaprimanja, uzmiIzLotova, udioNaProjektu } from "./namjenskiMaterijal";
-import { matricaPotrosnje, zaNarucivanje, parsirajUvoz, MJESECI_KRATKO } from "./potrosniMaterijal";
+import { matricaPotrosnje, zaNarucivanje, parsirajUvoz, MJESECI_KRATKO, plocicePotrosnog, rastaviVelicine } from "./potrosniMaterijal";
 import { stanjeKioska, kioskoviBezSignala, NAZIV_VRSTE_KIOSKA } from "./kioskPracenje";
 import { sazmiSliku, adresaUtovara, tokenIzUpita, grupirajPoDatumu, stanjeSlike, NAZIV_STANJA as NAZIV_STANJA_SLIKE } from "./utovarFotografije";
 import { parsirajOznake, sazetakPozicija, rasporediNaljepnice, adresaMontaze, tokenMontazeIzUpita } from "./montazaOznake";
@@ -2542,8 +2542,11 @@ const idUredajaKioska = () => {
 function KioskPotrosniOdabir({ ime, prezime, artikli, onPotvrdi, onOdustani, onAktivnost, saljem, greska }) {
   const [kolicine, setKolicine] = useState({});
   const [skupina, setSkupina] = useState("");
+  const [otvoreno, setOtvoreno] = useState(null); // ključ pločice kojoj se bira veličina
   const skupine = [...new Set(artikli.map((a) => a.skupina || "Ostalo"))];
-  const prikazani = artikli.filter((a) => !skupina || (a.skupina || "Ostalo") === skupina);
+  const plocice = plocicePotrosnog(artikli);
+  const prozor = plocice.find((p) => p.kljuc === otvoreno);
+  const prikazani = plocice.filter((a) => !skupina || (a.skupina || "Ostalo") === skupina);
   const odabrano = artikli.filter((a) => (kolicine[a.id] || 0) > 0);
   const promijeni = (id, korak) => { onAktivnost(); setKolicine((k) => ({ ...k, [id]: Math.max(0, Math.min(99, (k[id] || 0) + korak)) })); };
   const gumb = { width: 64, height: 64, fontSize: 34, fontWeight: 700, borderRadius: 8, border: "1px solid var(--line)", background: "var(--surface)", cursor: "pointer", lineHeight: 1 };
@@ -2562,7 +2565,19 @@ function KioskPotrosniOdabir({ ime, prezime, artikli, onPotvrdi, onOdustani, onA
         </div>
       )}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 12 }}>
-        {prikazani.map((a) => {
+        {prikazani.map((p) => {
+          if (p.velicine) {
+            const uzeto = p.artikli.filter((a) => (kolicine[a.id] || 0) > 0);
+            return (
+              <button key={p.kljuc} type="button" onClick={() => { onAktivnost(); setOtvoreno(p.kljuc); }} style={{ textAlign: "left", font: "inherit", color: "inherit", cursor: "pointer", background: uzeto.length ? "var(--success-soft)" : "var(--surface)", border: `2px solid ${uzeto.length ? "var(--success)" : "var(--line)"}`, borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 10 }}>
+                <span style={{ fontSize: 26, fontWeight: 600, lineHeight: 1.15, minHeight: 60 }}>{p.naziv}</span>
+                <span style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 64, width: "100%", boxSizing: "border-box", padding: "6px 12px", borderRadius: 8, fontSize: 24, fontWeight: 700, textAlign: "center", background: uzeto.length ? "transparent" : "var(--accent)", color: uzeto.length ? "inherit" : "var(--accent-ink)" }}>
+                  {uzeto.length ? uzeto.map((a) => `${a.velicina} × ${kolicine[a.id]}`).join("  ·  ") : "Odaberi veličinu"}
+                </span>
+              </button>
+            );
+          }
+          const a = p.artikli[0];
           const k = kolicine[a.id] || 0;
           return (
             <div key={a.id} style={{ background: k > 0 ? "var(--success-soft)" : "var(--surface)", border: `2px solid ${k > 0 ? "var(--success)" : "var(--line)"}`, borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
@@ -2576,6 +2591,30 @@ function KioskPotrosniOdabir({ ime, prezime, artikli, onPotvrdi, onOdustani, onA
           );
         })}
       </div>
+      {prozor && (
+        <div role="dialog" aria-modal="true" aria-label={`${prozor.naziv} — veličina i količina`} onClick={(e) => { if (e.target === e.currentTarget) { onAktivnost(); setOtvoreno(null); } }} style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+          <div style={{ width: "min(640px, 100%)", maxHeight: "94vh", display: "flex", flexDirection: "column", background: "var(--surface)", color: "var(--ink)", borderRadius: 12, padding: 20, gap: 14, boxSizing: "border-box" }}>
+            <div style={{ textAlign: "center" }}>
+              <div style={{ fontSize: 30, fontWeight: 700, lineHeight: 1.15 }}>{prozor.naziv}</div>
+              <div style={{ fontSize: 20, color: "var(--ink-soft)" }}>Dodirni veličinu koju uzimaš ({prozor.jm})</div>
+            </div>
+            <div style={{ overflowY: "auto", display: "flex", flexDirection: "column", gap: 10 }}>
+              {prozor.artikli.map((a) => {
+                const k = kolicine[a.id] || 0;
+                return (
+                  <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 10, border: `2px solid ${k > 0 ? "var(--success)" : "var(--line)"}`, background: k > 0 ? "var(--success-soft)" : "transparent", borderRadius: 10, padding: 8 }}>
+                    <button type="button" aria-label={`Veličina ${a.velicina}, dodaj 1`} style={{ ...gumb, flex: 1, minWidth: 0, width: "auto", height: 68, color: "inherit" }} onClick={() => promijeni(a.id, 1)}>{a.velicina}</button>
+                    <button type="button" aria-label={`Smanji ${a.naziv}`} style={{ ...gumb, color: "inherit", opacity: k > 0 ? 1 : 0.35 }} onClick={() => promijeni(a.id, -1)}>−</button>
+                    <div style={{ fontSize: 40, fontWeight: 700, width: 60, textAlign: "center" }}>{k}</div>
+                    <button type="button" aria-label={`Dodaj ${a.naziv}`} style={{ ...gumb, background: "var(--accent)", color: "var(--accent-ink)", border: "none" }} onClick={() => promijeni(a.id, 1)}>+</button>
+                  </div>
+                );
+              })}
+            </div>
+            <button type="button" onClick={() => { onAktivnost(); setOtvoreno(null); }} style={{ ...gumb, width: "100%", height: 76, fontSize: 30, background: "var(--success)", color: "#fff", border: "none" }}>Gotovo</button>
+          </div>
+        </div>
+      )}
       {greska && <div style={{ background: "var(--danger-soft)", border: "1px solid var(--danger-line)", borderRadius: 8, padding: "14px 18px", fontSize: 24, color: "var(--danger)", textAlign: "center" }}>{greska}</div>}
       <div style={{ position: "sticky", bottom: 0, display: "flex", gap: 14, justifyContent: "center", padding: "10px 0", background: "var(--sidebar)" }}>
         <button type="button" onClick={onOdustani} disabled={saljem} style={{ ...gumb, width: "auto", height: 76, fontSize: 28, padding: "0 40px" }}>Odustani</button>
@@ -7845,14 +7884,20 @@ function PotrosniMaterijalPanel({ db, showToast, refetchKljuc, mozeUrediti }) {
   };
   const skupine = [...new Set(artikli.map((a) => a.skupina).filter(Boolean))].sort((a, b) => a.localeCompare(b, "hr"));
   const vidljivi = artikli.filter((a) => !filter.trim() || `${a.naziv} ${a.skupina || ""}`.toLowerCase().includes(filter.trim().toLowerCase()))
-    .sort((a, b) => (b.naruciti ? 1 : 0) - (a.naruciti ? 1 : 0) || String(a.skupina || "").localeCompare(String(b.skupina || ""), "hr") || a.naziv.localeCompare(b.naziv, "hr"));
+    .sort((a, b) => (b.naruciti ? 1 : 0) - (a.naruciti ? 1 : 0) || String(a.skupina || "").localeCompare(String(b.skupina || ""), "hr") || a.naziv.localeCompare(b.naziv, "hr", { numeric: true }));
   const zaNaruciti = artikli.filter((a) => a.aktivan !== false && a.naruciti).length;
   const osoba = db.potrosniPostavke?.nabavaOsobaId || "";
   const postaviOsobu = (id) => izvedi(async () => { await potrosniApi("PUT", "/api/potrosni/postavke", { nabavaOsobaId: id }); await refetchKljuc("potrosniPostavke"); }, id ? "Odgovorna osoba spremljena." : "Odgovorna osoba uklonjena — zadaci za naručivanje se ne šalju.");
   const spremiArtikl = async () => {
     const f = forma;
     if (!String(f.naziv || "").trim()) { showToast("Naziv je obavezan."); return; }
-    if (await izvedi(() => potrosniApi("PUT", "/api/potrosni/artikl", { id: f.id, naziv: f.naziv, jm: f.jm, skupina: f.skupina, minZaliha: f.minZaliha, stanje: f.id ? undefined : f.stanje, aktivan: f.aktivan !== false, napomena: f.napomena }), "Artikl spremljen.")) setForma(null);
+    const velicine = f.id ? [] : rastaviVelicine(f.velicina);
+    if (velicine.length > 1) {
+      const redovi = velicine.map((velicina) => ({ naziv: f.naziv, velicina, jm: f.jm, skupina: f.skupina, minZaliha: f.minZaliha, stanje: 0 }));
+      if (await izvedi(() => potrosniApi("POST", "/api/potrosni/uvoz", { redovi }), (o) => `Dodano veličina: ${o.dodano}${o.preskoceno?.length ? `, preskočeno ${o.preskoceno.length} (već postoje)` : ""}. Stanje upišite korekcijom.`)) setForma(null);
+      return;
+    }
+    if (await izvedi(() => potrosniApi("PUT", "/api/potrosni/artikl", { id: f.id, naziv: f.naziv, velicina: f.id ? String(f.velicina || "").trim() : velicine[0] || "", jm: f.jm, skupina: f.skupina, minZaliha: f.minZaliha, stanje: f.id ? undefined : f.stanje, aktivan: f.aktivan !== false, napomena: f.napomena }), "Artikl spremljen.")) setForma(null);
   };
   const spremiPrimku = async () => {
     if (await izvedi(() => potrosniApi("POST", "/api/potrosni/zaprimi", { artiklId: primka.artikl.id, kolicina: Number(String(primka.kolicina).replace(",", ".")), napomena: primka.napomena }), `Zaprimljeno: ${primka.artikl.naziv}.`)) setPrimka(null);
@@ -7874,7 +7919,7 @@ function PotrosniMaterijalPanel({ db, showToast, refetchKljuc, mozeUrediti }) {
           <label className="label">Traži</label>
           <input className="input" aria-label="Traži potrošni materijal" placeholder="naziv ili skupina" value={filter} onChange={(e) => setFilter(e.target.value)} />
         </div>
-        {mozeUrediti && <Btn variant="primary" icon={Plus} onClick={() => setForma({ naziv: "", jm: "kom", skupina: "", minZaliha: "", stanje: "", aktivan: true, napomena: "" })}>Novi artikl</Btn>}
+        {mozeUrediti && <Btn variant="primary" icon={Plus} onClick={() => setForma({ naziv: "", velicina: "", jm: "kom", skupina: "", minZaliha: "", stanje: "", aktivan: true, napomena: "" })}>Novi artikl</Btn>}
         {mozeUrediti && <Btn icon={Upload} onClick={() => setUvoz({ tekst: "" })}>Uvoz iz Excela</Btn>}
         <div style={{ flex: 1 }} />
         {mozeUrediti && (
@@ -7909,7 +7954,7 @@ function PotrosniMaterijalPanel({ db, showToast, refetchKljuc, mozeUrediti }) {
                     <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                       <Btn size="sm" variant="primary" icon={Plus} onClick={() => setPrimka({ artikl: a, kolicina: "", napomena: "" })}>Zaprimi</Btn>
                       <Btn size="sm" variant="ghost" onClick={() => setKorekcija({ artikl: a, novoStanje: String(a.stanje), napomena: "" })}>Korekcija</Btn>
-                      <Btn size="sm" variant="ghost" icon={Pencil} onClick={() => setForma({ ...a, minZaliha: String(a.minZaliha || ""), napomena: a.napomena || "" })}>Uredi</Btn>
+                      <Btn size="sm" variant="ghost" icon={Pencil} onClick={() => setForma({ ...a, naziv: a.velicina ? a.osnovno : a.naziv, velicina: a.velicina || "", minZaliha: String(a.minZaliha || ""), napomena: a.napomena || "" })}>Uredi</Btn>
                     </div>
                   )}
                 </td>
@@ -7937,11 +7982,13 @@ function PotrosniMaterijalPanel({ db, showToast, refetchKljuc, mozeUrediti }) {
       {forma && (
         <Modal title={forma.id ? "Uredi artikl" : "Novi artikl"} onClose={() => setForma(null)} footer={<><Btn onClick={() => setForma(null)}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={saljem} onClick={spremiArtikl}>Spremi</Btn></>}>
           <Field label="Naziv"><input className="input" autoFocus value={forma.naziv} onChange={(e) => setForma({ ...forma, naziv: e.target.value })} /></Field>
+          <Field label={forma.id ? "Veličina (neobavezno)" : "Veličine (neobavezno; više njih odvojite zarezom i razmakom)"}><input className="input" placeholder={forma.id ? "npr. 10" : "npr. 8, 9, 10, 11"} value={forma.velicina} onChange={(e) => setForma({ ...forma, velicina: e.target.value })} /></Field>
+          {!forma.id && rastaviVelicine(forma.velicina).length > 1 && <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: -8 }}>Veličine: <strong>{rastaviVelicine(forma.velicina).join(" · ")}</strong>. Svaka ima svoje stanje i minimum, a na tabletu su pod jednom pločicom.</p>}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <Field label="Jedinica mjere"><input className="input" list="jedinice-potrosnog" value={forma.jm} onChange={(e) => setForma({ ...forma, jm: e.target.value })} /><datalist id="jedinice-potrosnog">{JEDINICE_POTROSNOG.map((j) => <option key={j} value={j} />)}</datalist></Field>
             <Field label="Skupina (npr. Zaštita, Brušenje, Varenje)"><input className="input" list="skupine-potrosnog" value={forma.skupina} onChange={(e) => setForma({ ...forma, skupina: e.target.value })} /><datalist id="skupine-potrosnog">{skupine.map((s) => <option key={s} value={s} />)}</datalist></Field>
             <Field label="Minimum (na toj razini ide upozorenje; 0 = bez)"><input className="input f-mono" inputMode="decimal" value={forma.minZaliha} onChange={(e) => setForma({ ...forma, minZaliha: e.target.value })} /></Field>
-            {!forma.id && <Field label="Početno stanje"><input className="input f-mono" inputMode="decimal" value={forma.stanje} onChange={(e) => setForma({ ...forma, stanje: e.target.value })} /></Field>}
+            {!forma.id && rastaviVelicine(forma.velicina).length < 2 && <Field label="Početno stanje"><input className="input f-mono" inputMode="decimal" value={forma.stanje} onChange={(e) => setForma({ ...forma, stanje: e.target.value })} /></Field>}
           </div>
           <Field label="Napomena (neobavezno)"><input className="input" value={forma.napomena} onChange={(e) => setForma({ ...forma, napomena: e.target.value })} /></Field>
           {forma.id && <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer" }}><input type="checkbox" checked={forma.aktivan !== false} onChange={(e) => setForma({ ...forma, aktivan: e.target.checked })} />Aktivan (neaktivan se više ne nudi radnicima na tabletu)</label>}
@@ -7964,8 +8011,8 @@ function PotrosniMaterijalPanel({ db, showToast, refetchKljuc, mozeUrediti }) {
       )}
       {uvoz && (
         <Modal wide title="Uvoz potrošnog materijala iz Excela" onClose={() => setUvoz(null)} footer={<><Btn onClick={() => setUvoz(null)}>Odustani</Btn><Btn variant="primary" icon={Upload} disabled={saljem || !razradiUvoz?.redovi.length} onClick={provediUvoz}>Uvezi {razradiUvoz?.redovi.length || 0} artikala</Btn></>}>
-          <p style={{ fontSize: 13, color: "var(--ink-soft)", marginTop: 0 }}>U Excelu označi stupce <strong>Naziv, Jedinica, Početno stanje, Minimum, Skupina</strong> (redom; zadnja tri po želji), kopiraj ih i zalijepi ovdje. Prvi redak može biti zaglavlje. Artikli koji već postoje preskaču se.</p>
-          <textarea className="textarea" rows={10} autoFocus placeholder={"Rukavice kožne\tpar\t120\t40\tZaštita\nŽica za varenje 1,0\tkg\t60\t20\tVarenje"} value={uvoz.tekst} onChange={(e) => setUvoz({ tekst: e.target.value })} />
+          <p style={{ fontSize: 13, color: "var(--ink-soft)", marginTop: 0 }}>U Excelu označi stupce <strong>Naziv, Jedinica, Početno stanje, Minimum, Skupina, Veličina</strong> (redom; nakon jedinice sve po želji; svaka veličina ima svoj redak s istim nazivom), kopiraj ih i zalijepi ovdje. Prvi redak može biti zaglavlje. Artikli koji već postoje preskaču se.</p>
+          <textarea className="textarea" rows={10} autoFocus placeholder={"Rukavice kožne\tpar\t60\t20\tZaštita\t9\nRukavice kožne\tpar\t60\t20\tZaštita\t10\nŽica za varenje 1,0\tkg\t60\t20\tVarenje"} value={uvoz.tekst} onChange={(e) => setUvoz({ tekst: e.target.value })} />
           {uvoz.tekst.trim() && (
             <div style={{ fontSize: 12.5, marginTop: 8 }}>
               <strong>{razradiUvoz.redovi.length}</strong> redaka spremno za uvoz{razradiUvoz.greske.length > 0 && <span style={{ color: "var(--rust)" }}>, {razradiUvoz.greske.length} s greškom: {razradiUvoz.greske.slice(0, 5).map((g) => `red ${g.red} (${g.razlog})`).join("; ")}</span>}
@@ -7991,8 +8038,11 @@ function PotrosnjaPoRadnikuTab({ db, showToast, refetchKljuc, mozeStorno }) {
     finally { setUcitava(false); }
   };
   useEffect(() => { ucitaj(godina); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [godina]);
-  const artikliUPregledu = [...new Map([...(db.potrosniMaterijal || []).map((a) => [a.id, a.naziv]), ...redovi.map((r) => [r.artiklId, r.artikl])]).entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1]), "hr"));
-  const m = matricaPotrosnje(redovi, godina, artiklId);
+  const artikliUPregledu = [...new Map([...(db.potrosniMaterijal || []).map((a) => [a.id, a.naziv]), ...redovi.map((r) => [r.artiklId, r.artikl])]).entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1]), "hr", { numeric: true }));
+  // "Sve veličine" istog artikla kao jedan izbor (vrijednost "v|<naziv>").
+  const grupeVelicina = plocicePotrosnog(db.potrosniMaterijal || []).filter((p) => p.velicine && p.artikli.length > 1);
+  const odabraniArtikli = artiklId.startsWith("v|") ? (grupeVelicina.find((p) => p.kljuc === artiklId)?.artikli || []).map((a) => a.id) : artiklId;
+  const m = matricaPotrosnje(redovi, godina, odabraniArtikli);
   const godine = [0, 1, 2, 3].map((i) => new Date().getFullYear() - i);
   const ime = (r) => r.zaposlenik;
   const prikaz = (v) => (v ? (artiklId ? fmtKol(v) : String(v)) : "");
@@ -8025,6 +8075,7 @@ function PotrosnjaPoRadnikuTab({ db, showToast, refetchKljuc, mozeStorno }) {
           <label className="label">Artikl</label>
           <select className="select" aria-label="Artikl" value={artiklId} onChange={(e) => setArtiklId(e.target.value)}>
             <option value="">Svi artikli (broj uzimanja)</option>
+            {grupeVelicina.map((p) => <option key={p.kljuc} value={p.kljuc}>{p.naziv} (sve veličine)</option>)}
             {artikliUPregledu.map(([id, naziv]) => <option key={id} value={id}>{naziv}</option>)}
           </select>
         </div>

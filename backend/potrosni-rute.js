@@ -126,7 +126,7 @@ function registrirajPotrosneRute(app, d) {
     if (!Array.isArray(artikli)) return res.status(503).json({ error: "Potrošni materijal još nije pripremljen." });
     res.json({
       ime: z.ime, prezime: z.prezime,
-      artikli: artikli.filter((a) => a.aktivan !== false).map((a) => ({ id: a.id, naziv: a.naziv, jm: a.jm, skupina: a.skupina || "" })).sort((a, b) => String(a.skupina).localeCompare(String(b.skupina), "hr") || a.naziv.localeCompare(b.naziv, "hr")),
+      artikli: artikli.filter((a) => a.aktivan !== false).map((a) => ({ id: a.id, naziv: a.naziv, jm: a.jm, skupina: a.skupina || "", osnovno: a.osnovno || "", velicina: a.velicina || "" })).sort((a, b) => String(a.skupina).localeCompare(String(b.skupina), "hr") || a.naziv.localeCompare(b.naziv, "hr")),
     });
   }));
   app.post("/api/kiosk/potrosni/uzmi", obradi(async (req, res) => {

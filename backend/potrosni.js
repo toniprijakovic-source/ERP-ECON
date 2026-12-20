@@ -1,5 +1,7 @@
 // Potrošni materijal (rukavice, brusne ploče, žica…): čista logika bez baze — testira se u test/potrosni-logika.test.js.
-// Artikl: { id, naziv, jm, skupina, stanje, minZaliha, aktivan, naruciti, upozorenjeDatum, narucenoDatum, napomena }.
+// Artikl s veličinama (rukavice 8/9/10, svrdla, granulacije) = jedan zapis PO VELIČINI, sa svojim stanjem i minimumom: osnovno = "Rukavica kožna",
+// velicina = "10", naziv = "Rukavica kožna – 10" (slaže ga poslužitelj). Kiosk ih po polju osnovno skuplja u jednu pločicu. Bez veličina su oba polja prazna.
+// Artikl: { id, naziv, osnovno, velicina, jm, skupina, stanje, minZaliha, aktivan, naruciti, upozorenjeDatum, narucenoDatum, napomena }.
 // Stanje se mijenja ISKLJUČIVO preko poslužiteljskih ruta (kiosk uzimanje, zaprimanje, korekcija, storno) koje ovdje zovu funkcije u
 // transakciji nad zaključanim popisom — zato zastarjeli preglednik ili tablet ne mogu prepisati stanje (vidi SAMO_CILJANO u server.js).
 // Upozorenje za naručivanje: čim stanje padne na ili ispod minimuma (minZaliha > 0) artikl dobije naruciti = true (jednom, dok se ne zaprimi).
@@ -81,13 +83,18 @@ function primijeniStorno(artikli, artiklId, kolicina, danas) {
 
 // Novi ili izmijenjeni artikl (bez stanja za postojeći — stanje se mijenja samo zaprimanjem/korekcijom). Naziv je jedinstven (bez obzira na velika/mala slova).
 function upisiArtikl(artikli, ulaz, danas) {
-  const naziv = tekst(ulaz?.naziv, 80);
-  if (!naziv) return { greska: "Naziv je obavezan." };
+  const upisano = tekst(ulaz?.naziv, 80);
+  if (!upisano) return { greska: "Naziv je obavezan." };
+  // Stari prozor aplikacije ne zna za veličinu i šalje puni naziv: ako ga nije mijenjao, veličina ostaje kakva je.
+  const prije = ulaz.id && ulaz.velicina === undefined ? artikli.find((x) => x.id === ulaz.id && x.velicina && x.naziv === upisano) : null;
+  const velicina = prije ? prije.velicina : tekst(ulaz.velicina, 20);
+  const osnovno = prije ? prije.osnovno : velicina ? upisano : "";
+  const naziv = velicina ? `${osnovno} – ${velicina}` : upisano;
   const min = ulaz.minZaliha === "" || ulaz.minZaliha == null ? 0 : Number(ulaz.minZaliha);
   if (!Number.isFinite(min) || min < 0 || min > 1000000) return { greska: "Minimum mora biti broj, 0 ili veći." };
   const duplikat = artikli.find((x) => x.naziv.toLowerCase() === naziv.toLowerCase() && x.id !== ulaz.id);
   if (duplikat) return { greska: `Artikl „${duplikat.naziv}” već postoji.` };
-  const polja = { naziv, jm: tekst(ulaz.jm, 12) || "kom", skupina: tekst(ulaz.skupina, 40), minZaliha: zaokruzi(min), aktivan: ulaz.aktivan !== false, napomena: tekst(ulaz.napomena, 200) };
+  const polja = { naziv, osnovno, velicina, jm: tekst(ulaz.jm, 12) || "kom", skupina: tekst(ulaz.skupina, 40), minZaliha: zaokruzi(min), aktivan: ulaz.aktivan !== false, napomena: tekst(ulaz.napomena, 200) };
   if (ulaz.id) {
     const a = artikli.find((x) => x.id === ulaz.id);
     if (!a) return { greska: "Artikl ne postoji." };
@@ -108,7 +115,7 @@ function uvezi(artikli, redovi, danas) {
   const dodano = [];
   const preskoceno = [];
   redovi.forEach((r, i) => {
-    const o = upisiArtikl(rezultat, { naziv: r?.naziv, jm: r?.jm, skupina: r?.skupina, stanje: r?.stanje, minZaliha: r?.minZaliha }, danas);
+    const o = upisiArtikl(rezultat, { naziv: r?.naziv, velicina: r?.velicina, jm: r?.jm, skupina: r?.skupina, stanje: r?.stanje, minZaliha: r?.minZaliha }, danas);
     if (o.greska) { preskoceno.push({ red: i + 1, naziv: tekst(r?.naziv, 80), razlog: o.greska }); return; }
     rezultat = o.artikli;
     dodano.push(o.artikl);
