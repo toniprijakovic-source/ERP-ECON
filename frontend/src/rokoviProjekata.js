@@ -33,7 +33,7 @@ export function kasneProjekti(projekti, danas) {
 
 // Isporuke kupcu po projektu: otpremnice kupcu (ne kooperantu) i CMR-ovi. Izvan CMR-a primatelj je kupac projekta
 // (CMR prema kooperantu se ne broji). Vraća Map(projektId → { broj, zadnja }).
-function isporukePoProjektu(projekti, otpremnice, cmr) {
+export function isporukePoProjektu(projekti, otpremnice, cmr) {
   const kupacPoProjektu = new Map((projekti || []).map((p) => [p.id, p.kupacId]));
   const m = new Map();
   const dodaj = (projektId, datum) => {

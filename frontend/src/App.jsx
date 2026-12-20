@@ -21,6 +21,7 @@ import { praznikaZaDodati, praznikaIzvanZakona, imaPraznikeGodine } from "./praz
 import { STATUSI_PROJEKTA, projektDovrsen, projektAktivan, projektPrimaDokumente, prijelazStatusa } from "./statusProjekta";
 import { RAZLOZI_POMAKA_ROKA, analizaRokova, kasneProjekti, zapisPromjeneRoka, dodajPromjenuRoka } from "./rokoviProjekata";
 import { stvarniKapacitetStrojeva, osnovniSatiStroja, rasporediOdradjeno, datumBezTermina, imaFaze, dijeloviFaza, trebaNalogeIzFaza, naloziIzFaza, naloziPriKrajuSati, DANA_ZA_KAPACITET, STATUSI_ZA_NALOGE as STATUSI_ZA_NALOGE_PLANA } from "./planDorade";
+import { izracunajKpi, mjeseciZaPrikaz, ocjena, procitajCilj, POKAZATELJI, CILJEVI_ZADANO } from "./kpi";
 import { direktorskiPregled, PRAGOVI as PRAGOVI_PREGLEDA, OPIS_SEMAFORA as OPIS_SEMAFORA_PREGLEDA } from "./direktorskiPregled";
 import { stavkeIzRezervacija, pregledZaIzdavanje, ukloniRezervacije, rasporediSPrvim } from "./izdavanjeRezervirano";
 import { ODREDISTE_SKLADISTE, odredisteStavke, postaviOdrediste, prepoznajProjekt, odredisteIzUpita, stavkeBezOdredista, jedinicnaCijena, izdatniceZaprimanja, troskoviRucnihStavki, namjenskoRaspolozivo, planProgramaMaterijala, finalizacijaPrograma, RAZLOZI_SMANJENJA, zapisKorekcije, jeKomadnaStavka, narucenoStavke, primljenoStavke, preostaloStavke, imaZaprimanja, raspodjelaIsporuke, statusNakonZaprimanja, uzmiIzLotova, udioNaProjektu } from "./namjenskiMaterijal";
@@ -3894,9 +3895,9 @@ const BROJ_VELIKIH_PROJEKATA = 10;
 
 function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozicija }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "direktor");
-  // Zarada po projektima nije kartica pozicije: vide je samo direktor i glavni administrator (i poslužitelj to provjerava).
+  // KPI i Zarada po projektima nisu kartice pozicije: vide ih samo direktor i glavni administrator (i poslužitelj to provjerava).
   const vidiZaradu = NADZOR_POZICIJE.includes(mojaPozicija?.id);
-  const tabovi = vidiZaradu ? [...dozvKartice, { key: "zarada", naziv: "Zarada po projektima" }] : dozvKartice;
+  const tabovi = vidiZaradu ? [...dozvKartice, { key: "kpi", naziv: "KPI" }, { key: "zarada", naziv: "Zarada po projektima" }] : dozvKartice;
   const [tab, setTab] = useState(tabovi[0]?.key || "pregled");
   useKarticaIzIzbornika("direktor", tab, setTab, tabovi);
   useEffect(() => { if (tabovi.length && !tabovi.some((k) => k.key === tab)) setTab(tabovi[0].key); }, [tabovi, tab]);
@@ -3942,7 +3943,7 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
   return (
     <div>
       <PageHeader title="Pregled poslovanja" icon={Gauge}
-        subtitle={tab === "zarada" ? "Fakturirano iz izlaznih računa u Konplastu i zarada po projektu — vide samo direktor i glavni administrator" : tab === "server" ? "Kiosk zasloni i server ECON-R550: most, sigurnosne kopije, probna obnova i mape projekata" : `Najveći aktivni projekti i iznimke koje traže pažnju — stanje na dan ${fmtDate(danas)}`}
+        subtitle={tab === "kpi" ? "Mjesečni pokazatelji poslovanja i ciljevi — vide samo direktor i glavni administrator" : tab === "zarada" ? "Fakturirano iz izlaznih računa u Konplastu i zarada po projektu — vide samo direktor i glavni administrator" : tab === "server" ? "Kiosk zasloni i server ECON-R550: most, sigurnosne kopije, probna obnova i mape projekata" : `Najveći aktivni projekti i iznimke koje traže pažnju — stanje na dan ${fmtDate(danas)}`}
         action={tab === "pregled" ? <Btn icon={FileText} onClick={izradiPdf} disabled={izrada}>{izrada ? "Izrada…" : "Ispis / PDF"}</Btn> : undefined} />
       {tabovi.length === 0 && <EmptyState text="Nemate pristup ni jednoj kartici ovog modula." />}
       {tabovi.length > 1 && (
@@ -3954,6 +3955,7 @@ function DirektorskiPregledPage({ db, otvoriProjekt, mojId, showToast, mojaPozic
         <KioskStatusPanel db={db} showToast={showToast} mozeUredi={dozvolaZaKarticu(mojaPozicija, "direktor", "server").izmjene} />
         <StanjeServeraTab db={db} showToast={showToast} mozeMijenjati={dozvolaZaKarticu(mojaPozicija, "direktor", "server").izmjene} />
       </>}
+      {tab === "kpi" && vidiZaradu && <KpiTab db={db} otvoriProjekt={otvoriProjekt} showToast={showToast} />}
       {tab === "zarada" && vidiZaradu && <ZaradaPoProjektimaTab db={db} otvoriProjekt={otvoriProjekt} showToast={showToast} />}
       {tab === "pregled" && dozvKartice.some((k) => k.key === "pregled") && (<>
 
@@ -22776,6 +22778,182 @@ function AvansObracunaModal({ pocetno, obracun, onClose, onSpremi, sprema, showT
       </Field>
       <Field label="Napomena na računu (neobavezno)"><textarea className="textarea" rows={2} maxLength={600} value={v.napomena || ""} onChange={(e) => postavi({ napomena: e.target.value })} /></Field>
     </Modal>
+  );
+}
+
+// ---------- KPI (Pregled poslovanja → KPI; kpi.js, backend/kpi.js) — SAMO direktor i glavni administrator ----------
+const KPI_BOJA = { zeleno: "var(--green)", zuto: "var(--warning)", crveno: "var(--rust)" };
+const KPI_STANJE = { zeleno: ["success", "Cilj postignut"], zuto: ["warning", "Blizu cilja"], crveno: ["danger", "Izvan cilja"] };
+const fmtKpi = (p, v) => (v == null ? "—" : p.jedinica === "€" ? fmtCur(v) : `${(p.jedinica === "" ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString("hr-HR")}${p.jedinica ? ` ${p.jedinica}` : ""}`);
+const danaTekst = (n) => `${Math.abs(n)} ${Math.abs(n) % 10 === 1 && Math.abs(n) % 100 !== 11 ? "dan" : "dana"}`;
+const projekataTekst = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? "projekt" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "projekta" : "projekata"}`;
+
+// Udio prekovremenih sati radione u mjesecu, iz istog obračuna kao Obračun plaća (prekovremeni zamijenjeni za godišnji se i dalje broje).
+function prekovremeniRadione(db, mjesec) {
+  const zapisi = (db.evidencijaRada || []).filter((e) => String(e.vrijemeDolaska || "").slice(0, 7) === mjesec);
+  if (!zapisi.length || !db.postavkePlaca) return null;
+  const imaZapis = new Set(zapisi.map((e) => e.zaposlenikId));
+  let redovni = 0, prekovremeni = 0, osoba = 0;
+  (db.zaposlenici || []).filter((z) => imaZapis.has(z.id) && grupaEvidencije(z, db.pozicijeZaposlenika) === "radiona").forEach((z) => {
+    const r = obracunMjeseca(z, mjesec, db);
+    if (!r?.brojDana) return;
+    osoba += 1;
+    redovni += Number(r.redovni) || 0;
+    prekovremeni += (Number(r.prekovremeniStvarno) || 0) + (Number(r.goZamjenaSati) || 0);
+  });
+  return osoba ? { redovni, prekovremeni, osoba } : null;
+}
+
+// Što stoji iza brojke: kratko, ispod vrijednosti.
+const kpiPodnaslov = (p, d) => {
+  if (!d) return "";
+  const bez = d.stavke.filter((s) => s.uRedu === null).length;
+  const dodatak = bez ? ` · ${bez} nije uračunato` : "";
+  switch (p.key) {
+    case "rokovi": return d.cjelina ? `${d.dio} od ${d.cjelina}${d.uPrvomRoku !== d.dio ? ` · prema prvom roku ${d.uPrvomRoku}` : ""}${dodatak}` : `nema isporučenih projekata${dodatak}`;
+    case "sati": return d.cjelina ? `${fmtSati0(d.dio)} h od planiranih ${fmtSati0(d.cjelina)} h${dodatak}` : `nema usporedivih projekata${dodatak}`;
+    case "prekovremeni": return d.cjelina ? `${fmtSati0(d.dio)} h od ${fmtSati0(d.cjelina)} h · ${d.osoba} radnika` : "nema evidencije rada";
+    case "reklamacije": return "";
+    case "ponude": return d.cjelina ? `${d.dio} od ${d.cjelina} odlučenih u 3 mjeseca` : "nema odlučenih ponuda";
+    case "fakturirano": return d.dio ? izlazniRacuniTekst(d.dio) : "nema računa";
+    case "marza": return d.cjelina ? `${fmtCur(d.dio)} na ${projekataTekst(d.projekata)}${dodatak}` : `nema projekata s potpunim troškovima${dodatak}`;
+    case "kupaonice": return d.cjelina ? `${fmtSati0(d.dio)} h na ${d.cjelina} kupaonica${dodatak}` : `nema završenih kupaonica${dodatak}`;
+    default: return "";
+  }
+};
+// Redak popisa iza brojke: [desni stupac, opis ispod naziva].
+const kpiStavka = (p, s) => {
+  switch (p.key) {
+    case "rokovi": return [s.uRedu ? (s.dana < 0 ? `${danaTekst(s.dana)} ranije` : "na dan roka") : `kasni ${danaTekst(s.dana)}`, s.pomaknut ? `rok je pomaknut; prema prvom roku ${s.danaPrvi <= 0 ? "u roku" : `kasni ${danaTekst(s.danaPrvi)}`}` : ""];
+    case "sati": return [`${Math.round(s.posto)} %`, `${fmtSati(s.sati)} h od planiranih ${fmtSati(s.plan)} h`];
+    case "reklamacije": return [s.stanje, s.opis];
+    case "ponude": return [s.stanje, fmtDate(s.datum)];
+    case "fakturirano": return [fmtCur(s.iznos), izlazniRacuniTekst(s.racuna)];
+    case "marza": return [`${fmtPostoZarade(s.marza)} · ${fmtCur(s.zarada)}`, `fakturirano ${fmtCur(s.fakturirano)}`];
+    case "kupaonice": return [`${fmtSati(s.poKupaonici)} h`, `${fmtSati(s.sati)} h na ${s.kupaonica} kupaonica${s.planPoKupaonici ? ` · plan ${fmtSati(s.planPoKupaonici)} h po kupaonici` : ""}`];
+    default: return ["", ""];
+  }
+};
+
+function KpiTab({ db, otvoriProjekt, showToast }) {
+  const tekuci = todayISO().slice(0, 7);
+  const [mjesec, setMjesec] = useState(tekuci);
+  const [otvoren, setOtvoren] = useState(null); // ključ pokazatelja čiji je popis otvoren
+  const [unosCiljeva, setUnosCiljeva] = useState(null); // { key: tekst } dok se uređuju
+  const [radi, setRadi] = useState(false);
+  const [podaci, setPodaci] = useState(null);
+  const [greska, setGreska] = useState("");
+  const izlazni = useIzlazniRacuni(true);
+  const ucitaj = async () => {
+    try { setPodaci(await potrosniApi("GET", "/api/kpi")); setGreska(""); } catch (e) { setGreska(e.message || "KPI podaci nisu učitani."); }
+  };
+  useEffect(() => { ucitaj(); }, []);
+  const mjeseci = useMemo(() => mjeseciZaPrikaz(tekuci, 12), [tekuci]);
+  const kpi = useMemo(() => {
+    if (!podaci || (!izlazni.podaci && !izlazni.greska)) return null; // bez računa bi i sati i kupaonice bili krivi (stari projekti se prepoznaju po računu)
+    return izracunajKpi({
+      projekti: db.projekti, radniNalozi: db.radniNalozi, otpremnice: db.otpremnice, cmr: db.cmr, ponude: db.ponude, sati: podaci.sati, nesukladnosti: podaci.nesukladnosti,
+      racuni: izlazni.podaci?.racuni || null, prekovremeni: (m) => prekovremeniRadione(db, m),
+      // Materijal je upisan ako ima primke ili izdatnice, ovjeren ulazni račun ili ručnu stavku narudžbenice (zadnja dva su u vanjskim troškovima).
+      zarada: izlazni.podaci ? zaradaPoProjektima(db, izlazni.podaci).redovi.map((r) => ({ ...r, materijalUpisan: r.materijal > 0 || (db.troskoviRacuna || []).some((t) => t.projektId === r.projekt.id) || troskoviRucnihStavki(db.narudzbenice, r.projekt.id, (n) => naruceneCijeneNarudzbenice(n, db)).length > 0 })) : null,
+    }, mjeseci);
+  }, [db, podaci, izlazni.podaci, izlazni.greska, mjeseci]);
+  if (greska && !podaci) return <p style={{ color: "var(--rust)" }}>{greska}</p>;
+  if (!kpi) return <EmptyState text="Učitavanje pokazatelja…" />;
+  const ciljevi = { ...CILJEVI_ZADANO, ...(podaci.ciljevi || {}) };
+  const uTijeku = mjesec === tekuci;
+  // Fakturirani iznos tekućeg mjeseca raste do kraja mjeseca, pa se ispod cilja još ne ocjenjuje.
+  const ocjenaZa = (p, m) => { const o = ocjena(p, kpi[p.key][m]?.vrijednost, ciljevi[p.key]); return p.key === "fakturirano" && m === tekuci && o !== "zeleno" ? null : o; };
+  const i = mjeseci.indexOf(mjesec);
+  const spremiCiljeve = async () => {
+    const novi = {};
+    for (const p of POKAZATELJI) {
+      if (!String(unosCiljeva[p.key] ?? "").trim() && ciljevi[p.key] == null) continue; // još neupisan cilj smije ostati prazan
+      const v = procitajCilj(unosCiljeva[p.key], p.jedinica);
+      if (v == null) { showToast(`Cilj za „${p.naziv}” upišite kao broj, npr. ${p.jedinica === "€" ? "100.000" : "4,5"}.`); return; }
+      novi[p.key] = v;
+    }
+    setRadi(true);
+    try { await potrosniApi("PUT", "/api/kpi/ciljevi", { ciljevi: novi }); await ucitaj(); setUnosCiljeva(null); showToast("Ciljevi su spremljeni."); }
+    catch (e) { showToast(e.message); } finally { setRadi(false); }
+  };
+  const trenutni = POKAZATELJI.find((p) => p.key === otvoren);
+  const otvoreni = trenutni && kpi[trenutni.key][mjesec];
+  const stavke = otvoreni ? [...otvoreni.stavke].sort((a, b) => (a.uRedu === null) - (b.uRedu === null)) : [];
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+        <Btn size="sm" icon={ChevronLeft} disabled={i <= 0} onClick={() => setMjesec(mjeseci[i - 1])} aria-label="Prethodni mjesec" />
+        <select className="select" style={{ width: "auto", minWidth: 170 }} value={mjesec} onChange={(e) => setMjesec(e.target.value)} aria-label="Mjesec">
+          {[...mjeseci].reverse().map((m) => <option key={m} value={m}>{nazivMjeseca(m)}{m === tekuci ? " (u tijeku)" : ""}</option>)}
+        </select>
+        <Btn size="sm" icon={ChevronRight} disabled={i >= mjeseci.length - 1} onClick={() => setMjesec(mjeseci[i + 1])} aria-label="Sljedeći mjesec" />
+        <Btn size="sm" icon={Pencil} style={{ marginLeft: "auto" }} onClick={() => setUnosCiljeva(Object.fromEntries(POKAZATELJI.map((p) => [p.key, ciljevi[p.key] == null ? "" : Number(ciljevi[p.key]).toLocaleString("hr-HR")])))}>Ciljevi</Btn>
+      </div>
+      {izlazni.greska && <p style={{ color: "var(--rust)", fontSize: 12.5 }}>{izlazni.greska} Fakturirano i marža nisu izračunati, a u satima mogu biti i stariji projekti.</p>}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 12, marginBottom: 16 }}>
+        {POKAZATELJI.map((p) => {
+          const d = kpi[p.key][mjesec];
+          const o = ocjenaZa(p, mjesec);
+          const niz = mjeseci.slice(0, i + 1).slice(-6).map((m) => ({ m, v: kpi[p.key][m]?.vrijednost ?? null, o: ocjenaZa(p, m) }));
+          const cilj = ciljevi[p.key];
+          const najvise = Math.max(...niz.map((x) => x.v || 0), Number(cilj) || 0, 0.0001);
+          const [ton, tekst] = KPI_STANJE[o] || ["muted", d?.vrijednost == null ? "Nema podatka" : cilj == null ? "Bez cilja" : "Mjesec u tijeku"];
+          return (
+            <button key={p.key} type="button" className="kpi-card" aria-expanded={otvoren === p.key} title={p.opis} onClick={() => setOtvoren(otvoren === p.key ? null : p.key)}
+              style={{ textAlign: "left", font: "inherit", color: "inherit", cursor: "pointer", display: "flex", flexDirection: "column", gap: 4, outline: otvoren === p.key ? "2px solid var(--accent)" : undefined }}>
+              <span style={{ display: "flex", alignItems: "flex-start", gap: 8, width: "100%" }}><span className="kpi-label" style={{ flex: 1 }}>{p.naziv}</span><span className={`badge badge-${ton}`}>{tekst}</span></span>
+              <span className="kpi-num" style={o ? { color: KPI_BOJA[o] } : undefined}>{fmtKpi(p, d?.vrijednost)}</span>
+              <span style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>{cilj == null ? "cilj nije upisan" : `cilj ${p.smjer === "min" ? "najmanje " : Number(cilj) === 0 ? "" : "najviše "}${fmtKpi(p, Number(cilj))}`}</span>
+              <span style={{ fontSize: 11.5, color: "var(--ink-faint)", minHeight: 30 }}>{kpiPodnaslov(p, d)}</span>
+              <span style={{ display: "flex", alignItems: "flex-end", gap: 6, width: "100%", marginTop: "auto" }}>
+                {niz.map((x) => (
+                  <span key={x.m} title={`${nazivMjeseca(x.m)}: ${fmtKpi(p, x.v)}`} style={{ flex: "0 1 34px", textAlign: "center", fontSize: 10, color: x.m === mjesec ? "var(--ink)" : "var(--ink-faint)" }}>
+                    <span style={{ display: "flex", alignItems: "flex-end", height: 34 }}><span style={{ display: "block", width: "100%", height: x.v == null ? 1 : Math.max(2, Math.round((Math.max(0, x.v) / najvise) * 34)), background: x.v == null ? "var(--line)" : KPI_BOJA[x.o] || "var(--steel)", opacity: x.m === mjesec ? 1 : 0.5, borderRadius: 2 }} /></span>
+                    {Number(x.m.slice(5, 7))}.
+                  </span>
+                ))}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {trenutni && (
+        <div className="card" style={{ padding: 14, marginBottom: 16 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <h3 className="f-display" style={{ fontSize: 14.5, fontWeight: 600, flex: 1 }}>{trenutni.naziv} — {nazivMjeseca(mjesec)}</h3>
+            <Btn size="sm" icon={X} onClick={() => setOtvoren(null)} aria-label="Zatvori popis" />
+          </div>
+          <p style={{ fontSize: 12, color: "var(--ink-soft)", margin: "4px 0 10px" }}>{trenutni.opis}</p>
+          {stavke.length === 0 ? <EmptyState text={trenutni.key === "prekovremeni" ? "Sati po radniku su u modulu Zaposlenici → Obračun plaća." : "Nema stavki u ovom mjesecu."} /> : stavke.map((s, k) => {
+            const [desno, ispod] = s.uRedu === null ? ["nije uračunato", s.razlog] : kpiStavka(trenutni, s);
+            const projekt = s.projektId && db.projekti.some((x) => x.id === s.projektId);
+            const ocijenjen = ["rokovi", "sati"].includes(trenutni.key) && s.uRedu !== null;
+            return (
+              <div key={k} style={{ display: "flex", gap: 10, alignItems: "center", borderTop: "1px solid var(--line)", padding: "7px 4px", fontSize: 12.5, color: s.uRedu === null ? "var(--ink-faint)" : undefined }}>
+                <div style={{ flex: 1, minWidth: 0 }}>{s.naziv}{ispod && <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>{ispod}</div>}</div>
+                <span className="f-mono" style={{ textAlign: "right", color: ocijenjen ? (s.uRedu ? "var(--green)" : "var(--rust)") : undefined }}>{desno}</span>
+                {projekt && <Btn size="sm" variant="ghost" icon={Eye} onClick={() => otvoriProjekt(s.projektId)}>Projekt</Btn>}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <p style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>Kliknite pokazatelj za popis iza brojke. Mjerenje počinje 1.10.2026., kad su sati po nalozima počeli ići u ERP{uTijeku ? "; tekući mjesec se mijenja do kraja mjeseca" : ""}.</p>
+
+      {unosCiljeva && (
+        <Modal title="Ciljevi" maxSirina={520} onClose={() => setUnosCiljeva(null)} footer={<><Btn onClick={() => setUnosCiljeva(null)}>Odustani</Btn><Btn variant="primary" icon={Save} disabled={radi} onClick={spremiCiljeve}>Spremi</Btn></>}>
+          {POKAZATELJI.map((p) => (
+            <label key={p.key} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, fontSize: 13 }}>
+              <span style={{ flex: 1 }}>{p.naziv}<span style={{ display: "block", fontSize: 11.5, color: "var(--ink-faint)" }}>{p.smjer === "min" ? "najmanje" : "najviše"}</span></span>
+              <input className="input f-mono" style={{ width: 120, textAlign: "right" }} inputMode="decimal" value={unosCiljeva[p.key]} onChange={(e) => setUnosCiljeva({ ...unosCiljeva, [p.key]: e.target.value })} />
+              <span style={{ width: 24 }}>{p.jedinica || "kom"}</span>
+            </label>
+          ))}
+        </Modal>
+      )}
+    </div>
   );
 }
 

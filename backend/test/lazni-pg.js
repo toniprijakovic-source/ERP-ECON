@@ -336,6 +336,10 @@ async function query(sql, params = []) {
   if (/FROM konplast_primke ORDER BY izmijenjeno/.test(s)) return odgovor([...kpPrimke].sort((a, b) => a.izmijenjeno.localeCompare(b.izmijenjeno)).map(klon));
   if (/^\s*SELECT izvor_kljuc, status FROM ulazni_racuni WHERE izvor_kljuc = ANY\(\$1\)/.test(s)) return odgovor(urRacuni.filter((x) => (params[0] || []).includes(x.izvor_kljuc)).map((x) => ({ izvor_kljuc: x.izvor_kljuc, status: x.status })));
   if (/^\s*SELECT vrijednost FROM ulazni_racuni_postavke WHERE kljuc = 'uvozOd'/.test(s)) return odgovor(urPostavke.has("uvozOd") ? [{ vrijednost: klon(urPostavke.get("uvozOd")) }] : []);
+  // Tablica kpi_postavke i reklamacije kupaca za KPI (kpi.js).
+  if (/^\s*INSERT INTO kpi_postavke/.test(s)) { store.__kpiCiljevi = { ...(store.__kpiCiljevi || {}), ...JSON.parse(params[0]) }; return odgovor([{}]); }
+  if (/FROM kpi_postavke WHERE kljuc = 'ciljevi'/.test(s)) return odgovor(store.__kpiCiljevi ? [{ vrijednost: klon(store.__kpiCiljevi) }] : []);
+  if (/podaci->>'projektId' AS projekt_id[^]*FROM nesukladnosti/.test(s)) return odgovor(nsZapisi.filter((x) => x.podaci?.izvor === "reklamacija kupca").map((x) => ({ godina: x.godina, broj: x.broj, status: x.status, datum: x.podaci.datum, izvor: x.podaci.izvor, projekt_id: x.podaci.projektId, opis: x.podaci.opis })));
   // Tablice izlazni_racuni i izlazni_racuni_postavke (izlazni-racuni.js).
   if (/^\s*INSERT INTO izlazni_racuni_postavke/.test(s)) { irPostavke.set(params[0], JSON.parse(params[1])); return odgovor([{}]); }
   if (/FROM izlazni_racuni_postavke/.test(s)) return odgovor([...irPostavke.entries()].map(([kljuc, v]) => ({ kljuc, vrijednost: klon(v) })));
