@@ -19,7 +19,7 @@ const MAPA_ZADANO = "C:\\Users\\Econ\\Desktop\\ERP _ECON\\ERP-Backupovi-Sef";
 const CUVANJE_DANA = { Satne: 30, Dnevne: 365 }; // Mjesecne se ne brišu
 const UPOZORENJE_STARE_KOPIJE_H = 3;
 const TABLICE = ["korekcije_bodova", "aktivnost_dan", "login_log", "potrosni_dnevnik", "montaza_pozicije", "nesukladnosti", "nesukladnosti_postavke", "most_dogadaji", "obracun_projekta", "obracun_prilozi", "kupaonice_datoteke", "izvoz_racuni", "kupaonice_dijelovi", "pracenje_zapisi", "pracenje_kvacice", "pracenje_postavke",
-  "pracenje_datoteke", "razduzenja", "ulazni_racuni", "ulazni_racuni_troskovi", "ulazni_racuni_postavke", "izlazni_racuni", "izlazni_racuni_postavke", "konplast_primke", "kpi_postavke", "bankovni_izvodi", "bankovni_izvodi_postavke"]; // fiksni popis — nikad se ne uzima iz vanjskog unosa
+  "pracenje_datoteke", "razduzenja", "ulazni_racuni", "ulazni_racuni_troskovi", "ulazni_racuni_postavke", "izlazni_racuni", "izlazni_racuni_postavke", "konplast_primke", "kpi_postavke", "bankovni_izvodi", "bankovni_izvodi_postavke", "knjige_izvori", "racuni_postavke"]; // fiksni popis — nikad se ne uzima iz vanjskog unosa
 // Stupci koji se NE kopiraju (velike PDF datoteke): ovjereni ulazni račun s pečatom i raspodjelom spremljen je na Z: (Fakture\Ovjereni računi),
 // a original je u Konplastu — u kopiji ostaju podaci računa i ovjere (tko, kada, raspodjela). Bez ovoga bi satna kopija narasla ~10 puta.
 const BEZ_STUPACA = { ulazni_racuni: ["pdf", "ovjera_pecat", "ovjera_raspodjela"] };

@@ -13,6 +13,7 @@ import { napraviPdfPonudeLasera, PRIJEVODI_PONUDE_LASERA } from "./pdfPonudeLase
 import { statistikaIsporuka, statistikaGodine, tezinaOtpremnice as tezinaOtpremniceLogika, tezinaStavkeOtpremnice, isporucenoPoStavkama } from "./statistikaIsporuka";
 import { satiPoRadnicimaIOperacijama, projektiSaSatima } from "./satiPoProjektu";
 import { sazetakRacuna, oznakaStavke, brojDatoteka } from "./bankovniIzvodi";
+import { NaplataRacunaTab, UlazniRacuniKnjigaTab } from "./RacuniKartice";
 import { provjeriPodjelu, napraviPodjelu, atestIsteSarze } from "./podjelaMaticnog";
 import { trosakKooperanataPoProjektima } from "./kooperantiTrosak";
 import { razlikaProgramaRezanja } from "./programiRezanjaPatch";
@@ -26116,7 +26117,17 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
     potrosniApi("GET", "/api/izvodi/smijem").then((r) => { if (ziv) setVidiBanku(!!r?.smije); }).catch(() => {});
     return () => { ziv = false; };
   }, [modul]);
-  const tabovi = [...dozvKartice, ...(vidiRazduzenje ? [{ key: "razduzenje", naziv: "Razduženje materijala" }] : []), ...(vidiBanku ? [{ key: "banka", naziv: "Banka" }] : [])];
+  // Računi naplata i Računi ulazni (specifikacija faktura, knjiga ulaznih, izvodi): popis pristupa kao Banka — poslužitelj kaže smije li.
+  const [vidiRacune, setVidiRacune] = useState(false);
+  useEffect(() => {
+    if (modul !== "fakturiranje") return undefined;
+    let ziv = true;
+    potrosniApi("GET", "/api/racuni/smijem").then((r) => { if (ziv) setVidiRacune(!!r?.smije); }).catch(() => {});
+    return () => { ziv = false; };
+  }, [modul]);
+  const tabovi = [...dozvKartice, ...(vidiRazduzenje ? [{ key: "razduzenje", naziv: "Razduženje materijala" }] : []),
+    ...(vidiRacune ? [{ key: "racuninaplata", naziv: "Računi naplata" }, { key: "racuniulazni", naziv: "Računi ulazni" }] : []),
+    ...(vidiBanku ? [{ key: "banka", naziv: "Banka" }] : [])];
   const [tab, setTab] = useState(tabovi[0]?.key || "");
   useKarticaIzIzbornika(modul, tab, setTab, tabovi);
   useEffect(() => { if (!tabovi.some((k) => k.key === tab)) setTab(tabovi[0]?.key || ""); }, [tabovi, tab]);
@@ -26178,6 +26189,8 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
       {tab === "fakturirano" && <FakturiranoPoMjesecimaTab db={db} />}
       {tab === "razduzenje" && vidiRazduzenje && <RazduzenjeMaterijalaTab db={db} showToast={showToast} />}
       {tab === "banka" && vidiBanku && <BankaTab showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} />}
+      {tab === "racuninaplata" && vidiRacune && <NaplataRacunaTab api={potrosniApi} showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} preuzmiDatoteku={preuzmiDatoteku} />}
+      {tab === "racuniulazni" && vidiRacune && <UlazniRacuniKnjigaTab api={potrosniApi} />}
       {tab === "izvoz" && <FaktureIzvozTab db={db} update={update} showToast={showToast} mozeMijenjati={mozeIzvoz} mojId={mojId} />}
       {tab === "nedovrsena" && <NedovrsenaProizvodnjaView db={db} update={update} showToast={showToast} mozeMijenjati={mozeNedovrsenu} mojId={mojId} />}
       {tab === "produktivnost" && <ProduktivnostView db={db} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozeProduktivnost} />}

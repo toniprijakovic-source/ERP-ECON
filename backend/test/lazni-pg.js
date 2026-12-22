@@ -61,6 +61,9 @@ const kupDijelovi = [];
 // Tablice bankovni_izvodi i bankovni_izvodi_postavke (izvodi.js): izvodi (jedinstvena oznaka) i postavke (pristup, stanje mosta).
 const bankIzvodi = [];
 const bankPostavke = new Map();
+// Tablice knjige_izvori i racuni_postavke (racuni-knjige.js).
+const knjige = new Map();
+const racPostavke = new Map();
 
 const klon = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 async function query(sql, params = []) {
@@ -395,6 +398,14 @@ async function query(sql, params = []) {
   let m = s.match(/SELECT value FROM app_data WHERE key = '([^']+)'/);
   if (m) return odgovor(store[m[1]] === undefined ? [] : [{ value: klon(store[m[1]]) }]);
   if (/SELECT value FROM app_data WHERE key = \$1/.test(s)) return odgovor(store[params[0]] === undefined ? [] : [{ value: klon(store[params[0]]) }]);
+  // Računi (racuni-knjige.js).
+  if (/^\s*INSERT INTO knjige_izvori/.test(s)) { knjige.set(`${params[0]}|${params[1]}`, { vrsta: params[0], godina: params[1], datoteka: params[2], izmijenjeno_datoteke: params[3], sazetak: params[4], redovi: JSON.parse(params[5]), primljeno: new Date().toISOString() }); return odgovor([{}]); }
+  if (/SELECT sazetak FROM knjige_izvori/.test(s)) { const k = knjige.get(`${params[0]}|${params[1]}`); return odgovor(k ? [{ sazetak: k.sazetak }] : []); }
+  if (/FROM knjige_izvori WHERE vrsta = \$1 ORDER BY godina/.test(s)) return odgovor([...knjige.values()].filter((k) => k.vrsta === params[0]).sort((a, b) => b.godina - a.godina).slice(0, Number((s.match(/LIMIT (\d+)/) || [])[1]) || 1).map(klon));
+  if (/^\s*INSERT INTO racuni_postavke/.test(s)) { racPostavke.set(params[0], JSON.parse(params[1])); return odgovor([{}]); }
+  if (/FROM racuni_postavke WHERE kljuc = \$1/.test(s)) return odgovor(racPostavke.has(params[0]) ? [{ vrijednost: klon(racPostavke.get(params[0])) }] : []);
+  if (/SELECT podaci FROM izlazni_racuni WHERE datum >= \$1/.test(s)) return odgovor(irRacuni.filter((x) => x.datum >= params[0]).map((x) => ({ podaci: klon(x.podaci) })));
+  if (/SELECT racun, podaci FROM bankovni_izvodi WHERE datum >= \$1/.test(s)) return odgovor(bankIzvodi.filter((x) => x.datum >= params[0]).map((x) => ({ racun: x.racun, podaci: klon(x.podaci) })));
   // Bankovni izvodi (izvodi.js).
   if (/^\s*INSERT INTO bankovni_izvodi_postavke/.test(s)) { bankPostavke.set(params[0], JSON.parse(params[1])); return odgovor([{}]); }
   if (/FROM bankovni_izvodi_postavke WHERE kljuc = \$1/.test(s)) return odgovor(bankPostavke.has(params[0]) ? [{ vrijednost: klon(bankPostavke.get(params[0])) }] : []);
