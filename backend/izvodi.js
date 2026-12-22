@@ -11,7 +11,13 @@
 //    poziciji (poziciju može promijeniti tko uređuje zaposlenike).
 //  • Provjera: početno stanje + stavke = završno stanje; izvod koji se ne slaže označi se (uskladjeno: false) i vidi na kartici.
 //  • Izvod drugog računa (drugi IBAN nego dosad za isti račun) se odbija, da se računi ne pomiješaju.
+//  • ŠIFRA BANKE (odluka vlasnika 22.12.2026.): uz popis pristupa kartica traži posebnu šifru. Poslužitelj sprema samo bcrypt sažetak
+//    (bankovni_izvodi_postavke "sifra"); točna šifra daje token za Banku koji vrijedi 5 minuta (potpisan ključem izvedenim iz JWT_SECRET,
+//    pa nije zamjenjiv s tokenom prijave). Podaci izvoda i izmjena popisa pristupa traže taj token (zaglavlje X-Banka-Token).
+//    5 krivih pokušaja → upis blokiran 15 minuta. Zaboravljena šifra: nova se postavlja potvrdom vlastite lozinke za ERP.
 const crypto = require("crypto");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
 const { XMLParser } = require("fast-xml-parser");
 
 const RACUNI = {
@@ -28,6 +34,10 @@ const DATUM = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const IZVOR = /^(rba|db)\/\d{4}\/(?!.*\.\.)[^\\:*?"<>|\u0000-\u001F]{1,220}$/;
 const NAZIV_DATOTEKE = /^[^\\/:*?"<>|\u0000-\u001F]{1,200}$/;
 const NAJVISE_STAVKI = 2000;
+const TRAJANJE_OTKLJUCANO_S = 5 * 60;
+const NAJVISE_KRIVIH = 5;
+const BLOKADA_MS = 15 * 60 * 1000;
+const SIFRA_MIN = 6, SIFRA_MAX = 64;
 const DANA_UNATRAG = 400;
 
 const greska = (status, poruka) => Object.assign(new Error(poruka), { httpStatus: status });
@@ -291,7 +301,7 @@ function registrirajIzvode(app, d) {
 
   const obradi = (fn) => async (req, res) => {
     try { await fn(req, res); } catch (e) {
-      if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message });
+      if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message, ...(e.zakljucano ? { zakljucano: true } : {}) });
       console.error("Greška bankovnih izvoda:", e);
       res.status(500).json({ error: "Greška na poslužitelju — pokušaj ponovno." });
     }
@@ -316,11 +326,77 @@ function registrirajIzvode(app, d) {
   };
   const trazPristup = async (req) => { if (!(await smije(req.zaposlenikId))) throw greska(403, "Bankovne izvode i stanje na kontu ne vidite."); };
 
+  // ---------- Šifra Banke ----------
+  const kljucTokena = () => {
+    if (!process.env.JWT_SECRET) throw greska(503, "Poslužitelj nema tajni ključ — šifra Banke nije dostupna.");
+    return crypto.createHmac("sha256", process.env.JWT_SECRET).update("econ-erp-banka-izvodi").digest();
+  };
+  const izdajToken = (zaposlenikId) => ({ token: jwt.sign({ z: zaposlenikId, svrha: "banka" }, kljucTokena(), { algorithm: "HS256", expiresIn: TRAJANJE_OTKLJUCANO_S }), trajanjeS: TRAJANJE_OTKLJUCANO_S });
+  const trazOtkljucano = (req) => {
+    const t = String(req.headers["x-banka-token"] || "");
+    let p = null;
+    try { p = t ? jwt.verify(t, kljucTokena(), { algorithms: ["HS256"] }) : null; } catch { p = null; }
+    if (!p || p.svrha !== "banka" || p.z !== req.zaposlenikId) throw Object.assign(greska(423, "Banka je zaključana — upišite šifru."), { zakljucano: true });
+  };
+  const citajSifru = async () => { const v = await citajPostavku("sifra"); return v?.hash ? v : null; };
+  // Krivi pokušaji po osobi (u memoriji poslužitelja).
+  const krivi = new Map();
+  const provjeriBlokadu = (id) => {
+    const k = krivi.get(id);
+    if (k?.do && k.do > Date.now()) throw greska(429, `Previše krivih pokušaja — pokušajte ponovno za ${Math.ceil((k.do - Date.now()) / 60000)} min.`);
+  };
+  const zabiljeziKrivo = (id) => {
+    const k = krivi.get(id) || { broj: 0, do: 0 };
+    k.broj = (k.do && k.do <= Date.now() ? 0 : k.broj) + 1;
+    if (k.broj >= NAJVISE_KRIVIH) { k.do = Date.now() + BLOKADA_MS; k.broj = 0; }
+    krivi.set(id, k);
+  };
+  const valjanaNova = (v) => typeof v === "string" && v.length >= SIFRA_MIN && v.length <= SIFRA_MAX;
+
   // ---------- Aplikacija ----------
-  app.get("/api/izvodi/smijem", autentikacija, obradi(async (req, res) => { res.json({ smije: await smije(req.zaposlenikId) }); }));
+  app.get("/api/izvodi/smijem", autentikacija, obradi(async (req, res) => {
+    const ok = await smije(req.zaposlenikId);
+    res.json(ok ? { smije: true, imaSifru: !!(await citajSifru()) } : { smije: false });
+  }));
+
+  // Otključavanje: { sifra } → { token, trajanjeS }.
+  app.post("/api/izvodi/otkljucaj", autentikacija, obradi(async (req, res) => {
+    await trazPristup(req);
+    provjeriBlokadu(req.zaposlenikId);
+    const sifra = await citajSifru();
+    if (!sifra) throw greska(409, "Šifra Banke još nije postavljena.");
+    const unos = String(req.body?.sifra ?? "");
+    if (!unos || unos.length > SIFRA_MAX || !(await bcrypt.compare(unos, sifra.hash))) { zabiljeziKrivo(req.zaposlenikId); throw greska(401, "Kriva šifra."); }
+    krivi.delete(req.zaposlenikId);
+    res.json(izdajToken(req.zaposlenikId));
+  }));
+
+  // Postavljanje / promjena šifre: { nova, trenutna } ili { nova, lozinkaErp } (zaboravljena šifra). Prvi put dovoljna je nova.
+  app.post("/api/izvodi/sifra", autentikacija, obradi(async (req, res) => {
+    await trazPristup(req);
+    if ((await ucitajPozicijuZaposlenika(req.zaposlenikId))?.samoPregled === true) throw greska(403, "Vaša pozicija ima samo pregled — izmjene nisu moguće.");
+    provjeriBlokadu(req.zaposlenikId);
+    const nova = req.body?.nova;
+    if (!valjanaNova(nova)) throw greska(400, `Šifra mora imati od ${SIFRA_MIN} do ${SIFRA_MAX} znakova.`);
+    const postojeca = await citajSifru();
+    const zap = (await ucitajKljuc("zaposlenici")) || [];
+    const ja = zap.find((x) => x.id === req.zaposlenikId);
+    if (postojeca) {
+      const trenutna = req.body?.trenutna, lozinkaErp = req.body?.lozinkaErp;
+      let ok = false;
+      if (typeof trenutna === "string" && trenutna) ok = trenutna.length <= SIFRA_MAX && (await bcrypt.compare(trenutna, postojeca.hash));
+      else if (typeof lozinkaErp === "string" && lozinkaErp && ja?.lozinkaHash) ok = lozinkaErp.length <= 200 && (await bcrypt.compare(lozinkaErp, ja.lozinkaHash));
+      if (!ok) { zabiljeziKrivo(req.zaposlenikId); throw greska(401, typeof trenutna === "string" && trenutna ? "Kriva trenutna šifra." : "Kriva lozinka za ERP."); }
+    }
+    const v = { hash: await bcrypt.hash(nova, 10), postavio: imeZaposlenika(ja), vrijeme: new Date().toISOString() };
+    await pool.query(SQL.spremiPostavku, ["sifra", JSON.stringify(v)]);
+    krivi.delete(req.zaposlenikId);
+    res.json({ ok: true, ...izdajToken(req.zaposlenikId) });
+  }));
 
   app.get("/api/izvodi", autentikacija, obradi(async (req, res) => {
     await trazPristup(req);
+    trazOtkljucano(req);
     await zakljucajPopis(req);
     const od = new Date(Date.now() - DANA_UNATRAG * 86400000).toISOString().slice(0, 10);
     const [redovi, postavke, zaposlenici, pristup] = await Promise.all([
@@ -345,6 +421,7 @@ function registrirajIzvode(app, d) {
   // Popis osoba koje vide izvode: { ids: [...] }. Smije ga mijenjati samo tko ih i sam vidi (ne "samo pregled"); sebe ne može izbaciti.
   app.put("/api/izvodi/pristup", autentikacija, obradi(async (req, res) => {
     await trazPristup(req);
+    trazOtkljucano(req);
     if ((await ucitajPozicijuZaposlenika(req.zaposlenikId))?.samoPregled === true) throw greska(403, "Vaša pozicija ima samo pregled — izmjene nisu moguće.");
     const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String))];
     if (!ids.length || ids.length > 20 || ids.some((x) => !ID_OBLIK.test(x))) throw greska(400, "Odaberite od 1 do 20 osoba.");

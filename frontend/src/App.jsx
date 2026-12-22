@@ -25842,16 +25842,130 @@ function StatistikaIsporukaTab({ db, update, showToast, mojId, mozeMijenjati = f
 // Financije → Banka: stanje na računima iz bankovnih izvoda (RBA camt.053, Deutsche Bank PDF) koje most čita s diska (backend/izvodi.js).
 // Karticu vidi samo popis pristupa (zadano glavni administrator; poslužitelj to provjerava). Stanje je stanje ZADNJEG spremljenog izvoda —
 // zato se uz njega uvijek vidi datum, a upozorenje kad je izvod star, kad se izvodi ne slažu ili kad most ne vidi mapu.
+// Šifra Banke: token za Banku (5 min, izdaje poslužitelj) drži se samo u memoriji stranice — osvježavanje stranice zaključa Banku.
+let bankaOtkljucano = null; // { token, istice (ms) }
+const bankaTokenVrijedi = () => !!bankaOtkljucano && bankaOtkljucano.istice > Date.now() + 1000;
+const bankaApi = async (metoda, putanja, tijelo) => {
+  const res = await fetch(`${API_URL}${putanja}`, {
+    method: metoda,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("erp_token")}`, ...(bankaTokenVrijedi() ? { "X-Banka-Token": bankaOtkljucano.token } : {}) },
+    body: tijelo === undefined ? undefined : JSON.stringify(tijelo),
+  });
+  const podaci = await res.json().catch(() => ({}));
+  if (res.status === 401 && !["/api/izvodi/otkljucaj", "/api/izvodi/sifra"].includes(putanja)) window.dispatchEvent(new Event("erp-prijava-istekla"));
+  if (res.status === 423) bankaOtkljucano = null;
+  if (!res.ok) throw Object.assign(new Error(podaci.error || "Greška na poslužitelju — pokušaj ponovno."), { status: res.status, zakljucano: res.status === 423 });
+  return podaci;
+};
+const zapamtiBankaToken = (r) => { if (r?.token) bankaOtkljucano = { token: r.token, istice: Date.now() + (Number(r.trajanjeS) || 300) * 1000 - 2000 }; };
+
+// Zaslon zaključane Banke: postavljanje šifre (prvi put), upis šifre, zaboravljena šifra (potvrda lozinkom za ERP).
+function BankaZakljucano({ imaSifru, onOtkljucano }) {
+  const [nacin, setNacin] = useState(imaSifru ? "upis" : "nova"); // "upis" | "nova" | "zaboravljena"
+  const [sifra, setSifra] = useState("");
+  const [nova, setNova] = useState("");
+  const [ponovi, setPonovi] = useState("");
+  const [lozinkaErp, setLozinkaErp] = useState("");
+  const [greska, setGreska] = useState("");
+  const [radi, setRadi] = useState(false);
+  const posalji = async (e) => {
+    e?.preventDefault?.();
+    setGreska("");
+    if (nacin !== "upis" && nova.length < 6) { setGreska("Šifra mora imati najmanje 6 znakova."); return; }
+    if (nacin !== "upis" && nova !== ponovi) { setGreska("Šifre se ne podudaraju."); return; }
+    setRadi(true);
+    try {
+      const r = nacin === "upis" ? await bankaApi("POST", "/api/izvodi/otkljucaj", { sifra })
+        : await bankaApi("POST", "/api/izvodi/sifra", nacin === "zaboravljena" ? { nova, lozinkaErp } : { nova });
+      zapamtiBankaToken(r);
+      setSifra(""); setNova(""); setPonovi(""); setLozinkaErp("");
+      onOtkljucano();
+    } catch (err) { setGreska(err.message); } finally { setRadi(false); }
+  };
+  const polje = (label, v, setV, ac, autoFocus = false) => (
+    <Field label={label}><input className="input" type="password" autoComplete={ac} autoFocus={autoFocus} value={v} onChange={(e) => setV(e.target.value)} /></Field>
+  );
+  return (
+    <form onSubmit={posalji} className="card" style={{ maxWidth: 380, margin: "30px auto", padding: 20 }}>
+      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Banka je zaključana</div>
+      <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>
+        {nacin === "upis" ? "Upišite šifru Banke. Kartica ostaje otključana 5 minuta."
+          : nacin === "nova" ? "Postavite šifru za karticu Banka (najmanje 6 znakova). Tražit će se svaki put kad otvorite Banku; nakon 5 minuta kartica se sama zaključa."
+            : "Potvrdite svoju lozinku za ERP i postavite novu šifru Banke."}
+      </p>
+      {nacin === "upis" && polje("Šifra Banke", sifra, setSifra, "current-password", true)}
+      {nacin === "zaboravljena" && polje("Vaša lozinka za ERP", lozinkaErp, setLozinkaErp, "current-password", true)}
+      {nacin !== "upis" && polje("Nova šifra Banke", nova, setNova, "new-password", nacin === "nova")}
+      {nacin !== "upis" && polje("Ponovite novu šifru", ponovi, setPonovi, "new-password")}
+      {greska && <p style={{ color: "var(--rust)", fontSize: 12.5 }}>{greska}</p>}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <Btn variant="primary" disabled={radi} onClick={posalji}>{nacin === "upis" ? "Otključaj" : "Spremi šifru i otključaj"}</Btn>
+        {imaSifru && nacin === "upis" && <Btn size="sm" variant="ghost" onClick={() => { setGreska(""); setNacin("zaboravljena"); }}>Zaboravili ste šifru?</Btn>}
+        {imaSifru && nacin === "zaboravljena" && <Btn size="sm" variant="ghost" onClick={() => { setGreska(""); setNacin("upis"); }}>Natrag</Btn>}
+      </div>
+      <button type="submit" style={{ display: "none" }} />
+    </form>
+  );
+}
+
+// Promjena šifre Banke dok je otključana (traži trenutnu šifru).
+function PromjenaSifreBanke({ onGotovo, onOdustani, showToast }) {
+  const [trenutna, setTrenutna] = useState("");
+  const [nova, setNova] = useState("");
+  const [ponovi, setPonovi] = useState("");
+  const [greska, setGreska] = useState("");
+  const [radi, setRadi] = useState(false);
+  const spremi = async (e) => {
+    e?.preventDefault?.();
+    setGreska("");
+    if (nova.length < 6) { setGreska("Šifra mora imati najmanje 6 znakova."); return; }
+    if (nova !== ponovi) { setGreska("Šifre se ne podudaraju."); return; }
+    setRadi(true);
+    try { zapamtiBankaToken(await bankaApi("POST", "/api/izvodi/sifra", { nova, trenutna })); showToast("Šifra Banke promijenjena."); onGotovo(); } catch (err) { setGreska(err.message); } finally { setRadi(false); }
+  };
+  return (
+    <form onSubmit={spremi} style={{ marginTop: 10, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 8, alignItems: "end" }}>
+      <Field label="Trenutna šifra"><input className="input" type="password" autoComplete="current-password" value={trenutna} onChange={(e) => setTrenutna(e.target.value)} /></Field>
+      <Field label="Nova šifra"><input className="input" type="password" autoComplete="new-password" value={nova} onChange={(e) => setNova(e.target.value)} /></Field>
+      <Field label="Ponovite novu"><input className="input" type="password" autoComplete="new-password" value={ponovi} onChange={(e) => setPonovi(e.target.value)} /></Field>
+      <div style={{ display: "flex", gap: 6 }}><Btn size="sm" variant="primary" disabled={radi} onClick={spremi}>Spremi</Btn><Btn size="sm" variant="ghost" onClick={onOdustani}>Odustani</Btn></div>
+      {greska && <p style={{ color: "var(--rust)", fontSize: 12.5, gridColumn: "1 / -1", margin: 0 }}>{greska}</p>}
+      <button type="submit" style={{ display: "none" }} />
+    </form>
+  );
+}
+
 function BankaTab({ showToast, mozeMijenjati }) {
   const [podaci, setPodaci] = useState(null);
   const [greska, setGreska] = useState("");
+  // null = provjera; { imaSifru } = zaključano; "otkljucano" = smije učitati podatke
+  const [stanjeBrave, setStanjeBrave] = useState(bankaTokenVrijedi() ? "otkljucano" : null);
+  const [preostaloS, setPreostaloS] = useState(0);
+  const [mijenjaSifru, setMijenjaSifru] = useState(false);
   const [racun, setRacun] = useState("rba");
   const [otvoren, setOtvoren] = useState(null); // id izvoda sa stavkama
   const [sve, setSve] = useState(false);
   const [pristup, setPristup] = useState(null); // uređivanje: Set id-jeva
   const [radi, setRadi] = useState(false);
-  const ucitaj = async () => { try { setPodaci(await potrosniApi("GET", "/api/izvodi")); setGreska(""); } catch (e) { setGreska(e.message || "Izvodi nisu učitani."); } };
-  useEffect(() => { ucitaj(); }, []);
+  const zakljucaj = async () => {
+    bankaOtkljucano = null;
+    setPodaci(null); setPristup(null); setOtvoren(null); setMijenjaSifru(false);
+    try { const r = await bankaApi("GET", "/api/izvodi/smijem"); setStanjeBrave({ imaSifru: !!r.imaSifru }); } catch (e) { setGreska(e.message); setStanjeBrave({ imaSifru: true }); }
+  };
+  const ucitaj = async () => {
+    try { setPodaci(await bankaApi("GET", "/api/izvodi")); setGreska(""); } catch (e) { if (e.zakljucano) zakljucaj(); else setGreska(e.message || "Izvodi nisu učitani."); }
+  };
+  useEffect(() => { if (stanjeBrave === "otkljucano") ucitaj(); else zakljucaj(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Odbrojavanje do automatskog zaključavanja (5 min od upisa šifre).
+  useEffect(() => {
+    if (stanjeBrave !== "otkljucano") return undefined;
+    const korak = () => { const ost = bankaOtkljucano ? Math.max(0, Math.round((bankaOtkljucano.istice - Date.now()) / 1000)) : 0; setPreostaloS(ost); if (ost <= 0) zakljucaj(); };
+    korak();
+    const t = setInterval(korak, 1000);
+    return () => clearInterval(t);
+  }, [stanjeBrave]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (stanjeBrave === null) return <EmptyState text="Provjera…" />;
+  if (stanjeBrave !== "otkljucano") return <BankaZakljucano imaSifru={stanjeBrave.imaSifru} onOtkljucano={() => { setStanjeBrave("otkljucano"); ucitaj(); }} />;
   if (greska && !podaci) return <p style={{ color: "var(--rust)" }}>{greska}</p>;
   if (!podaci) return <EmptyState text="Učitavanje izvoda…" />;
   const danas = danasMjesno();
@@ -25866,7 +25980,7 @@ function BankaTab({ showToast, mozeMijenjati }) {
   const tdD = { ...td, textAlign: "right", whiteSpace: "nowrap" };
   const spremiPristup = async () => {
     setRadi(true);
-    try { await potrosniApi("PUT", "/api/izvodi/pristup", { ids: [...pristup] }); showToast("Pristup spremljen."); setPristup(null); await ucitaj(); } catch (e) { showToast(e.message); } finally { setRadi(false); }
+    try { await bankaApi("PUT", "/api/izvodi/pristup", { ids: [...pristup] }); showToast("Pristup spremljen."); setPristup(null); await ucitaj(); } catch (e) { if (e.zakljucano) zakljucaj(); showToast(e.message); } finally { setRadi(false); }
   };
   return (
     <div>
@@ -25874,6 +25988,12 @@ function BankaTab({ showToast, mozeMijenjati }) {
         Stanje iz zadnjeg spremljenog bankovnog izvoda (most ih čita s diska svake 2 minute). Plaće i ostale isplate radnicima vide se samo kao zbroj, bez imena.
         <Btn size="sm" variant="ghost" style={{ marginLeft: 8 }} onClick={() => { setGreska(""); ucitaj(); }}>Osvježi</Btn>
       </p>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10, fontSize: 12 }}>
+        <span style={{ color: "var(--ink-faint)" }}>Zaključava se za <span className="f-mono">{Math.floor(preostaloS / 60)}:{String(preostaloS % 60).padStart(2, "0")}</span></span>
+        <Btn size="sm" variant="ghost" onClick={zakljucaj}>Zaključaj sada</Btn>
+        {mozeMijenjati && !mijenjaSifru && <Btn size="sm" variant="ghost" onClick={() => setMijenjaSifru(true)}>Promijeni šifru Banke</Btn>}
+      </div>
+      {mijenjaSifru && <PromjenaSifreBanke showToast={showToast} onGotovo={() => setMijenjaSifru(false)} onOdustani={() => setMijenjaSifru(false)} />}
       {greska && <p style={{ color: "var(--rust)", fontSize: 12.5 }}>{greska}</p>}
       <div style={{ display: "grid", gridTemplateColumns: `repeat(${racuni.length}, minmax(240px, 1fr))`, gap: 12, marginBottom: 14 }}>
         {racuni.map((r) => (
