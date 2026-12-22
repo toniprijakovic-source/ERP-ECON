@@ -28883,6 +28883,12 @@ function SatiPoNalozimaTab({ db, update, showToast, spremiCiljano, mozeMijenjati
                 </table>
               </div>
             )}
+            {r && r.stupci.some((k) => r.prviDatumPoStupcu?.[k]) && (
+              <p style={{ fontSize: 11.5, color: "var(--ink-soft)", marginTop: 10 }}>
+                <strong>Prvi upisani sati po fazi{projektOd || projektDo ? " (u odabranom razdoblju)" : ""}:</strong>{" "}
+                {r.stupci.filter((k) => r.prviDatumPoStupcu?.[k]).map((k) => `${nazivStupca(k)} ${fmtDate(r.prviDatumPoStupcu[k])}`).join(" · ")}
+              </p>
+            )}
             {imaPlan && <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 10 }}>Planirano = prvotno planirani sati radnih naloga projekta po operaciji. Razlika = planirano − ostvareno (crveno: prekoračenje){imaStalnih ? "; u razliku ulaze samo sati operacija, jer stalni poslovi nemaju plan" : ""}.</p>}
             {r && r.redovi.length > 0 && (projektOd || projektDo) && <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 10 }}>Planirani sati prikazuju se samo za cijeli projekt — za suženo razdoblje (Od / Do) plan se ne prikazuje.</p>}
             {r && r.bezRadnika > 0 &&<p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 10 }}>Uz ovo je na projekt upisano još {h(r.bezRadnika)} h ukupno (bez radnika, od voditelja u Planu proizvodnje) — nije u tablici.</p>}

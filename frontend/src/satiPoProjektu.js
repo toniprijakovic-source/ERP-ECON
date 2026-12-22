@@ -4,7 +4,9 @@
 // Opcije: od / do (ISO datumi, neobavezno), dio = "sve" | "osnovna" | id dodatne narudžbe projekta.
 // Vraća { stupci: [kljuc…] (redoslijed: faze, pa stalni poslovi), redovi: [{ zaposlenikId, ime, poStupcu: {kljuc: sati}, ukupno }] (po ukupnim satima silazno),
 // ukupnoPoStupcu: {kljuc: sati}, ukupno, bezRadnika (sati upisani ukupno, bez radnika — nisu u tablici),
-// plan: { vrijedi, poFazi: {faza: sati}, ukupno, ostvarenoUFazama } }.
+// plan: { vrijedi, poFazi: {faza: sati}, ukupno, ostvarenoUFazama }, prviDatumPoStupcu: {kljuc: "GGGG-MM-DD"} }.
+// prviDatumPoStupcu = datum prvih upisanih sati po stupcu (fazi / stalnom poslu) u odabranom razdoblju i dijelu projekta — samo sati upisani po radniku
+// (kao tablica); sati bez radnika su mjesečni zbrojevi voditelja s datumom kraja mjeseca, pa ne pokazuju kad je posao počeo.
 // Plan = prvotno planirani sati radnih naloga projekta (planiranoSatiPrvo, a ako nije preračunavan planiranoSati) po fazi, za isti dio projekta (cijeli / osnovna / dodatak).
 // Plan vrijedi samo za cijeli projekt: kad je razdoblje od–do suženo, plan se ne računa (vrijedi=false), jer bi usporedba s dijelom sati bila pogrešna.
 // Faza koja ima plan a još nema sati dobiva svoj (prazan) stupac; stalni poslovi nemaju plan, pa ostvarenoUFazama ne uključuje njihove sate.
@@ -16,6 +18,7 @@ export function satiPoRadnicimaIOperacijama({ sati = [], nalozi = [], zaposlenic
   const ime = new Map(zaposlenici.map((z) => [z.id, `${z.prezime} ${z.ime}`]));
   const radnici = new Map();
   const ukupnoPoStupcu = {};
+  const prviDatumPoStupcu = {};
   let ukupno = 0, bezRadnika = 0;
   sati.forEach((s) => {
     const datum = String(s.datum || "");
@@ -35,6 +38,7 @@ export function satiPoRadnicimaIOperacijama({ sati = [], nalozi = [], zaposlenic
     const h = Number(s.sati) || 0;
     if (!(h > 0)) return;
     if (!s.zaposlenikId) { bezRadnika += h; return; }
+    if (datum && (!prviDatumPoStupcu[kljuc] || datum < prviDatumPoStupcu[kljuc])) prviDatumPoStupcu[kljuc] = datum;
     const r = radnici.get(s.zaposlenikId) || { zaposlenikId: s.zaposlenikId, ime: ime.get(s.zaposlenikId) || "(nepoznat radnik)", poStupcu: {}, ukupno: 0 };
     r.poStupcu[kljuc] = (r.poStupcu[kljuc] || 0) + h;
     r.ukupno += h;
@@ -64,7 +68,7 @@ export function satiPoRadnicimaIOperacijama({ sati = [], nalozi = [], zaposlenic
     ukupno: zaokr(Object.values(planPoFazi).reduce((a, b) => a + b, 0)),
     ostvarenoUFazama: zaokr(Object.entries(ukupnoPoStupcu).filter(([k]) => !k.startsWith("stalni:")).reduce((a, [, v]) => a + v, 0)),
   };
-  return { stupci, redovi, ukupnoPoStupcu: Object.fromEntries(Object.entries(ukupnoPoStupcu).map(([k, v]) => [k, zaokr(v)])), ukupno: zaokr(ukupno), bezRadnika: zaokr(bezRadnika), plan };
+  return { stupci, redovi, ukupnoPoStupcu: Object.fromEntries(Object.entries(ukupnoPoStupcu).map(([k, v]) => [k, zaokr(v)])), ukupno: zaokr(ukupno), bezRadnika: zaokr(bezRadnika), plan, prviDatumPoStupcu };
 }
 
 // Projekti koji imaju ikakve sate (preko naloga ili stalnog posla vezanog uz projekt) i datum zadnjeg unosa: Map projektId → datum.

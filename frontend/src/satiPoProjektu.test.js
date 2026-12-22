@@ -98,3 +98,20 @@ test("projekt bez naloga s planom: plan je 0, stupci kao prije", () => {
   assert.equal(r.plan.ukupno, 0);
   assert.deepEqual(r.stupci, ["Pila", "Zavarivanje", "Sklapanje - kupaonice", "stalni:stalni-P"]);
 });
+
+test("prvi upisani sati po fazi: najraniji datum sa satima > 0 po radniku (bez radnika se ne broji); postuje razdoblje", () => {
+  const ul = {
+    nalozi: [{ id: "n1", projektId: "P", faza: "Pila" }, { id: "n2", projektId: "P", faza: "Zavarivanje" }, { id: "n3", projektId: "X", faza: "Pila" }],
+    zaposlenici: [{ id: "z1", ime: "A", prezime: "B" }],
+    faze: ["Pila", "Zavarivanje"], projektId: "P",
+    sati: [
+      { radniNalogId: "n1", zaposlenikId: "z1", datum: "2026-11-10", sati: 2 },
+      { radniNalogId: "n1", zaposlenikId: "z1", datum: "2026-11-03", sati: 0 },
+      { radniNalogId: "n1", zaposlenikId: "", datum: "2026-11-05", sati: 1 },
+      { radniNalogId: "n2", zaposlenikId: "z1", datum: "2026-11-20", sati: 3 },
+      { radniNalogId: "n3", zaposlenikId: "z1", datum: "2026-10-01", sati: 4 },
+    ],
+  };
+  assert.deepEqual(satiPoRadnicimaIOperacijama(ul).prviDatumPoStupcu, { Pila: "2026-11-10", Zavarivanje: "2026-11-20" });
+  assert.deepEqual(satiPoRadnicimaIOperacijama({ ...ul, od: "2026-11-11" }).prviDatumPoStupcu, { Zavarivanje: "2026-11-20" });
+});
