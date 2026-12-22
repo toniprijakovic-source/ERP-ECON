@@ -50,6 +50,8 @@ import { materijalZaZaradu, procjenaZaZaradu, predloziIzPrimki, razlikeOdPrimki,
 import { jeAvans, vrijednostNarudzbe, stanjeAvansaProjekta, prijedlogOdbitka, opisAvansa, avansJeOdbijan } from "./avansi";
 import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, napraviExcelRazduzenja, rokZakljucavanja, MJESECI as MJESECI_RAZDUZENJA } from "./razduzenje";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
+import { vezeTipovaNaNarudzbu, nazivTipaNaOtpremnici, redoviZaIspis, tekstTipova, tipoviZaPrikaz } from "./naziviOtpremnice";
+import { podaciUsporedbe, napraviExcelUsporedbe, napraviPdfUsporedbe, nazivDatotekeUsporedbe } from "./ponudeDobavljacaIzvoz";
 import { napraviPdfCmr } from "./pdfCmr";
 import { podaciPotvrdeNarudzbe, napraviPdfPotvrdeNarudzbe } from "./pdfPotvrdaNarudzbe";
 import { kontaktiPartnera, webPartnera, imaStareKontakte, glavniKontakt, prezimeOsobe, kontaktiZaSpremanje } from "./kontakti";
@@ -146,7 +148,8 @@ async function napraviPdfOtpremniceErp(otpremnica, db) {
     broj: otpremnica.broj, datumTekst: fmtDate(otpremnica.datum), mjesto: otpremnica.mjesto || "", logo: await ucitajLogoZaPdf(), tvrtka: db.postavkeTvrtke,
     jeKooperant, evidencijska: jeEvidencijska(otpremnica), primatelj: jeKooperant ? db.dobavljaci.find((d) => d.id === otpremnica.dobavljacId)?.naziv : db.kupci.find((k) => k.id === otpremnica.kupacId)?.naziv,
     narudzbe: brojeviNarudzbi(narudzbeDok), projekt: `${projekt?.sifra || ""}${projekt?.naziv ? ` — ${projekt.naziv}` : ""}`, napomena: otpremnica.napomena || "",
-    stavke: (otpremnica.stavke || []).map((st, i) => ({ naziv: st.naziv, opis: st.opis, jm: st.jm, kolicina: st.kolicina, narudzba: narudzbaStavke[i]?.broj || "" })),
+    // Tipski projekti: retci iste stavke narudžbe (više tipova iz Typenaufstellunga) ispisuju se kao jedan, s tipovima ispod naziva (naziviOtpremnice.js).
+    stavke: redoviZaIspis(otpremnica.stavke || []).map((st) => ({ naziv: st.naziv, opis: [tekstTipova(st.tipovi), st.opis].filter(Boolean).join("\n"), jm: st.jm, kolicina: st.kolicina, narudzba: narudzbaStavke[st.indeksi[0]]?.broj || "" })),
     izdao: izdao ? `${izdao.prezime} ${izdao.ime}` : "", qrUrl,
   });
 }
@@ -9157,11 +9160,36 @@ function UpitDetaljModal({ upit, db, update, patchUpiti, showToast, onClose, onO
   const obrisiPonudu = (stavkaId, ponudaId) => azuriraj(upit.stavke.map((s) => (s.id === stavkaId ? { ...s, ponude: s.ponude.filter((p) => p.id !== ponudaId), odabranaPonudaId: s.odabranaPonudaId === ponudaId ? null : s.odabranaPonudaId } : s)));
   const odaberiPonudu = (stavkaId, ponudaId) => azuriraj(upit.stavke.map((s) => (s.id === stavkaId ? { ...s, odabranaPonudaId: ponudaId || null } : s)));
   const dobNaziv = (id) => db.dobavljaci.find((d) => d.id === id)?.naziv || "—";
+  // Izvoz ponuda (Excel / PDF) — isti izračun kao tablice ispod (ponudeDobavljacaIzvoz.js).
+  const [izvozi, setIzvozi] = useState(false);
+  const usporedba = () => podaciUsporedbe(upit, {
+    dobavljac: dobNaziv,
+    nazivStavke: (s) => `${s.vrstaMaterijala} · ${s.kolicina} kom × ${formatDimenzijaStavke(s)}mm${s.kvaliteta ? ` · ${s.kvaliteta}` : ""}`,
+    tezina: (s) => tezinaStavkeUpita(s, db.katalogProfila, db.kvaliteteMaterijala),
+    ukupno: (s, p) => ukupnaCijenaPonude(s, p, db.katalogProfila, db.kvaliteteMaterijala),
+  });
+  const izveziExcel = async () => {
+    setIzvozi(true);
+    try {
+      const XLSX = await import("xlsx");
+      const wb = napraviExcelUsporedbe(XLSX, usporedba(), fmtDate(upit.datum));
+      preuzmiDatoteku(new Blob([XLSX.write(wb, { type: "array", bookType: "xlsx" })], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), nazivDatotekeUsporedbe(upit.broj, "xlsx"));
+    } catch (e) { console.error(e); showToast("Greška pri izradi Excela."); } finally { setIzvozi(false); }
+  };
+  const izveziPdf = async () => {
+    setIzvozi(true);
+    try {
+      const pdf = await napraviPdfUsporedbe(usporedba(), { tvrtka: db.postavkeTvrtke, datumTekst: fmtDate(upit.datum), fmt: fmtCurDec });
+      preuzmiDatoteku(new Blob([pdf], { type: "application/pdf" }), nazivDatotekeUsporedbe(upit.broj, "pdf"));
+    } catch (e) { console.error(e); showToast("Greška pri izradi PDF-a."); } finally { setIzvozi(false); }
+  };
 
   return (
     <Modal xwide title={`Ponude dobavljača — Upit ${upit.broj}`} onClose={onClose} footer={
       <>
         <Btn onClick={onClose}>Zatvori</Btn>
+        <Btn icon={Download} disabled={izvozi} onClick={izveziExcel}>Excel</Btn>
+        <Btn icon={FileText} disabled={izvozi} onClick={izveziPdf}>PDF</Btn>
         <Btn variant="primary" icon={FolderInput} onClick={() => generirajNarudzbeIzUpita(upit, db, update, patchUpiti, showToast)}>Generiraj narudžbe za odabrane pozicije</Btn>
       </>
     }>
@@ -12591,9 +12619,15 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
   // Za tipske projekte (kupaonice po normativu) stavke otpremnice dolaze iz rasporeda isporuka,
   // ne iz narudžbe — smiju se otpremiti samo isporuke koje je proizvodnja označila kao spremne
   // za otpremu (isporuceno) i koje još nisu uključene ni u jednu drugu otpremnicu.
-  const nazivIsporuke = (i) => {
-    const stavka = (i.grupa === "stavkePod" ? projekt.stavkePod : projekt.stavkeKomplet || []).find((s) => s.id === i.stavkaId);
-    return `${i.grupa === "stavkePod" ? "Pod" : "Stranica"} — ${stavka?.oznaka || "(bez oznake)"}`;
+  // Naziv retka: naziv stavke narudžbe kupca kad je tip s njom povezan (i varijante EG/KU… — vidi naziviOtpremnice.js), uz oznaku tipa (tip)
+  // za ispis i praćenje; tip bez stavke narudžbe ostaje "Pod — 2A" / "Stranica — 2B EG".
+  const vezeTipova = koristiNormativ ? vezeTipovaNaNarudzbu(projekt, db.narudzbe.filter((n) => n.projektId === projekt.id)) : null;
+  const nazivIsporuke = (i) => nazivTipaNaOtpremnici(vezeTipova, projekt, i.grupa, i.stavkaId);
+  // Uređivanje izdane otpremnice tipskog projekta: gumb "Osvježi nazive prema narudžbi" — naziv i tip retka po prvom komadu (stara otpremnica s
+  // internim nazivima). Ne radi se samo od sebe: otpremnica koju je kupac već dobio ne mijenja naziv bez izričitog klika.
+  const osvjeziNazivRetka = (x) => {
+    const prva = (x.isporukaIds || []).map((id) => (projekt.isporuke || []).find((i) => i.id === id)).find(Boolean);
+    return prva ? { ...x, ...nazivIsporuke(prva) } : x;
   };
   // Naručena količina po stavci — kod normativa je to ukupan broj komada tog tipa (iz Pod/Stranica
   // tablice), kod obične narudžbe kupca je to unesena kolicina na toj stavci narudžbe.
@@ -12617,7 +12651,7 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
         postojeci.dostupno += Number(i.komada) || 0;
         if (i.datum && (!postojeci.datumPlan || i.datum < postojeci.datumPlan)) postojeci.datumPlan = i.datum;
       } else {
-        poKljucu.set(kljuc, { id: uid("ost"), isporukaIds: [i.id], pbBrojevi: pbBroj ? [pbBroj] : [], naziv: nazivIsporuke(i), jm: "kom", datumPlan: i.datum, narucena: narucenoZaIsporuku(i), dostupno: Number(i.komada) || 0 });
+        poKljucu.set(kljuc, { id: uid("ost"), isporukaIds: [i.id], pbBrojevi: pbBroj ? [pbBroj] : [], ...nazivIsporuke(i), jm: "kom", datumPlan: i.datum, narucena: narucenoZaIsporuku(i), dostupno: Number(i.komada) || 0 });
       }
     });
     return Array.from(poKljucu.values());
@@ -12784,7 +12818,13 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
       )}
       {form.stavke.length > 0 && (
         <>
-          <div className="label" style={{ marginTop: 6, marginBottom: 6 }}>Stavke za isporuku (upiši količinu koja se sada šalje)</div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginTop: 6, marginBottom: 6, flexWrap: "wrap" }}>
+            <div className="label" style={{ margin: 0 }}>Stavke za isporuku (upiši količinu koja se sada šalje)</div>
+            {uredjivanje && koristiNormativ && form.stavke.some((x) => x.zakljucano && (x.isporukaIds || []).length && (osvjeziNazivRetka(x).naziv !== x.naziv || osvjeziNazivRetka(x).tip !== x.tip)) && (
+              <Btn size="sm" variant="ghost" title="Nazivi stavki kao u narudžbi kupca; tip iz Typenaufstellunga ostaje uz stavku. Sprema se tek gumbom Spremi."
+                onClick={() => setForm((f) => ({ ...f, stavke: f.stavke.map((x) => (x.zakljucano && (x.isporukaIds || []).length ? osvjeziNazivRetka(x) : x)) }))}>Osvježi nazive prema narudžbi</Btn>
+            )}
+          </div>
           {odabraneNarudzbe.length > 1 && (
             <div className="card" style={{ padding: "8px 12px", marginBottom: 8, fontSize: 12.5, background: "var(--surface-alt)" }}>
               Komadi iz {odabraneNarudzbe.length} narudžbe kupca: <strong className="f-mono">{odabraneNarudzbe.map((x) => x.broj).join(" i ")}</strong>. Na ispisu otpremnice uz svaku stavku piše njezin broj narudžbe.
@@ -12803,6 +12843,7 @@ function OtpremnicaFormModal({ narudzba, projekt, db, update, patchProjekt, show
                         </span>
                       ) : s.naziv}
                       {s.slobodna && <div style={{ fontSize: 11, color: "var(--steel)" }}>izvan narudžbe</div>}
+                      {s.tip && !s.naziv.endsWith(` — ${s.tip}`) && tipoviZaPrikaz(s.naziv, [s.tip]).length > 0 && <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>Tip (Typenaufstellung): <span className="f-mono">{s.tip}</span></div>}
                       {narudzbaRetka[i] && <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>Narudžba <span className="f-mono">{narudzbaRetka[i].broj}</span></div>}
                       {s.pbBrojevi?.length > 0 && <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>Proizvodni brojevi: <span className="f-mono">{[...s.pbBrojevi].sort(usporediPrirodno).join(", ")}</span></div>}
                       <button
@@ -13095,7 +13136,9 @@ function OtpremnicaPrintModal({ otpremnica, db, onClose, showToast }) {
   const narudzbeDok = jeKooperant ? [] : narudzbeOtpremnice(otpremnica, projekt, narudzbeProjektaOtp);
   const narudzbaStavke = narudzbeDok.length > 1 ? narudzbePoStavkama(otpremnica, projekt, narudzbeProjektaOtp) : [];
   const dobavljac = db.dobavljaci.find((d) => d.id === otpremnica.dobavljacId);
-  const PRAZNI_REDOVI = Math.max(0, 20 - otpremnica.stavke.length);
+  // Tipski projekti: retci iste stavke narudžbe spojeni u jedan, tipovi ispod naziva (isto kao PDF — naziviOtpremnice.js).
+  const redoviIspisa = redoviZaIspis(otpremnica.stavke || []);
+  const PRAZNI_REDOVI = Math.max(0, 20 - redoviIspisa.length);
   // QR kod za fotografije utovara: veza vrijedi samo za ovu otpremnicu (potpisuje je poslužitelj); bez veze (nema mreže/ovlasti) ispis ide bez QR koda.
   const [qrUtovara, setQrUtovara] = useState("");
   useEffect(() => {
@@ -13161,13 +13204,13 @@ function OtpremnicaPrintModal({ otpremnica, db, onClose, showToast }) {
             </tr>
           </thead>
           <tbody>
-            {otpremnica.stavke.map((s, i) => (
+            {redoviIspisa.map((s, i) => (
               <tr key={s.id || i}>
-                <td>{i + 1}.</td><td>{s.naziv}{s.opis && <div style={{ fontSize: 9.5, color: "#555", marginTop: 2, whiteSpace: "pre-line" }}>{s.opis}</div>}{narudzbaStavke[i]?.broj && <div style={{ fontSize: 9.5, color: "#555", marginTop: 1 }}>Narudžba / Bestellung: {narudzbaStavke[i].broj}</div>}</td><td>{s.jm}</td><td className="f-mono">{s.kolicina}</td>
+                <td>{i + 1}.</td><td>{s.naziv}{s.tipovi.length > 0 && <div style={{ fontSize: 9.5, color: "#555", marginTop: 2 }}>{tekstTipova(s.tipovi)}</div>}{s.opis && <div style={{ fontSize: 9.5, color: "#555", marginTop: 2, whiteSpace: "pre-line" }}>{s.opis}</div>}{narudzbaStavke[s.indeksi[0]]?.broj && <div style={{ fontSize: 9.5, color: "#555", marginTop: 1 }}>Narudžba / Bestellung: {narudzbaStavke[s.indeksi[0]].broj}</div>}</td><td>{s.jm}</td><td className="f-mono">{s.kolicina}</td>
               </tr>
             ))}
             {Array.from({ length: PRAZNI_REDOVI }).map((_, i) => (
-              <tr key={`prazno-${i}`}><td>{otpremnica.stavke.length + i + 1}.</td><td>&nbsp;</td><td></td><td></td></tr>
+              <tr key={`prazno-${i}`}><td>{redoviIspisa.length + i + 1}.</td><td>&nbsp;</td><td></td><td></td></tr>
             ))}
           </tbody>
         </table>
