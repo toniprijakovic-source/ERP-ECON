@@ -58,6 +58,9 @@ let prBrojac = 0;
 const prVrijeme = () => new Date(Date.now() + ++prBrojac).toISOString();
 // Tablica kupaonice_dijelovi (kupaonice-dijelovi.js): gotovost dijelova kupaonica po naljepnici (pod, stranice, krov).
 const kupDijelovi = [];
+// Tablice bankovni_izvodi i bankovni_izvodi_postavke (izvodi.js): izvodi (jedinstvena oznaka) i postavke (pristup, stanje mosta).
+const bankIzvodi = [];
+const bankPostavke = new Map();
 
 const klon = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 async function query(sql, params = []) {
@@ -392,6 +395,20 @@ async function query(sql, params = []) {
   let m = s.match(/SELECT value FROM app_data WHERE key = '([^']+)'/);
   if (m) return odgovor(store[m[1]] === undefined ? [] : [{ value: klon(store[m[1]]) }]);
   if (/SELECT value FROM app_data WHERE key = \$1/.test(s)) return odgovor(store[params[0]] === undefined ? [] : [{ value: klon(store[params[0]]) }]);
+  // Bankovni izvodi (izvodi.js).
+  if (/^\s*INSERT INTO bankovni_izvodi_postavke/.test(s)) { bankPostavke.set(params[0], JSON.parse(params[1])); return odgovor([{}]); }
+  if (/FROM bankovni_izvodi_postavke WHERE kljuc = \$1/.test(s)) return odgovor(bankPostavke.has(params[0]) ? [{ vrijednost: klon(bankPostavke.get(params[0])) }] : []);
+  if (/FROM bankovni_izvodi_postavke/.test(s)) return odgovor([...bankPostavke.entries()].map(([kljuc, v]) => ({ kljuc, vrijednost: klon(v) })));
+  if (/^\s*INSERT INTO bankovni_izvodi \(/.test(s)) {
+    const [id, racun, oznaka, datum, izvor_kljuc, sazetak, podaci] = params;
+    const x = bankIzvodi.find((y) => y.oznaka === oznaka);
+    if (x) Object.assign(x, { datum, izvor_kljuc, sazetak, podaci: JSON.parse(podaci) });
+    else bankIzvodi.push({ id, racun, oznaka, datum, izvor_kljuc, sazetak, podaci: JSON.parse(podaci), primljeno: new Date().toISOString() });
+    return odgovor([{}]);
+  }
+  if (/FROM bankovni_izvodi WHERE oznaka = \$1/.test(s)) return odgovor(bankIzvodi.filter((x) => x.oznaka === params[0]).map((x) => ({ id: x.id, sazetak: x.sazetak })));
+  if (/FROM bankovni_izvodi WHERE racun = \$1 AND podaci->>'iban'/.test(s)) return odgovor(bankIzvodi.filter((x) => x.racun === params[0] && x.podaci?.iban).sort((a, b) => b.datum.localeCompare(a.datum)).slice(0, 1).map((x) => ({ iban: x.podaci.iban })));
+  if (/FROM bankovni_izvodi WHERE datum >= \$1/.test(s)) return odgovor(bankIzvodi.filter((x) => x.datum >= params[0]).map(klon));
   m = s.match(/INSERT INTO app_data \(key, value, updated_at\) VALUES \('([^']+)', \$1/);
   if (m) { store[m[1]] = JSON.parse(params[0]); return odgovor([]); }
   if (/INSERT INTO app_data \(key, value, updated_at\) VALUES \(\$1, \$2/.test(s)) { store[params[0]] = JSON.parse(params[1]); return odgovor([]); }

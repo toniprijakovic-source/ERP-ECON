@@ -2863,6 +2863,8 @@ const izlazniRacuni = require("./izlazni-racuni").registrirajIzlazneRacune(app, 
 const konplastPrimke = require("./konplast-primke").registrirajKonplastPrimke(app, { pool, express, mostAutentikacija, tekstPdfa: require("./kupaonice-plan").tekstPdfa });
 // KPI: ciljevi pokazatelja, sati po projektu i reklamacije (samo direktor i glavni administrator) — vidi kpi.js.
 const kpi = require("./kpi").registrirajKpi(app, { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, pozicijeNadzor: POZICIJE_SVI_ZADACI });
+// Bankovni izvodi (RBA camt.053, Deutsche Bank PDF) → stanje na kontu; vidi samo popis pristupa (zadano glavni administrator) — vidi izvodi.js.
+const izvodi = require("./izvodi").registrirajIzvode(app, { pool, express, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, mostAutentikacija, tekstPdfa: require("./kupaonice-plan").tekstPdfa });
 // Razduženje materijala (mjesečni prijedlog A/B/C za knjigovodstvo; samo direktor i glavni administrator) — vidi razduzenje.js.
 const razduzenje = require("./razduzenje").registrirajRazduzenje(app, { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, pozicijeNadzor: POZICIJE_SVI_ZADACI });
 // Obračun po situacijama (Aufmaß / Abrechnung) po projektu — čita tko vidi projekte, sprema tko smije mijenjati projekte; vidi obracun.js.
@@ -2907,6 +2909,7 @@ app.listen(PORT, () => {
   konplastPrimke.pripremi();
   razduzenje.pripremi();
   kpi.pripremi();
+  izvodi.pripremi();
   mostVeza.pripremi().then(() => { dokumentiProjekta.pripremi(); mapePonuda.pripremi(); });
   pripremiAktivnost();
   setInterval(pripremiAktivnost, 6 * 60 * 60 * 1000);

@@ -12,6 +12,7 @@ import { napraviPdfUpitaMaterijala, napraviPdfDokumentaNabave, napraviPdfPonude,
 import { napraviPdfPonudeLasera, PRIJEVODI_PONUDE_LASERA } from "./pdfPonudeLasera";
 import { statistikaIsporuka, statistikaGodine, tezinaOtpremnice as tezinaOtpremniceLogika, tezinaStavkeOtpremnice, isporucenoPoStavkama } from "./statistikaIsporuka";
 import { satiPoRadnicimaIOperacijama, projektiSaSatima } from "./satiPoProjektu";
+import { sazetakRacuna, oznakaStavke, brojDatoteka } from "./bankovniIzvodi";
 import { provjeriPodjelu, napraviPodjelu, atestIsteSarze } from "./podjelaMaticnog";
 import { trosakKooperanataPoProjektima } from "./kooperantiTrosak";
 import { razlikaProgramaRezanja } from "./programiRezanjaPatch";
@@ -25795,13 +25796,164 @@ function StatistikaIsporukaTab({ db, update, showToast, mojId, mozeMijenjati = f
   );
 }
 
+// Financije → Banka: stanje na računima iz bankovnih izvoda (RBA camt.053, Deutsche Bank PDF) koje most čita s diska (backend/izvodi.js).
+// Karticu vidi samo popis pristupa (zadano glavni administrator; poslužitelj to provjerava). Stanje je stanje ZADNJEG spremljenog izvoda —
+// zato se uz njega uvijek vidi datum, a upozorenje kad je izvod star, kad se izvodi ne slažu ili kad most ne vidi mapu.
+function BankaTab({ showToast, mozeMijenjati }) {
+  const [podaci, setPodaci] = useState(null);
+  const [greska, setGreska] = useState("");
+  const [racun, setRacun] = useState("rba");
+  const [otvoren, setOtvoren] = useState(null); // id izvoda sa stavkama
+  const [sve, setSve] = useState(false);
+  const [pristup, setPristup] = useState(null); // uređivanje: Set id-jeva
+  const [radi, setRadi] = useState(false);
+  const ucitaj = async () => { try { setPodaci(await potrosniApi("GET", "/api/izvodi")); setGreska(""); } catch (e) { setGreska(e.message || "Izvodi nisu učitani."); } };
+  useEffect(() => { ucitaj(); }, []);
+  if (greska && !podaci) return <p style={{ color: "var(--rust)" }}>{greska}</p>;
+  if (!podaci) return <EmptyState text="Učitavanje izvoda…" />;
+  const danas = danasMjesno();
+  const racuni = podaci.racuni.map((r) => ({ ...r, s: sazetakRacuna(r, danas) }));
+  const odabrani = racuni.find((r) => r.kljuc === racun) || racuni[0];
+  const izvodiOdabranog = [...(odabrani?.izvodi || [])].reverse();
+  const prikazani = sve ? izvodiOdabranog : izvodiOdabranog.slice(0, 40);
+  const iznosStil = (v) => ({ color: v < 0 ? "var(--rust)" : v > 0 ? "var(--ok, #2f7d32)" : "var(--ink-soft)" });
+  const th = { fontSize: 11, color: "var(--ink-faint)", textAlign: "left", padding: "4px 6px", fontWeight: 600, whiteSpace: "nowrap" };
+  const thD = { ...th, textAlign: "right" };
+  const td = { padding: "6px", borderTop: "1px solid var(--line)", verticalAlign: "top", fontSize: 12.5 };
+  const tdD = { ...td, textAlign: "right", whiteSpace: "nowrap" };
+  const spremiPristup = async () => {
+    setRadi(true);
+    try { await potrosniApi("PUT", "/api/izvodi/pristup", { ids: [...pristup] }); showToast("Pristup spremljen."); setPristup(null); await ucitaj(); } catch (e) { showToast(e.message); } finally { setRadi(false); }
+  };
+  return (
+    <div>
+      <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>
+        Stanje iz zadnjeg spremljenog bankovnog izvoda (most ih čita s diska svake 2 minute). Plaće i ostale isplate radnicima vide se samo kao zbroj, bez imena.
+        <Btn size="sm" variant="ghost" style={{ marginLeft: 8 }} onClick={() => { setGreska(""); ucitaj(); }}>Osvježi</Btn>
+      </p>
+      {greska && <p style={{ color: "var(--rust)", fontSize: 12.5 }}>{greska}</p>}
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${racuni.length}, minmax(240px, 1fr))`, gap: 12, marginBottom: 14 }}>
+        {racuni.map((r) => (
+          <div key={r.kljuc} className="card" onClick={() => { setRacun(r.kljuc); setOtvoren(null); }}
+            style={{ padding: 14, cursor: "pointer", outline: r.kljuc === odabrani?.kljuc ? "2px solid var(--accent, #e0a800)" : "none" }}>
+            <div style={{ fontSize: 12, color: "var(--ink-soft)", fontWeight: 600 }}>{r.naziv} ({r.drzava}){r.iban && <span className="f-mono" style={{ fontWeight: 400, marginLeft: 6 }}>{r.iban}</span>}</div>
+            <div className="f-mono" style={{ fontSize: 24, fontWeight: 700, margin: "4px 0" }}>{r.s.zadnji ? fmtCurDec(r.s.zadnji.zavrsno) : "—"}</div>
+            <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>
+              {r.s.zadnji ? <>na dan {fmtDate(r.s.zadnji.datumDo)} (izvod br. {r.s.zadnji.broj}{r.s.danaOdZadnjeg > 0 ? `, prije ${r.s.danaOdZadnjeg} ${r.s.danaOdZadnjeg === 1 ? "dan" : "dana"}` : ""})</> : "nema izvoda"}
+              {r.s.zadnji?.raspolozivo != null && Math.abs(r.s.zadnji.raspolozivo - r.s.zadnji.zavrsno) > 0.005 && <> · raspoloživo {fmtCurDec(r.s.zadnji.raspolozivo)}</>}
+            </div>
+            {r.s.upozorenja.map((u) => <div key={u} style={{ marginTop: 6, fontSize: 11.5, color: "var(--rust)", display: "flex", gap: 5, alignItems: "flex-start" }}><AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />{u}</div>)}
+          </div>
+        ))}
+      </div>
+
+      {odabrani && (
+        <div className="card" style={{ padding: 12, marginBottom: 14 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
+            <strong style={{ fontSize: 13.5 }}>Izvodi — {odabrani.naziv}</strong>
+            <span style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>
+              {odabrani.most ? <>Most: {odabrani.most.dostupno ? `${brojDatoteka(odabrani.most.brojDatoteka)} u mapi${odabrani.most.zadnja ? `, zadnja spremljena ${odabrani.most.zadnja}` : ""}` : "mapa nije dostupna"}, javio se {new Date(odabrani.most.vrijeme).toLocaleString("hr-HR")}</> : "Most se još nije javio."}
+            </span>
+          </div>
+          {!izvodiOdabranog.length ? <EmptyState text="Još nema izvoda za ovaj račun." /> : (
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr><th style={th}>Datum</th><th style={th}>Br.</th><th style={thD}>Početno</th><th style={thD}>Priljevi</th><th style={thD}>Odljevi</th><th style={thD}>Završno</th><th style={th}>Provjera</th><th style={th} /></tr></thead>
+                <tbody>
+                  {prikazani.map((i) => (
+                    <React.Fragment key={i.id}>
+                      <tr style={{ cursor: "pointer" }} onClick={() => setOtvoren(otvoren === i.id ? null : i.id)}>
+                        <td style={td}>{fmtDate(i.datumDo)}</td>
+                        <td style={{ ...td, fontFamily: "var(--f-mono, monospace)" }}>{i.broj}</td>
+                        <td style={tdD} className="f-mono">{i.pocetno == null ? "—" : fmtCurDec(i.pocetno)}</td>
+                        <td style={{ ...tdD, ...iznosStil(i.priljevi) }} className="f-mono">{i.priljevi ? fmtCurDec(i.priljevi) : ""}</td>
+                        <td style={{ ...tdD, ...iznosStil(i.odljevi) }} className="f-mono">{i.odljevi ? fmtCurDec(i.odljevi) : ""}</td>
+                        <td style={{ ...tdD, fontWeight: 600 }} className="f-mono">{fmtCurDec(i.zavrsno)}</td>
+                        <td style={{ ...td, fontSize: 11.5, color: i.uskladjeno === false ? "var(--rust)" : "var(--ink-faint)" }}>{i.uskladjeno === false ? `ne slaže se (${fmtCurDec(i.razlika)})` : i.uskladjeno ? "u redu" : "—"}</td>
+                        <td style={{ ...td, color: "var(--ink-faint)", fontSize: 11.5, whiteSpace: "nowrap" }}>{(i.stavke || []).length} {otvoren === i.id ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</td>
+                      </tr>
+                      {otvoren === i.id && (
+                        <tr><td colSpan={8} style={{ padding: "0 6px 10px 18px", background: "var(--surface)" }}>
+                          {!(i.stavke || []).length ? <div style={{ fontSize: 12, color: "var(--ink-faint)", padding: 6 }}>Izvod bez stavki.</div> : (
+                            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                              <thead><tr><th style={th}>Datum</th><th style={th}>Vrsta</th><th style={th}>Partner</th><th style={th}>Opis</th><th style={thD}>Iznos</th></tr></thead>
+                              <tbody>
+                                {i.stavke.map((st) => (
+                                  <tr key={st.rb}>
+                                    <td style={{ ...td, whiteSpace: "nowrap" }}>{fmtDate(st.datum)}</td>
+                                    <td style={{ ...td, whiteSpace: "nowrap", color: "var(--ink-soft)" }}>{oznakaStavke(st)}</td>
+                                    <td style={td}>{st.partner || "—"}{st.iban && <div className="f-mono" style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>{st.iban}</div>}</td>
+                                    <td style={{ ...td, color: "var(--ink-soft)", maxWidth: 520 }}>{st.opis}{st.ref && <span className="f-mono" style={{ fontSize: 10.5, color: "var(--ink-faint)", marginLeft: 6 }}>{st.ref}</span>}</td>
+                                    <td style={{ ...tdD, ...iznosStil(st.iznos) }} className="f-mono">{fmtCurDec(st.iznos)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                          {i.izvorNaziv && <div style={{ fontSize: 10.5, color: "var(--ink-faint)", marginTop: 4 }}>Datoteka: {i.izvorNaziv}</div>}
+                        </td></tr>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </tbody>
+              </table>
+              {izvodiOdabranog.length > prikazani.length && <Btn size="sm" variant="ghost" style={{ marginTop: 8 }} onClick={() => setSve(true)}>Prikaži sve izvode ({izvodiOdabranog.length})</Btn>}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="card" style={{ padding: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ fontSize: 12.5 }}>
+            <strong>Karticu Banka vide: </strong>
+            {podaci.pristup.zadano ? "samo glavni administrator (zadano)" : podaci.pristup.osobe.map((o) => o.ime).join(", ")}
+            {!podaci.pristup.zadano && podaci.pristup.tko && <span style={{ color: "var(--ink-faint)", fontSize: 11.5 }}> — zadnju izmjenu: {podaci.pristup.tko}, {fmtDate(podaci.pristup.vrijeme)}</span>}
+          </div>
+          {!pristup && mozeMijenjati && <Btn size="sm" icon={Pencil} onClick={() => {
+            // Samo osobe koje se mogu označiti (aktivne s prijavom) — inače bi netko tko je otišao ostao skriven u popisu i spremanje bi palo.
+            const mogu = new Set(podaci.kandidati.map((k) => k.id));
+            setPristup(new Set([podaci.ja, ...podaci.pristup.osobe.map((o) => o.id)].filter((id) => mogu.has(id) || id === podaci.ja)));
+          }}>Uredi pristup</Btn>}
+        </div>
+        {pristup && (
+          <div style={{ marginTop: 10 }}>
+            <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 6 }}>Označite tko smije vidjeti stanje na računima i izvode. Sebe ne možete maknuti.</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 4, maxHeight: 260, overflowY: "auto" }}>
+              {podaci.kandidati.map((k) => (
+                <label key={k.id} style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12.5 }}>
+                  <input type="checkbox" checked={pristup.has(k.id)} disabled={k.id === podaci.ja}
+                    onChange={(e) => { const n = new Set(pristup); if (e.target.checked) n.add(k.id); else n.delete(k.id); setPristup(n); }} />
+                  {k.ime}
+                </label>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+              <Btn size="sm" variant="primary" disabled={radi} onClick={spremiPristup}>Spremi pristup</Btn>
+              <Btn size="sm" variant="ghost" disabled={radi} onClick={() => setPristup(null)}>Odustani</Btn>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // Jedna stranica za dva modula: "otpremnice" (Otpremnice i CMR) i "fakturiranje" (Financije:
 // fakture, podloge za fakturu, nedovršena proizvodnja, analiza projekata, produktivnost).
 function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, showToast, mojaPozicija, mojId }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, modul);
   // Razduženje materijala nije kartica pozicije: vide ga samo direktor i glavni administrator (i poslužitelj to provjerava).
   const vidiRazduzenje = modul === "fakturiranje" && NADZOR_POZICIJE.includes(mojaPozicija?.id);
-  const tabovi = vidiRazduzenje ? [...dozvKartice, { key: "razduzenje", naziv: "Razduženje materijala" }] : dozvKartice;
+  // Banka (bankovni izvodi i stanje na kontu) nije kartica pozicije: vidi je samo popis pristupa — poslužitelj kaže smije li (i sam to provjerava).
+  const [vidiBanku, setVidiBanku] = useState(false);
+  useEffect(() => {
+    if (modul !== "fakturiranje") return undefined;
+    let ziv = true;
+    potrosniApi("GET", "/api/izvodi/smijem").then((r) => { if (ziv) setVidiBanku(!!r?.smije); }).catch(() => {});
+    return () => { ziv = false; };
+  }, [modul]);
+  const tabovi = [...dozvKartice, ...(vidiRazduzenje ? [{ key: "razduzenje", naziv: "Razduženje materijala" }] : []), ...(vidiBanku ? [{ key: "banka", naziv: "Banka" }] : [])];
   const [tab, setTab] = useState(tabovi[0]?.key || "");
   useKarticaIzIzbornika(modul, tab, setTab, tabovi);
   useEffect(() => { if (!tabovi.some((k) => k.key === tab)) setTab(tabovi[0]?.key || ""); }, [tabovi, tab]);
@@ -25862,6 +26014,7 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
       {tab === "podloge" && <PodlogeZaFakturuTab db={db} update={update} showToast={showToast} mozeMijenjati={mozePodloge} mozeFakture={mozeFakture} onNapraviFakturu={otvoriFakturuIzPodloge} />}
       {tab === "fakturirano" && <FakturiranoPoMjesecimaTab db={db} />}
       {tab === "razduzenje" && vidiRazduzenje && <RazduzenjeMaterijalaTab db={db} showToast={showToast} />}
+      {tab === "banka" && vidiBanku && <BankaTab showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} />}
       {tab === "izvoz" && <FaktureIzvozTab db={db} update={update} showToast={showToast} mozeMijenjati={mozeIzvoz} mojId={mojId} />}
       {tab === "nedovrsena" && <NedovrsenaProizvodnjaView db={db} update={update} showToast={showToast} mozeMijenjati={mozeNedovrsenu} mojId={mojId} />}
       {tab === "produktivnost" && <ProduktivnostView db={db} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozeProduktivnost} />}

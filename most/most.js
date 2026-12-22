@@ -24,6 +24,7 @@ import { obradiKupaonice } from "./lib/kupaonice.js";
 import { popisSkenova, spremiSken, izradiRechnung } from "./lib/izvoz.js";
 import { obradiKonplastDokumente } from "./lib/konplast-primke.js";
 import { obradiAvanseKonplasta } from "./lib/avansi-konplast.js";
+import { obradiIzvode } from "./lib/izvodi.js";
 
 const mapaMosta = path.dirname(fileURLToPath(import.meta.url));
 try { process.loadEnvFile(path.join(mapaMosta, ".env")); } catch { /* .env nije obavezan ako su varijable već postavljene */ }
@@ -62,6 +63,9 @@ okolina.datotekaStanjaIzlaznih = path.join(mapaMosta, "izlazni-racuni-stanje.jso
 okolina.datotekaStanjaPrimki = path.join(mapaMosta, "konplast-primke-stanje.json");
 // Avansni računi (A-Konto N/1/3): što je u Konplastu (IP) i u mapi PREDUJAM → ERP (prijedlog broja, usporedba), lib/avansi-konplast.js.
 const datotekaStanjaAvansa = path.join(mapaMosta, "avansi-konplast-stanje.json");
+// Bankovni izvodi (RBA camt.053 XML, Deutsche Bank PDF) → ERP, stanje na kontu (lib/izvodi.js); mape iz postavke.json "mapeIzvoda" ili zadane.
+okolina.datotekaStanjaIzvoda = path.join(mapaMosta, "izvodi-stanje.json");
+okolina.mapeIzvoda = okolina.postavke.mapeIzvoda || {};
 // Mapa sigurnosnih kopija (ista kao BACKUP_MAPA programa za kopije) — most iz nje samo čita stanje kopija za ERP (Stanje servera).
 const mapaKopija = process.env.MAPA_KOPIJA || okolina.postavke.mapaKopija || "";
 const pokrenut = new Date().toISOString();
@@ -174,8 +178,8 @@ let greskaUtovaraPrijavljena = false;
 let greskaDokumenataZPrijavljena = false;
 // Izvještaj o serveru svake minute, traženje mapa projekata svakih 10 minuta, struktura mapa novih projekata svake minute i pregled
 // mapa aktivnih projekata svakih 5 minuta, uz premještanje mapa arhiviranih projekata u Arhivu (greška se u zapisnik upisuje jednom, do oporavka).
-let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0, zadnjiIzlazni = 0, zadnjeKupaonice = 0, zadnjePrimke = 0, zadnjiAvansi = 0;
-let greskaUlaznih = false, greskaOvjerenih = false, greskaIzlaznih = false, greskaKupaonica = false, greskaPrimki = false, greskaAvansa = false;
+let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0, zadnjiIzlazni = 0, zadnjeKupaonice = 0, zadnjePrimke = 0, zadnjiAvansi = 0, zadnjiIzvodi = 0;
+let greskaUlaznih = false, greskaOvjerenih = false, greskaIzlaznih = false, greskaKupaonica = false, greskaPrimki = false, greskaAvansa = false, greskaIzvoda = false;
 let greskaStanja = false, greskaMapa = false, greskaStrukture = false, greskaDokumenata = false, greskaArhive = false, greskaMapaPonuda = false;
 for (;;) {
   provjeriPogone();
@@ -247,6 +251,17 @@ for (;;) {
     } catch (e) {
       if (!greskaAvansa && !greskaPrijavljena) log("Avansni računi (Konplast / PREDUJAM): nije uspjelo:", e.message);
       greskaAvansa = true;
+    }
+  }
+  // Bankovni izvodi → ERP (stanje na kontu), svake 2 minute; samo čitanje mapa izvoda; zasebno, da greška ne zaustavi ostalo.
+  if (Date.now() - zadnjiIzvodi >= 2 * 60_000) {
+    zadnjiIzvodi = Date.now();
+    try {
+      await obradiIzvode(api, apiDatoteka, okolina, log);
+      greskaIzvoda = false;
+    } catch (e) {
+      if (!greskaIzvoda && !greskaPrijavljena) log("Bankovni izvodi: nije uspjelo:", e.message);
+      greskaIzvoda = true;
     }
   }
   // Plan proizvodnje kupaonica i Typenaufstellung → ERP, svake 2 minute (samo čitanje Z:); zasebno, da greška ne zaustavi ostalo.
