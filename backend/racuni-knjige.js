@@ -4,7 +4,9 @@
 //    Spremaju se u knjige_izvori (zadnja inačica po vrsti i godini). Pravila tumačenja žive u racuni-izracun.js — mijenjaju se bez restarta mosta.
 //  • Uz to: izlazni računi iz ERP-a (izlazni_racuni) i stavke bankovnih izvoda (bankovni_izvodi): priljevi za naplatu, odljevi za ulazne.
 //  • Pristup: popis po osobi (racuni_postavke "pristup"); prazan popis = glavni administrator, koji se pri prvom otvaranju upisuje na popis
-//    (pristup tada ne ovisi o poziciji). Odluka vlasnika 22.12.2026.: za sada samo on; kasnije knjigovodstvo (naplata, ulazni).
+//    (pristup tada ne ovisi o poziciji). Podaci i izmjena pristupa traže i otključanu Banku (šifra Banke, token X-Banka-Token, izvodi.js) —
+//    kartice pokazuju stavke bankovnih izvoda (odluka vlasnika 22.12.2026.).
+//    Odluka vlasnika 22.12.2026.: za sada samo on; kasnije knjigovodstvo (naplata, ulazni).
 const { procitajSpecifikaciju, izracunNaplate, procitajKnjiguUlaznih, izracunUlaznih } = require("./racuni-izracun");
 
 const ADMIN_POZICIJA = "poz-administrator";
@@ -38,6 +40,8 @@ const SQL = {
 
 function registrirajRacuneKnjige(app, d) {
   const { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, mostAutentikacija } = d;
+  // bez funkcije za šifru Banke (npr. stari poziv) kartice se ne otvaraju — sigurnija strana
+  const trazOtkljucanuBanku = d.trazOtkljucanuBanku || (() => { throw Object.assign(greska(423, "Banka je zaključana — upišite šifru."), { zakljucano: true }); });
 
   const pripremi = async () => {
     try {
@@ -54,7 +58,7 @@ function registrirajRacuneKnjige(app, d) {
 
   const obradi = (fn) => async (req, res) => {
     try { await fn(req, res); } catch (e) {
-      if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message });
+      if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message, ...(e.zakljucano ? { zakljucano: true } : {}) });
       console.error("Greška računa (naplata/ulazni):", e);
       res.status(500).json({ error: "Greška na poslužitelju — pokušaj ponovno." });
     }
@@ -101,6 +105,7 @@ function registrirajRacuneKnjige(app, d) {
 
   app.get("/api/racuni/naplata", autentikacija, obradi(async (req, res) => {
     await trazPristup(req);
+    trazOtkljucanuBanku(req);
     const { novi, stari, godina } = await ucitajIzvore("izlazni");
     const odGodine = stari ? godina - 1 : godina;
     const [izlazni, stavke] = await Promise.all([
@@ -122,6 +127,7 @@ function registrirajRacuneKnjige(app, d) {
 
   app.get("/api/racuni/ulazni", autentikacija, obradi(async (req, res) => {
     await trazPristup(req);
+    trazOtkljucanuBanku(req);
     const { novi, stari, godina } = await ucitajIzvore("ulazni");
     const stavke = await stavkeIzvoda(`${stari ? godina - 1 : godina}-01-01`);
     // Knjiga nove godine + računi prethodne godine (isti dobavljač i broj: vrijedi nova knjiga).
@@ -137,6 +143,7 @@ function registrirajRacuneKnjige(app, d) {
 
   app.put("/api/racuni/pristup", autentikacija, obradi(async (req, res) => {
     await trazPristup(req);
+    trazOtkljucanuBanku(req);
     if ((await ucitajPozicijuZaposlenika(req.zaposlenikId))?.samoPregled === true) throw greska(403, "Vaša pozicija ima samo pregled — izmjene nisu moguće.");
     const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String))];
     if (!ids.length || ids.length > 20 || ids.some((x) => !ID_OBLIK.test(x))) throw greska(400, "Odaberite od 1 do 20 osoba.");

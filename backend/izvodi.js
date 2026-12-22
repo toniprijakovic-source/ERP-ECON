@@ -498,7 +498,7 @@ function registrirajIzvode(app, d) {
     }));
   }
 
-  return { pripremi };
+  return { pripremi, trazOtkljucano };
 }
 
 module.exports = { registrirajIzvode, procitajCamt, procitajDbPdf, pripremiIzvod, jePlacaTekst, imenaZaposlenika, RACUNI };

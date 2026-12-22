@@ -25936,6 +25936,30 @@ function PromjenaSifreBanke({ onGotovo, onOdustani, showToast }) {
   );
 }
 
+// Računi naplata / Računi ulazni pokazuju stavke bankovnih izvoda → traže istu šifru Banke (isti token, 5 min) kao kartica Banka.
+function RacuniSaSifromBanke({ children }) {
+  // null = provjera; { imaSifru } = zaključano; "otkljucano"
+  const [stanje, setStanje] = useState(bankaTokenVrijedi() ? "otkljucano" : null);
+  const [kljuc, setKljuc] = useState(0); // novo otključavanje → kartica se ponovno učita
+  const zakljucaj = async () => {
+    bankaOtkljucano = null;
+    try { const r = await bankaApi("GET", "/api/izvodi/smijem"); setStanje({ imaSifru: !!r.imaSifru, smije: r.smije !== false }); } catch { setStanje({ imaSifru: true, smije: true }); }
+  };
+  useEffect(() => { if (stanje !== "otkljucano") zakljucaj(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (stanje !== "otkljucano") return undefined;
+    const t = setInterval(() => { if (!bankaTokenVrijedi()) zakljucaj(); }, 1000);
+    return () => clearInterval(t);
+  }, [stanje]); // eslint-disable-line react-hooks/exhaustive-deps
+  const api = async (metoda, putanja, tijelo) => {
+    try { return await bankaApi(metoda, putanja, tijelo); } catch (e) { if (e.zakljucano) zakljucaj(); throw e; }
+  };
+  if (stanje === null) return <EmptyState text="Provjera…" />;
+  if (stanje !== "otkljucano" && stanje.smije === false) return <p style={{ color: "var(--rust)", fontSize: 13 }}>Kartice traže šifru Banke, a vi nemate pristup kartici Banka.</p>;
+  if (stanje !== "otkljucano") return <BankaZakljucano imaSifru={stanje.imaSifru} onOtkljucano={() => { setStanje("otkljucano"); setKljuc((k) => k + 1); }} />;
+  return <React.Fragment key={kljuc}>{children(api)}</React.Fragment>;
+}
+
 function BankaTab({ showToast, mozeMijenjati }) {
   const [podaci, setPodaci] = useState(null);
   const [greska, setGreska] = useState("");
@@ -26189,8 +26213,8 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
       {tab === "fakturirano" && <FakturiranoPoMjesecimaTab db={db} />}
       {tab === "razduzenje" && vidiRazduzenje && <RazduzenjeMaterijalaTab db={db} showToast={showToast} />}
       {tab === "banka" && vidiBanku && <BankaTab showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} />}
-      {tab === "racuninaplata" && vidiRacune && <NaplataRacunaTab api={potrosniApi} showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} preuzmiDatoteku={preuzmiDatoteku} />}
-      {tab === "racuniulazni" && vidiRacune && <UlazniRacuniKnjigaTab api={potrosniApi} />}
+      {tab === "racuninaplata" && vidiRacune && <RacuniSaSifromBanke>{(api) => <NaplataRacunaTab api={api} showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} preuzmiDatoteku={preuzmiDatoteku} />}</RacuniSaSifromBanke>}
+      {tab === "racuniulazni" && vidiRacune && <RacuniSaSifromBanke>{(api) => <UlazniRacuniKnjigaTab api={api} />}</RacuniSaSifromBanke>}
       {tab === "izvoz" && <FaktureIzvozTab db={db} update={update} showToast={showToast} mozeMijenjati={mozeIzvoz} mojId={mojId} />}
       {tab === "nedovrsena" && <NedovrsenaProizvodnjaView db={db} update={update} showToast={showToast} mozeMijenjati={mozeNedovrsenu} mojId={mojId} />}
       {tab === "produktivnost" && <ProduktivnostView db={db} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozeProduktivnost} />}
