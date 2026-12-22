@@ -422,15 +422,27 @@ const OTPAD_LIM_ZADANO = 10;
 // i preostale komade (najviše ih upakira / ostavlja najmanje otpada) — ne uvijek najkraća
 // koja stane trenutni komad, jer bi to npr. za pet komada od 4 m otvorilo pet šipki od 6 m
 // (10 m otpada) umjesto dvije šipke od 12 m (4 m otpada, jer u 12 m stanu tri komada od 4 m).
-const optimizirajProfile = (duljineKomada) => {
+// duljineSipki = dopuštene duljine šipki za taj profil (npr. samo [6] kad profil ne postoji u 12 m).
+// Komad dulji od najdulje dopuštene šipke ne može se izrezati — broji se kao zasebna šipka
+// svoje duljine i označava (predugiKomadi), da korisnik vidi upozorenje.
+const optimizirajProfile = (duljineKomada, duljineSipki = DULJINE_SIPKI_M) => {
+  const dopustene = (duljineSipki || []).map(Number).filter((d) => d > 0);
+  const kandidati = dopustene.length ? dopustene : DULJINE_SIPKI_M;
   const preostali = [...duljineKomada].sort((a, b) => b - a);
   const sipke = [];
+  let predugiKomadi = 0;
   while (preostali.length) {
     const trenutni = preostali[0];
     const otvorena = sipke.find((s) => s.preostalo + 1e-9 >= trenutni);
     if (otvorena) { otvorena.preostalo -= trenutni; preostali.shift(); continue; }
+    if (!kandidati.some((d) => d + 1e-9 >= trenutni)) {
+      predugiKomadi++;
+      sipke.push({ duljinaSipke: trenutni, preostalo: 0 });
+      preostali.shift();
+      continue;
+    }
     let najboljaDuljina = null, najboljiBrojKomada = -1, najboljiOtpad = Infinity;
-    DULJINE_SIPKI_M.filter((d) => d + 1e-9 >= trenutni).forEach((kandidat) => {
+    kandidati.filter((d) => d + 1e-9 >= trenutni).forEach((kandidat) => {
       let preostaloProba = kandidat, brojKomada = 0;
       preostali.forEach((d) => { if (preostaloProba + 1e-9 >= d) { preostaloProba -= d; brojKomada++; } });
       if (brojKomada > najboljiBrojKomada || (brojKomada === najboljiBrojKomada && preostaloProba < najboljiOtpad)) {
@@ -441,16 +453,27 @@ const optimizirajProfile = (duljineKomada) => {
   }
   const brojPo6 = sipke.filter((s) => s.duljinaSipke === 6).length;
   const brojPo12 = sipke.filter((s) => s.duljinaSipke === 12).length;
+  const poDuljini = new Map();
+  sipke.forEach((x) => poDuljini.set(x.duljinaSipke, (poDuljini.get(x.duljinaSipke) || 0) + 1));
+  const sipkePoDuljini = [...poDuljini.entries()].sort((a, b) => a[0] - b[0]).map(([duljina, broj]) => ({ duljina, broj }));
   const ukupnoNabavljeno = sipke.reduce((s, x) => s + x.duljinaSipke, 0);
   const ukupnoPotrebno = duljineKomada.reduce((s, d) => s + d, 0);
-  return { brojPo6, brojPo12, ukupnoNabavljeno, ukupnoPotrebno, otpadM: ukupnoNabavljeno - ukupnoPotrebno };
+  return { brojPo6, brojPo12, sipkePoDuljini, predugiKomadi, ukupnoNabavljeno, ukupnoPotrebno, otpadM: ukupnoNabavljeno - ukupnoPotrebno };
+};
+
+// Izbor duljine šipke po profilu u ponudi: "auto" (ili prazno) = 6 i 12 m, optimizacija bira;
+// broj > 0 = samo ta duljina (npr. 6 kad profil ne postoji u 12 m). 0 = "druga duljina" još
+// nije upisana — računa se kao "auto" dok korisnik ne upiše broj.
+const dopusteneDuljineSipke = (izbor) => {
+  const n = Number(izbor);
+  return izbor !== "auto" && izbor != null && izbor !== "" && n > 0 ? [n] : DULJINE_SIPKI_M;
 };
 
 // Potreban sirovi materijal iz pozicija ponude: profili se optimiziraju u standardne šipke (6/12 m);
 // limovi se ne slažu (2D nesting), nego se procjenjuje ukupna masa iz zbroja površina po debljini + otpad %
 // — otpad se zadaje po tipu lima (katalogId), jer različite debljine/dimenzije limova imaju različit
 // realan gubitak pri rezanju; ako korisnik nije sam upisao postotak za taj tip, koristi se zadani (10%).
-const izracunPotrebnogMaterijala = (pozicije, katalog, otpadLimPoTipu = {}) => {
+const izracunPotrebnogMaterijala = (pozicije, katalog, otpadLimPoTipu = {}, duljinaSipkePoTipu = {}) => {
   const profiliPoTipu = new Map();
   const limoviPoTipu = new Map();
 
@@ -476,7 +499,10 @@ const izracunPotrebnogMaterijala = (pozicije, katalog, otpadLimPoTipu = {}) => {
     });
   });
 
-  const profili = [...profiliPoTipu.entries()].map(([id, v]) => ({ katalogId: id, oznaka: v.oznaka, brojKomada: v.komadi.length, ...optimizirajProfile(v.komadi) }));
+  const profili = [...profiliPoTipu.entries()].map(([id, v]) => {
+    const duljinaSipke = duljinaSipkePoTipu?.[id] ?? "auto";
+    return { katalogId: id, oznaka: v.oznaka, brojKomada: v.komadi.length, duljinaSipke, ...optimizirajProfile(v.komadi, dopusteneDuljineSipke(duljinaSipke)) };
+  });
   const limovi = [...limoviPoTipu.entries()].map(([id, v]) => {
     const otpadPostotak = otpadLimPoTipu?.[id] ?? OTPAD_LIM_ZADANO;
     const povrsinaSOtpadom = v.povrsinaM2 * (1 + (Number(otpadPostotak) || 0) / 100);
@@ -549,7 +575,7 @@ const izracunPonude = (ponuda, materijali, cjenikRadaZadani, katalog = [], kvali
   const popust = primijeniPopust(cijenaPrijePopusta, ponuda);
   const cijenaKonacna = popust.nakon;
 
-  const potrebanMaterijal = izracunPotrebnogMaterijala(ponuda.pozicije || [], katalog, ponuda.otpadLimPoTipu);
+  const potrebanMaterijal = izracunPotrebnogMaterijala(ponuda.pozicije || [], katalog, ponuda.otpadLimPoTipu, ponuda.duljinaSipkePoTipu);
 
   return {
     satiPoOperaciji, dodatneOperacije, trosakRada, trosakMaterijala, trosakOstalo, ukupnoSati,
@@ -14756,7 +14782,7 @@ function StavkaPozicijeRedak({ stavka: s, katalog, grupe, kvalitete, onAzuriraj,
   );
 }
 
-function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], kvalitete = [], satnicaMontaza = 0, calc, azurirajOtpadLima, materijaliSkladiste, narudzbenice, napomenaNjemacki, setNapomenaNjemacki, poznateOperacije = [] }) {
+function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], kvalitete = [], satnicaMontaza = 0, calc, azurirajOtpadLima, azurirajDuljinuSipke, materijaliSkladiste, narudzbenice, napomenaNjemacki, setNapomenaNjemacki, poznateOperacije = [] }) {
   const [otvorene, setOtvorene] = useState(() => Object.fromEntries(pozicije.map((p) => [p.id, true])));
   const toggle = (id) => setOtvorene((o) => ({ ...o, [id]: !o[id] }));
   const grupe = katalogPoTipu(katalog);
@@ -15085,18 +15111,39 @@ function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], 
           )}
           {calc.potrebanMaterijal.profili.length > 0 && (
             <table className="erp-table" style={{ marginBottom: 10 }}>
-              <thead><tr><th>Profil</th><th style={{ width: 70 }}>Komada</th><th style={{ width: 90 }}>Potrebno (m)</th><th style={{ width: 80 }}>Šipki 6m</th><th style={{ width: 80 }}>Šipki 12m</th><th style={{ width: 80 }}>Otpad (m)</th></tr></thead>
+              <thead><tr><th>Profil</th><th style={{ width: 70 }}>Komada</th><th style={{ width: 90 }}>Potrebno (m)</th><th style={{ width: 230 }}>Dužina šipke</th><th style={{ width: 150 }}>Šipki</th><th style={{ width: 80 }}>Otpad (m)</th></tr></thead>
               <tbody>
-                {calc.potrebanMaterijal.profili.map((p) => (
-                  <tr key={p.katalogId}>
-                    <td>{p.oznaka}</td>
-                    <td className="f-mono">{p.brojKomada}</td>
-                    <td className="f-mono">{p.ukupnoPotrebno.toFixed(2)}</td>
-                    <td className="f-mono">{p.brojPo6}</td>
-                    <td className="f-mono">{p.brojPo12}</td>
-                    <td className="f-mono" style={{ color: "var(--ink-faint)" }}>{p.otpadM.toFixed(2)}</td>
-                  </tr>
-                ))}
+                {calc.potrebanMaterijal.profili.map((p) => {
+                  const izbor = p.duljinaSipke;
+                  const izborSelect = izbor == null || izbor === "auto" || izbor === "" ? "auto" : (Number(izbor) === 6 || Number(izbor) === 12 ? String(Number(izbor)) : "druga");
+                  return (
+                    <tr key={p.katalogId}>
+                      <td>{p.oznaka}</td>
+                      <td className="f-mono">{p.brojKomada}</td>
+                      <td className="f-mono">{p.ukupnoPotrebno.toFixed(2)}</td>
+                      <td>
+                        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                          <select className="select" style={{ flex: 1, minWidth: 0 }} value={izborSelect} disabled={!azurirajDuljinuSipke}
+                            onChange={(e) => azurirajDuljinuSipke(p.katalogId, e.target.value === "auto" ? "auto" : e.target.value === "druga" ? 0 : Number(e.target.value))}>
+                            <option value="auto">6 i 12 m (najbolje)</option>
+                            <option value="6">Samo 6 m</option>
+                            <option value="12">Samo 12 m</option>
+                            <option value="druga">Druga dužina…</option>
+                          </select>
+                          {izborSelect === "druga" && (
+                            <input className="input f-mono" style={{ width: 70 }} type="number" min="0.5" step="0.5" placeholder="m" value={Number(izbor) > 0 ? izbor : ""}
+                              onChange={(e) => azurirajDuljinuSipke(p.katalogId, e.target.value === "" ? 0 : Number(e.target.value))} />
+                          )}
+                        </div>
+                      </td>
+                      <td className="f-mono">
+                        {(p.sipkePoDuljini || []).map((x) => `${x.broj} × ${String(x.duljina).replace(".", ",")} m`).join(" + ") || "—"}
+                        {p.predugiKomadi > 0 && <div style={{ fontSize: 11, color: "var(--rust)", fontFamily: "inherit" }}>{p.predugiKomadi} kom dulji od šipke</div>}
+                      </td>
+                      <td className="f-mono" style={{ color: "var(--ink-faint)" }}>{p.otpadM.toFixed(2)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -18918,7 +18965,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   const emptyProj = () => ({ sifra: "", naziv: "", kupacId: db.kupci[0]?.id || "", status: "Ponuda", vrijednost: 0, rokPocetka: todayISO(), rokZavrsetka: todayISO(), opis: "", voditeljId: "", kontaktOsoba: "", kontaktEmail: "", kontaktTelefon: "", mjestoIsporuke: "", zadaci: noviZadaciIzStandarda(), faze: praznaFazaSati() });
   const [projForm, setProjForm] = useState(emptyProj());
 
-  const emptyPon = () => ({ id: null, broj: sljedeciBroj(db.ponude, "broj", prefiksGodine("PON")), naziv: "", kupacId: db.kupci[0]?.id || "", kontaktOsoba: prezimeOsobe(glavniKontakt(db.kupci[0])?.ime), kontaktOsobaTitula: "herr", datum: todayISO(), status: "U izradi", napomena: "", projektId: null, izradioId: mojId || "", pozicije: [], sirovineStavke: [], satnicaMontaza: 0, satniceRada: {}, otpadLimPoTipu: {}, postotakMarze: 0, postotakPopusta: 0, napomenaNjemacki: NJEMACKI_UVJETI_ZADANO, trziste: zadanoTrziste({ kupacId: db.kupci[0]?.id }, db.kupci[0], db.ponude) });
+  const emptyPon = () => ({ id: null, broj: sljedeciBroj(db.ponude, "broj", prefiksGodine("PON")), naziv: "", kupacId: db.kupci[0]?.id || "", kontaktOsoba: prezimeOsobe(glavniKontakt(db.kupci[0])?.ime), kontaktOsobaTitula: "herr", datum: todayISO(), status: "U izradi", napomena: "", projektId: null, izradioId: mojId || "", pozicije: [], sirovineStavke: [], satnicaMontaza: 0, satniceRada: {}, otpadLimPoTipu: {}, duljinaSipkePoTipu: {}, postotakMarze: 0, postotakPopusta: 0, napomenaNjemacki: NJEMACKI_UVJETI_ZADANO, trziste: zadanoTrziste({ kupacId: db.kupci[0]?.id }, db.kupci[0], db.ponude) });
   const [ponForm, setPonForm] = useState(emptyPon());
   const [cjenikOpen, setCjenikOpen] = useState(false);
   const [cjenikLaseraOpen, setCjenikLaseraOpen] = useState(false);
@@ -19202,13 +19249,13 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     // kao JEDAN zajednički popis, pa se ovdje zbrajaju preko svih stavki.
     const sviMaterijalStavke = (ponuda.pozicije || []).flatMap((p) => p.materijalStavke || []);
     const sveOstaleStavke = (ponuda.pozicije || []).flatMap((p) => p.ostaleStavke || []);
-    // Potreban sirovi materijal iz kartice "Materijal" u ponudi (šipke 6 m / 12 m po profilu i limovi s otpadom) prenosi se
+    // Potreban sirovi materijal iz kartice "Materijal" u ponudi (šipke po odabranoj dužini po profilu i limovi s otpadom) prenosi se
     // u projekt kao planirani materijal — u projektu se količine i dalje mogu korigirati. Limovi se prenose u standardnim
     // pločama 3000×1500 mm (broj ploča = površina s otpadom / 4,5 m², zaokruženo gore).
     const potrebno = izracun.potrebanMaterijal || { profili: [], limovi: [] };
     const kgPoM = (katalogId) => Number(db.katalogProfila.find((k) => k.id === katalogId)?.vrijednost) || 0;
     const materijalIzPonude = [
-      ...potrebno.profili.flatMap((p) => [[6, p.brojPo6], [12, p.brojPo12]].filter(([, n]) => n > 0).map(([duljina, n]) => ({
+      ...potrebno.profili.flatMap((p) => (p.sipkePoDuljini || [{ duljina: 6, broj: p.brojPo6 }, { duljina: 12, broj: p.brojPo12 }]).filter((x) => x.broj > 0).map(({ duljina, broj: n }) => ({
         materijalId: "", katalogId: p.katalogId, nacinUnosa: "duzina", duzinaM: duljina, sirinaM: 1.25, komada: n,
         kolicina: Math.round(duljina * n * kgPoM(p.katalogId) * 100) / 100, cijenaPoJed: 1.15, kvaliteta: "", izPonude: true,
       }))),
@@ -19525,6 +19572,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
         const calc = izracunPonude(ponForm, db.materijali, db.cjenikRada, db.katalogProfila, db.kvaliteteMaterijala);
 
         const azurirajOtpadLima = (katalogId, postotak) => setPonForm({ ...ponForm, otpadLimPoTipu: { ...(ponForm.otpadLimPoTipu || {}), [katalogId]: postotak } });
+        const azurirajDuljinuSipke = (katalogId, duljina) => setPonForm({ ...ponForm, duljinaSipkePoTipu: { ...(ponForm.duljinaSipkePoTipu || {}), [katalogId]: duljina } });
 
         const spremljenaPon = ponForm.id ? db.ponude.find((p) => p.id === ponForm.id) : null;
         const zaReviziju = !!spremljenaPon && !ponudaNijePoslana(spremljenaPon) && !imaNovijuReviziju(db.ponude, spremljenaPon);
@@ -19585,7 +19633,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
             </div>
             <div style={{ marginTop: 8, marginBottom: 16 }}>
               <PozicijeEditor pozicije={ponForm.pozicije} setPozicije={(rows) => setPonForm({ ...ponForm, pozicije: rows })} cjenikRada={cjenikZaPonudu(ponForm, db.cjenikRada)} katalog={db.katalogProfila} kvalitete={db.kvaliteteMaterijala} satnicaMontaza={ponForm.satnicaMontaza} calc={calc}
-                azurirajOtpadLima={azurirajOtpadLima}
+                azurirajOtpadLima={azurirajOtpadLima} azurirajDuljinuSipke={azurirajDuljinuSipke}
                 materijaliSkladiste={db.materijali} narudzbenice={db.narudzbenice}
                 napomenaNjemacki={ponForm.napomenaNjemacki} setNapomenaNjemacki={(v) => setPonForm({ ...ponForm, napomenaNjemacki: v })}
                 poznateOperacije={poznateOperacije} />
