@@ -56,9 +56,11 @@ $Godine = @($TekucaGodina, ($TekucaGodina - 1), ($TekucaGodina - 2))
 $DozvoljenKorijen = '^' + [regex]::Escape($Disk) + '\\ECON_\d{4}(\\|$)'
 # Mape projekata, od tekuce godine unatrag: ime pocinje sifrom projekta, npr. "RN 01-33_Regal za limove" (i "..._ZAVRŠEN").
 $MapeProjekata = @($Godine | ForEach-Object { $Disk + '\ECON_' + $_ + '\ECON_' + $_ + '\Econ_' + $_ + '_Projekti' })
-# Mape s atestima, redom prednosti: nova (po maticnom broju: 3706.pdf, dodatne stranice 3706.1.pdf) za sve godine, pa stara (1719-1.pdf).
+# Mape s atestima, redom prednosti: nova (po maticnom broju: 3706.pdf, dodatne stranice 3706.1.pdf), pa stara (1719-1.pdf).
+# Za svaku: najprije trajna mapa Z:\ECON_TRAJNO\Econ_Kontrola kvalitete (od 2027.), pa godisnje mape (tekuca i dvije prethodne).
 $MapeAtesta = @()
 foreach ($naziv in @('Atesti materijala ERP', 'Atesti materijala')) {
+  $MapeAtesta += ($Disk + '\ECON_TRAJNO\Econ_Kontrola kvalitete\' + $naziv)
   foreach ($g in $Godine) { $MapeAtesta += ($Disk + '\ECON_' + $g + '\ECON_' + $g + '\Econ_' + $g + '_Kontrola kvalitete\' + $naziv) }
 }
 $DozvoljenaOznaka = '^[A-Za-z0-9_-]{1,40}$'

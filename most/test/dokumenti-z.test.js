@@ -43,6 +43,20 @@ try {
   r = spremiDokument({ mapa: "otpremnice", godina: 2026, naziv: "OTP-30-11-2_26.pdf", nacin: "novi" }, PDF("o"), okolina);
   provjeri(r.putanja === path.join(god, "Econ_2026_Podloge", "Otpremnice", "2026", "OTP-30-11-2_26.pdf"), "otpremnica: Podloge\\Otpremnice\\<godina> (podmape koje fale se stvaraju unutar godine)");
 
+  // Od 2027. otpremnice i CMR idu u Econ_<god>_Otpremnice i CMR (Podloge su u ECON_TRAJNO); 2026. ostaje u Podlogama.
+  const god27 = path.join(baza, "ECON_2027", "ECON_2027");
+  fs.mkdirSync(god27, { recursive: true });
+  r = spremiDokument({ mapa: "otpremnice", godina: 2027, naziv: "OTP-04-01-1_27.pdf", nacin: "novi" }, PDF("o27"), okolina);
+  provjeri(r.status === "spremljeno" && r.putanja === path.join(god27, "Econ_2027_Otpremnice i CMR", "Otpremnice", "OTP-04-01-1_27.pdf"), "otpremnica 2027.: Econ_2027_Otpremnice i CMR\\Otpremnice");
+  r = spremiDokument({ mapa: "cmr", godina: 2027, naziv: "270104_CMR_RN_170-330.pdf", nacin: "novi" }, PDF("c27"), okolina);
+  provjeri(r.status === "spremljeno" && r.putanja === path.join(god27, "Econ_2027_Otpremnice i CMR", "CMR", "270104_CMR_RN_170-330.pdf"), "CMR 2027.: Econ_2027_Otpremnice i CMR\\CMR");
+  provjeri(!fs.existsSync(path.join(god27, "Econ_2027_Podloge")), "u 2027. se NE stvara Econ_2027_Podloge");
+  r = spremiDokument({ mapa: "cmr", godina: 2026, naziv: "261230_CMR_RN_170-298.pdf", nacin: "novi" }, PDF("c26"), okolina);
+  provjeri(r.putanja === path.join(god, "Econ_2026_Podloge", "CMR-ispunjeno", "261230_CMR_RN_170-298.pdf"), "CMR s datumom iz 2026. i dalje ide u Podloge\\CMR-ispunjeno 2026.");
+  r = spremiDokument({ mapa: "nabava", godina: 2027, naziv: "Narudžba NAR-2027-001.pdf", nacin: "novi" }, PDF("n27"), okolina);
+  provjeri(r.putanja === path.join(god27, "Econ_2027_Nabava", "Narudžba NAR-2027-001.pdf"), "ostale mape u 2027. nepromijenjene (Nabava)");
+  fs.rmSync(path.join(baza, "ECON_2027"), { recursive: true, force: true }); // dalje se provjerava da se mapa 2027. ne stvara sama
+
   let e = baci(() => spremiDokument({ mapa: "ponudeHR", godina: 2027, naziv: "PON-2027-001.pdf" }, PDF("x"), okolina));
   provjeri(e instanceof Greska && /Mapa godine ne postoji/.test(e.message) && !fs.existsSync(path.join(baza, "ECON_2027")), "mapa godine koja ne postoji se NE stvara");
   e = baci(() => spremiDokument({ mapa: "../../Windows", godina: 2026, naziv: "a.pdf" }, PDF("x"), okolina));

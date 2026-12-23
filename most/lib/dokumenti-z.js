@@ -43,6 +43,20 @@ export const MAPE_DOKUMENATA = {
   // Excel razduženja materijala zaključanog mjeseca (11_studeni 2026..xlsx); godina = godina mjeseca razduženja.
   razduzenja: "Econ_{godina}_Knjigovodstvo/RAZDUŽENJA MATERIJALA",
 };
+// Mape koje se mijenjaju od neke godine (ključ = prva godina). Od 2027. Podloge su u Z:\ECON_TRAJNO, a otpremnice i CMR imaju svoju
+// godišnju mapu "Econ_2027_Otpremnice i CMR"; dokumenti s datumom iz 2026. i ranije i dalje idu u Podloge svoje godine.
+export const MAPE_DOKUMENATA_OD_GODINE = {
+  2027: {
+    otpremnice: "Econ_{godina}_Otpremnice i CMR/Otpremnice",
+    cmr: "Econ_{godina}_Otpremnice i CMR/CMR",
+  },
+};
+// Mape za godinu: zadane, pa izmjene od godine (redom), pa postavke.json → mapeDokumenata.
+export function mapeZaGodinu(godina, postavke) {
+  const izmjene = Object.keys(MAPE_DOKUMENATA_OD_GODINE).map(Number).filter((g) => g <= godina).sort((a, b) => a - b)
+    .map((g) => MAPE_DOKUMENATA_OD_GODINE[g]);
+  return Object.assign({}, MAPE_DOKUMENATA, ...izmjene, postavke?.mapeDokumenata || {});
+}
 // Mape unutar mape projekta (ERP uz oznaku šalje šifru i upisanu "Mapu projekta"). Podmapa se traži po imenu bez početnog rednog broja
 // ("01 Narudžba" → "narudžba", NFC i mala slova); prednost ima ime s rednim brojem (nova struktura), pa redoslijed imena. Ako je nema,
 // stvara se "nova" — izravno u mapi projekta. Datoteke idu izravno u tu podmapu.
@@ -73,7 +87,7 @@ const imaOznaku = (obj, oznaka) => Object.prototype.hasOwnProperty.call(obj, ozn
 // Koriste je spremanje (ovdje) i čitanje mape PREDUJAM (lib/avansi-konplast.js).
 export function mapaDokumenta(oznaka, godina, okolina, mjesec = "") {
   if (!Number.isInteger(godina) || godina < 2020 || godina > 2100) throw new Greska(`Neispravna godina: ${String(godina).slice(0, 10)}`);
-  const mape = { ...MAPE_DOKUMENATA, ...(okolina.postavke?.mapeDokumenata || {}) };
+  const mape = mapeZaGodinu(godina, okolina.postavke);
   const rel = imaOznaku(mape, oznaka) ? mape[oznaka] : null;
   if (!rel) throw new Greska(`Nepoznata mapa dokumenta: ${String(oznaka).slice(0, 40)}`);
   mjesec = String(mjesec ?? "");

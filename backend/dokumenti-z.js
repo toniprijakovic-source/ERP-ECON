@@ -11,8 +11,8 @@
 //   narudžbenica        Econ_<god>_Nabava\Narudžba NAR-2026-076.pdf
 //   narudžba za transp. Econ_<god>_Nabava\Narudzba za transport\NARUDŽBA ZA TRANSPORT TN-2026-029.pdf
 //   potvrda narudžbe    Econ_<god>_Potvrda narudžbe\Auftragsbestätigung_ 026-20-AB.pdf   (razmak iza _ je namjeran — kao dosadašnji ispis)
-//   otpremnica          Econ_<god>_Podloge\Otpremnice\<god>\OTP-30-11-2_26.pdf
-//   CMR                 Econ_<god>_Podloge\CMR-ispunjeno\261130_CMR_RN_170-298.pdf   (više projekata: RN_170-317+RN_170-314)
+//   otpremnica          Econ_<god>_Podloge\Otpremnice\<god>\OTP-30-11-2_26.pdf   (od 2027.: Econ_<god>_Otpremnice i CMR\Otpremnice\)
+//   CMR                 Econ_<god>_Podloge\CMR-ispunjeno\261130_CMR_RN_170-298.pdf   (više projekata: RN_170-317+RN_170-314; od 2027.: Econ_<god>_Otpremnice i CMR\CMR\)
 //   A-Konto Rechnung    Econ_<god>_Fakture\ECON_Fakture-RzP_<god>\PREDUJAM\Econ_10-1-3_170-330_2026_RzP.pdf   (kao dosadašnji Word; izmjena: _rev1)
 //   razduženje (.xlsx)  Econ_<god>_Knjigovodstvo\RAZDUŽENJA MATERIJALA\11_studeni 2026..xlsx   (godina = godina mjeseca; ponovno zaključan: _rev1)
 //   kopija ponude       <mapa projekta>\01 Narudžba (ili postojeća Narudžba / Bestellung / Auftrag)\PON-2026-047.pdf
@@ -66,7 +66,7 @@ const VRSTE = {
 const OPIS_MAPE = {
   ponudeHR: "Ponude HR", ponudeINO: "Ponude INO", ponudeLaser: "Ponude LASER", upiti: "Upiti", upitiTransport: "Upiti\\Upiti za transport", nabava: "Nabava",
   narudzbeTransporta: "Nabava\\Narudzba za transport", potvrde: "Potvrda narudžbe",
-  otpremnice: "Podloge\\Otpremnice", cmr: "Podloge\\CMR-ispunjeno", planKupaonica: "Projekti\\RN 180 - termini isporuke",
+  otpremnice: "Otpremnice i CMR\\Otpremnice (do 2026. Podloge)", cmr: "Otpremnice i CMR\\CMR (do 2026. Podloge)", planKupaonica: "Projekti\\RN 180 - termini isporuke",
   predujam: "Fakture\\ECON_Fakture-RzP\\PREDUJAM", razduzenja: "Knjigovodstvo\\RAZDUŽENJA MATERIJALA",
   projektNarudzba: "Mapa projekta\\Narudžba", projektObracun: "Mapa projekta\\Aufmaß, Abrechnungsblatt",
 };

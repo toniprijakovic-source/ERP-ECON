@@ -3742,7 +3742,7 @@ export default function App() {
         )}
         {trebaPomocnik && (
           <div role="status" style={{ padding: "8px 24px", background: "var(--info-soft)", borderBottom: "1px solid var(--line)", color: "var(--ink)", fontSize: 13, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-            <span><strong>Instalirajte novog pomoćnika za 2027.</strong> Bez njega se od 1.1.2027. na ovom računalu ne otvaraju mape projekata i atesti s diska Z:. Preuzmite datoteku, pokrenite je (dvoklik) i kliknite „Instalirao sam”. Ako ste pomoćnika instalirali nakon 19.11.2026., samo kliknite „Instalirao sam”.</span>
+            <span><strong>Instalirajte novog pomoćnika za 2027.</strong> Atesti materijala od 2027. su u trajnoj mapi Z:\ECON_TRAJNO, a stari pomoćnik ih tamo ne traži. Preuzmite datoteku, pokrenite je (dvoklik) i kliknite „Instalirao sam”.</span>
             <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <a className="btn btn-primary btn-sm" href={`${URL_POMOCNIKA}?v=${VERZIJA_POMOCNIKA}`} download="econ-pomocnik-instalacija.cmd">Preuzmi pomoćnika</a>
               <Btn size="sm" onClick={() => { potvrdiPomocnika(); showToast("Hvala — pomoćnik je označen kao instaliran na ovom računalu."); }}>Instalirao sam</Btn>
@@ -3832,8 +3832,9 @@ const STIL_LINK_GUMBA = { background: "none", border: "none", padding: 0, cursor
 const izvuciPutanjuMape = (tekst) => { const m = String(tekst || "").match(/([A-Za-z]:\\[^)\n]+|\\\\[^\s)\\]+\\[^)\n]+)/); return m ? m[1].trim() : ""; };
 const urlOtvoriMapu = (putanja) => `econ-mapa:${encodeURIComponent(putanja).replace(/'/g, "%27")}`;
 const URL_POMOCNIKA = "/econ-pomocnik-instalacija.cmd";
-// Verzija pomoćnika koju traka "Instalirajte novog pomoćnika" traži (2 = radi za svaku godinu, od 19.11.2026.); povećati kad se .cmd bitno promijeni.
-const VERZIJA_POMOCNIKA = 2;
+// Verzija pomoćnika koju traka "Instalirajte novog pomoćnika" traži (2 = radi za svaku godinu, od 19.11.2026.; 3 = atesti i iz
+// Z:\ECON_TRAJNO\Econ_Kontrola kvalitete, od 23.12.2026.); povećati kad se .cmd bitno promijeni.
+const VERZIJA_POMOCNIKA = 3;
 const KLJUC_POMOCNIKA = "econ_pomocnik_verzija";
 const GODINA_MAPA = new Date().getFullYear(); // godina u nazivima mapa na Z: (Econ_<godina>_Projekti …), samo za tekstove uputa
 // Mapa projekta: ručno upisana putanja (polje "Mapa projekta") ili automatski econ-projekt:<šifra> — pomoćnik otvara
@@ -7117,7 +7118,7 @@ function MaticnaKnjigaTab({ db, update, showToast, dodajMaticne, mozeMijenjati }
             );
           })()}
           {zahtijevanaVrstaAtesta(forma.kvaliteta) && <p style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 8 }}>Za kvalitetu {forma.kvaliteta} traži se atest {zahtijevanaVrstaAtesta(forma.kvaliteta)}{zahtijevanaVrstaAtesta(forma.kvaliteta) === "2.2" ? " ili viši" : ""}.</p>}
-          <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 8 }}>PDF atesta spremi na Z: u mapu Econ_{GODINA_MAPA}_Kontrola kvalitete\Atesti materijala ERP pod imenom {forma.broj ? `${forma.broj}.pdf` : "matičnog broja (npr. 3706.pdf)"}, dodatne stranice {forma.broj ? `${forma.broj}.1.pdf` : "3706.1.pdf"}. Kad je atest spremljen pod drugim matičnim brojem (ista šarža), u broj atesta upiši taj broj.</p>
+          <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 8 }}>PDF atesta spremi na Z: u mapu ECON_TRAJNO\Econ_Kontrola kvalitete\Atesti materijala ERP pod imenom {forma.broj ? `${forma.broj}.pdf` : "matičnog broja (npr. 3706.pdf)"}, dodatne stranice {forma.broj ? `${forma.broj}.1.pdf` : "3706.1.pdf"}. Kad je atest spremljen pod drugim matičnim brojem (ista šarža), u broj atesta upiši taj broj.</p>
           <Field label="Napomena"><textarea className="textarea" rows={2} value={forma.napomena} onChange={(e) => postavi({ napomena: e.target.value })} /></Field>
           {!forma.id && <p style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>Matični broj dodjeljuje se kod spremanja. Zapis ne mijenja stanje skladišta — služi za zalihu koja je već na skladištu. Roba zaprimljena preko narudžbenice dobiva matični broj sama.</p>}
         </Modal>
@@ -7176,7 +7177,7 @@ function UgradeniMaterijalTab({ db, showToast, pocetniProjektId }) {
         />
       )}
       <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 10 }}>Popis se sastavlja iz izdatnica (uključujući izdavanje s radnih naloga), s odbijenim povratima. Materijal se izdaje s najstarijeg matičnog broja koji ima zalihu. Starije izdatnice, nastale prije matične knjige, nemaju matični broj.</p>
-      <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 4 }}>Atesti (PDF) se traže na disku Z: u mapi Econ_{GODINA_MAPA}_Kontrola kvalitete\Atesti materijala ERP pod matičnim brojem (npr. 3706.pdf, dodatne stranice 3706.1.pdf), a zatim u staroj mapi Atesti materijala. Klik na broj atesta otvara PDF, a „ZIP atesta“ sprema sve ateste projekta u Preuzimanja. Na svakom računalu jednom pokreni <a href={URL_POMOCNIKA} download style={{ color: "var(--steel)", fontWeight: 600 }}>pomoćnika</a>.</p>
+      <p style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 4 }}>Atesti (PDF) se traže na disku Z: u mapi ECON_TRAJNO\Econ_Kontrola kvalitete\Atesti materijala ERP pod matičnim brojem (npr. 3706.pdf, dodatne stranice 3706.1.pdf), zatim u godišnjim mapama Econ_{GODINA_MAPA}_Kontrola kvalitete (ta i dvije prethodne godine), a na kraju u starim mapama Atesti materijala. Klik na broj atesta otvara PDF, a „ZIP atesta“ sprema sve ateste projekta u Preuzimanja. Na svakom računalu jednom pokreni <a href={URL_POMOCNIKA} download style={{ color: "var(--steel)", fontWeight: 600 }}>pomoćnika</a>.</p>
     </div>
   );
 }
