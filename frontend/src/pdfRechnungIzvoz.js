@@ -35,7 +35,11 @@ export function definicijaPdfRechnunga(p) {
   const isp = p.isporuka || {};
   const z = p.zbroj || {};
   const red = (oznaka, vrijednost, { jako = false, podvuci = false } = {}) => [{ text: oznaka, alignment: "right", bold: jako, decoration: podvuci ? "underline" : undefined }, { text: vrijednost, alignment: "right", bold: jako }];
-  const zbrojevi = [red("Summe Netto", de(z.summeNetto), { jako: true })];
+  // Popust narudžbe (Nachlass) na podlozi: Zwischensumme (stavke) i redak popusta prije Summe Netto.
+  const zbrojevi = Number(z.nachlass?.iznos) > 0
+    ? [red("Zwischensumme", de(z.nachlass.prije)), red(z.nachlass.natpis || "abzgl. Nachlass", `- ${de(z.nachlass.iznos)}`, { podvuci: true })]
+    : [];
+  zbrojevi.push(red("Summe Netto", de(z.summeNetto), { jako: true }));
   if (Number(z.bisJetzt)) zbrojevi.push(red("bis jetzt abgerechnet", de(z.bisJetzt), { podvuci: true }));
   if (Number(z.vorkasse)) zbrojevi.push(red("abzüglich Vorkasse", `- ${de(z.vorkasse)}`, { podvuci: true }));
   if (Number(z.bisJetzt) || Number(z.vorkasse)) zbrojevi.push(red("Endbetrag", de(z.endbetrag), { jako: true }));

@@ -48,7 +48,8 @@ import { TRZISTA, zadanoTrziste, jezikPdfPonude, trebaSpremitiNaZ, opisStanjaZ, 
 import { kodOdredista, odredisteIzKoda, izracunajDijelove, preostaloStavke as preostaloStavkeRacuna, greskeRaspodjele, raspodjelaCijeloNa, predloziRaspodjelu, zbrojPoOdredistu, troskoviRacunaProjekta, opciRnIzExcela } from "./ulazniRacuni";
 import { rasporediIzlazne, zaradaProjekta, izlazniRacuniTekst } from "./izlazniRacuni";
 import { materijalZaZaradu, procjenaZaZaradu, predloziIzPrimki, razlikeOdPrimki, primkeSProjektom } from "./konplastPrimke";
-import { jeAvans, vrijednostNarudzbe, stanjeAvansaProjekta, prijedlogOdbitka, opisAvansa, avansJeOdbijan } from "./avansi";
+import { jeAvans, vrijednostNarudzbe, zajednickiNachlass, stanjeAvansaProjekta, prijedlogOdbitka, opisAvansa, avansJeOdbijan } from "./avansi";
+import { netoNarudzbe, netoNarudzbi, brutoNarudzbe, faktorNachlassa, iznosiNarudzbe, nachlassPodloge, natpisNachlassa, natpisNachlassaHr, ogranicenPostotak } from "./nachlassNarudzbe";
 import { citajNedovrsenu, citajRazduzenje, pocetnoStanje, izracunMjeseca, napraviExcelRazduzenja, rokZakljucavanja, MJESECI as MJESECI_RAZDUZENJA } from "./razduzenje";
 import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { vezeTipovaNaNarudzbu, nazivTipaNaOtpremnici, redoviZaIspis, tekstTipova, tipoviZaPrikaz } from "./naziviOtpremnice";
@@ -12482,7 +12483,9 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
   const [form, setForm] = useState(() => {
     if (!narudzba) return emptyForm();
     const kopija = JSON.parse(JSON.stringify(narudzba));
-    return { bv: "", ...kopija, lieferanschrift: String(kopija.lieferanschrift || "").trim() ? kopija.lieferanschrift : mjestoIsporukeProjekta };
+    // Popust: narudžba, inače starija potvrda (popust je ondje bio upisan samo na potvrdi) — polje pokazuje stvarni popust.
+    const nachlass = kopija.nachlass ?? kopija.potvrda?.nachlass;
+    return { bv: "", ...kopija, ...(nachlass !== undefined ? { nachlass } : {}), lieferanschrift: String(kopija.lieferanschrift || "").trim() ? kopija.lieferanschrift : mjestoIsporukeProjekta };
   });
 
   // Stavke kojima je kliknuto „+ opis” (polje opisa vidljivo i dok je još prazno).
@@ -12506,7 +12509,9 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
     // Masa je obavezna (otpremnice, CMR i statistika isporuka računaju težinu iz nje); usluge i transport označe se "bez mase".
     const bezMase = stavkeBezMase(form.stavke);
     if (bezMase.length) { showToast(`Upiši masu (kg/kom) za ${bezMase.length === 1 ? "stavku" : "stavke"} ${bezMase.join(", ")} — ili označi „bez mase” ako je usluga ili transport.`, 7000); return; }
-    const payload = { ...form, stavke: form.stavke.map((s) => {
+    // Popust (Nachlass %) vrijedi za cijelu narudžbu: prazno = bez popusta.
+    const nachlassUpis = String(form.nachlass ?? "").trim();
+    const payload = { ...form, ...(form.nachlass !== undefined ? { nachlass: nachlassUpis === "" ? "" : ogranicenPostotak(nachlassUpis) } : {}), stavke: form.stavke.map((s) => {
       // Prazan opis se ne sprema (stavka ostaje kao prije); suvišni prazni redovi na kraju se odrežu.
       const { opis, ...ostalo } = s;
       const opisCist = String(opis || "").replace(/\s+$/, "");
@@ -12609,6 +12614,19 @@ function NarudzbaModal({ narudzba, projekt, db, update, showToast, onClose }) {
         </tbody>
       </table>
       <Btn variant="ghost" size="sm" icon={Plus} onClick={dodajStavku} style={{ marginTop: 8 }}>Dodaj stavku</Btn>
+      {(() => {
+        const iz = iznosiNarudzbe(form);
+        return (
+          <div className="card" style={{ padding: 12, background: "var(--surface-alt)", marginTop: 12, display: "grid", gridTemplateColumns: "160px 1fr", gap: 12, alignItems: "end" }}>
+            <Field label="Nachlass (%)"><input className="input f-mono" type="number" min="0" max="100" step="0.01" placeholder="bez popusta" value={form.nachlass ?? ""} onChange={(e) => setForm({ ...form, nachlass: e.target.value })} /></Field>
+            <div style={{ fontSize: 12.5, lineHeight: 1.7, textAlign: "right" }}>
+              {iz.postotak > 0 && <div>Zbroj stavki <span className="f-mono">{fmtCurDec(iz.prije)}</span> · abzgl. {tekstNachlassa(iz.postotak)} Nachlass <span className="f-mono">−{fmtCurDec(iz.iznos)}</span></div>}
+              <div>Vrijednost narudžbe (bez PDV-a): <strong className="f-mono">{fmtCurDec(iz.nakon)}</strong></div>
+              {iz.postotak > 0 && <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>Popust vrijedi za cijelu narudžbu: potvrda narudžbe, avans, podloge za fakturu i vrijednost projekta računaju se nakon popusta. Cijene stavki ostaju kakve jesu.</div>}
+            </div>
+          </div>
+        );
+      })()}
     </Modal>
   );
 }
@@ -12960,6 +12978,8 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
     // BV i Lieferanschrift upisuju se u narudžbi — kad su ondje upisani, potvrda uzima njih (i kod ponovnog ispisa starije potvrde).
     ...(String(narudzba.bv || "").trim() ? { bv: jedanRedak(narudzba.bv) } : {}),
     lieferanschrift: lieferanschriftPotvrde,
+    // Nachlass vrijedi za cijelu narudžbu (narudzba.nachlass); starija potvrda mogla ga je imati samo na sebi.
+    nachlass: narudzba.nachlass ?? narudzba.potvrda?.nachlass ?? "",
   }));
   const bvIzNarudzbe = !!String(narudzba.bv || "").trim();
   const adresaIzNarudzbe = !!String(narudzba.lieferanschrift || "").trim();
@@ -12974,7 +12994,8 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
     return { ...st, rb: i + 1, kolicina, cijena, iznos: kolicina * cijena };
   });
   const ukupno = stavke.reduce((a, st) => a + st.iznos, 0);
-  // Nachlass (%) upisan na potvrdi: obračunava se samo na potvrdi (Zwischensumme, abzgl. … Nachlass, Gesamtsumme); narudžba ostaje bez popusta.
+  // Nachlass (%) vrijedi za cijelu narudžbu: upisan ovdje sprema se na narudžbu (narudzba.nachlass) — potvrda, avans, podloge i vrijednost
+  // projekta računaju se nakon popusta (nachlassNarudzbe.js). Na potvrdi: Zwischensumme, abzgl. … Nachlass, Gesamtsumme.
   const nl = nachlassPotvrde(ukupno, form);
   const prezime = String(form.kontakt || "").trim().split(/\s+/).pop();
   const pozdrav = !form.kontakt?.trim() ? "Sehr geehrte Damen und Herren," : form.titula === "frau" ? `Sehr geehrte Frau ${prezime},` : `Sehr geehrter Herr ${prezime},`;
@@ -12993,11 +13014,15 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
     if (db.narudzbe.some((n) => n.id !== narudzba.id && n.potvrda?.broj === broj)) { showToast(`Broj ${broj} je već iskorišten na drugoj potvrdi.`); return false; }
     if (sprema) return false;
     setSprema(true);
-    const r = await update("narudzbe", db.narudzbe.map((n) => (n.id === narudzba.id ? { ...n, potvrda: { ...form, broj } } : n)));
+    // Popust upisan na potvrdi sprema se na narudžbu (vrijedi i za avans, podloge i vrijednost projekta), a ne na potvrdu.
+    const { nachlass: nachlassForme, ...potvrdaBezNachlassa } = form;
+    const nachlassUpis = String(nachlassForme ?? "").trim();
+    const nachlassNarudzbe = nachlassUpis === "" ? "" : ogranicenPostotak(nachlassUpis);
+    const r = await update("narudzbe", db.narudzbe.map((n) => (n.id === narudzba.id ? { ...n, nachlass: nachlassNarudzbe, potvrda: { ...potvrdaBezNachlassa, broj } } : n)));
     setSprema(false);
     if (r?.ok === false) return false;
     showToast(`Potvrda narudžbe ${broj} spremljena.`);
-    const spremljena = (r?.zapisi || []).find((n) => n.id === narudzba.id) || { ...spremljenaNarudzba, potvrda: { ...form, broj } };
+    const spremljena = (r?.zapisi || []).find((n) => n.id === narudzba.id) || { ...spremljenaNarudzba, nachlass: nachlassNarudzbe, potvrda: { ...potvrdaBezNachlassa, broj } };
     if (spremljena.potvrda?.broj) spremiDokumentNaZ({ vrsta: "potvrda", id: narudzba.id, broj: spremljena.potvrda.broj, izradiPdf: () => napraviPdfPotvrdeErp(spremljena, db), showToast, uvod: `Potvrda narudžbe ${broj} spremljena.`, poSpremanju: () => { setOsvjeziZ((x) => x + 1); setTimeout(() => setOsvjeziZ((x) => x + 1), 15000); } });
     return true;
   };
@@ -13018,9 +13043,9 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
           {bvIzNarudzbe && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Mijenja se u narudžbi {narudzba.broj}.</div>}
         </Field>
         <Field label="Bestell-Nummer (broj narudžbe kupca)"><input className="input f-mono" value={form.projektNr} onChange={(e) => postavi("projektNr", e.target.value)} /></Field>
-        <Field label="Nachlass (%)">
+        <Field label="Nachlass (%) — za cijelu narudžbu">
           <input className="input" type="number" min="0" max="100" step="0.01" placeholder="bez popusta" value={form.nachlass ?? ""} onChange={(e) => postavi("nachlass", e.target.value)} />
-          {nl.postotak > 0 && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>−{fmtCurDec(nl.iznos)} → Gesamtsumme {fmtCurDec(nl.nakon)}. Obračunava se samo na potvrdi; narudžba ostaje {fmtCurDec(ukupno)}.</div>}
+          {nl.postotak > 0 && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>−{fmtCurDec(nl.iznos)} → Gesamtsumme {fmtCurDec(nl.nakon)}. Sprema se na narudžbu {narudzba.broj}: vrijedi i za avans, podloge za fakturu i vrijednost projekta.</div>}
         </Field>
         <Field label={adresaIzNarudzbe ? "Lieferanschrift (iz narudžbe)" : "Lieferanschrift (adresa isporuke)"}>
           <input className="input" value={form.lieferanschrift || ""} disabled={adresaIzNarudzbe} placeholder="nije obavezno" onChange={(e) => postavi("lieferanschrift", e.target.value)} />
@@ -20086,6 +20111,7 @@ const kupacIdPodloge = (db, podloga) => (db.narudzbe || []).find((n) => n.id ===
 // Stavke fakture iz podloge. Predujam (Vorkasse) ide kao stavka s minusom da osnovica fakture odgovara iznosu "Za platiti" na podlozi.
 const stavkeFaktureIzPodloge = (podloga) => {
   const stavke = (podloga.stavke || []).map((s) => ({ opis: `${s.sifra ? `${s.sifra} — ` : ""}${s.naziv}`, kolicina: Number(s.kolicina) || 0, jm: s.jm || "kom", cijenaJed: Number(s.cijena) || 0 }));
+  if (Number(podloga.nachlass?.iznos) > 0) stavke.push({ opis: natpisNachlassaHr(podloga.nachlass, fmtCurDec), kolicina: 1, jm: "kom", cijenaJed: -Number(podloga.nachlass.iznos) });
   if (Number(podloga.vorkasa) > 0) stavke.push({ opis: "Odbitak predujma (Vorkasse)", kolicina: 1, jm: "kom", cijenaJed: -Number(podloga.vorkasa) });
   return stavke;
 };
@@ -20123,7 +20149,10 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
   const dodatneValjane = dodatneStavke.filter((d) => d.naziv.trim());
   const dodatneZaPodlogu = dodatneValjane.map((d) => { const kolicina = Number(d.kolicina) || 0, cijena = Number(d.cijena) || 0; return { naziv: d.naziv.trim(), sifra: "", jm: d.jm.trim(), cijena, kolicina, ukupno: kolicina * cijena, dodatna: true }; });
   const stavke = [...obuhvat.stavke, ...dodatneZaPodlogu];
-  const zbroj = stavke.reduce((s, x) => s + x.ukupno, 0);
+  const zbrojStavki = stavke.reduce((s, x) => s + x.ukupno, 0);
+  // Popust narudžbe (Nachlass) na stavke narudžbe u ovoj podlozi — po narudžbi; dodatne stavke (transport…) bez popusta.
+  const nachlass = nachlassPodloge(redovi.filter((r) => !iskljuceno.includes(r.kljuc)), narudzbeProjekta);
+  const zbroj = Math.round((zbrojStavki - nachlass.iznos) * 100) / 100;
   // Avans projekta (podloga vrste "avans"): odbitak se predlaže razmjerno stavkama narudžbe u ovoj podlozi (avansi.js).
   const stanjeAvansa = projektId ? stanjeAvansaProjekta(podloge, projektId) : null;
   const imaAvans = !!stanjeAvansa && stanjeAvansa.iznos > 0;
@@ -20149,7 +20178,9 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
       projektId, otpremniceIds: obuhvat.otpremniceIds,
       ...(Object.keys(obuhvat.stavkeOtpremnica).length ? { stavkeOtpremnica: obuhvat.stavkeOtpremnica } : {}),
       narudzbaId: prvaOtp?.narudzbaId || narudzba?.id || null,
-      datum, vorkasa: Math.round(odbitak * 100) / 100, ...(imaAvans && odbitak > 0 ? { avansIds: stanjeAvansa.avansi.map((a) => a.id) } : {}), stavke, zbroj, zaPlatiti,
+      datum, vorkasa: Math.round(odbitak * 100) / 100, ...(imaAvans && odbitak > 0 ? { avansIds: stanjeAvansa.avansi.map((a) => a.id) } : {}), stavke,
+      ...(nachlass.iznos > 0 ? { nachlass: { postotak: nachlass.postotak, iznos: nachlass.iznos, prije: Math.round(zbrojStavki * 100) / 100, osnovica: nachlass.osnovica } } : {}),
+      zbroj, zaPlatiti,
     };
     // Poslužitelj odbija podlogu čija je stavka otpremnice već u drugoj podlozi (npr. netko ju je upravo izradio u drugom prozoru) — tada
     // obrazac ostaje otvoren s porukom, a popis podloga se osvježi.
@@ -20257,7 +20288,10 @@ function PodlogaZaFakturuFormModal({ db, update, showToast, onClose, pocetniProj
 
               <div className="card" style={{ padding: 12, background: "var(--surface-alt)", marginTop: 12 }}>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12, alignItems: "end" }}>
-                  <div><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Zbroj</div><div className="f-mono" style={{ fontWeight: 700 }}>{fmtCurDec(zbroj)}</div></div>
+                  <div>
+                    {nachlass.iznos > 0 && <div style={{ fontSize: 11.5, color: "var(--ink-soft)", marginBottom: 4 }}>Stavke <span className="f-mono">{fmtCurDec(zbrojStavki)}</span> · {natpisNachlassa({ ...nachlass, prije: zbrojStavki }, fmtCurDec)} <span className="f-mono">−{fmtCurDec(nachlass.iznos)}</span></div>}
+                    <div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Zbroj{nachlass.iznos > 0 ? " (nakon popusta)" : ""}</div><div className="f-mono" style={{ fontWeight: 700 }}>{fmtCurDec(zbroj)}</div>
+                  </div>
                   <Field label={imaAvans ? "Odbitak avansa (Vorkasse)" : "Predujam (Vorkasse)"}><input className="input f-mono" type="number" step="0.01" value={imaAvans && !vorkasaRucno ? odbitak : vorkasa} onChange={(e) => { setVorkasa(e.target.value); setVorkasaRucno(true); }} /></Field>
                   <div><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Za platiti</div><div className="f-mono" style={{ fontWeight: 700, color: "var(--steel)", fontSize: 16 }}>{fmtCurDec(zaPlatiti)}</div></div>
                 </div>
@@ -20308,10 +20342,12 @@ function AvansPodlogaModal({ db, update, showToast, onClose }) {
     if (!(osnovica > 0)) { showToast("Narudžba nema vrijednost (količina × cijena) — avans se ne može izračunati."); return; }
     if (!(iznosAvansa > 0)) { showToast("Upiši postotak ili iznos avansa."); return; }
     if (iznosAvansa > osnovica + 0.005) { showToast("Avans je veći od vrijednosti narudžbe."); return; }
-    const opis = opisAvansa({ brojeviNarudzbi: brojeviNarudzbi(odabrane), postotak: postotakAvansa, osnovica, fmt: fmtCurDec });
+    const nachlassAvansa = zajednickiNachlass(odabrane);
+    const opis = opisAvansa({ brojeviNarudzbi: brojeviNarudzbi(odabrane), postotak: postotakAvansa, osnovica, nachlass: nachlassAvansa, fmt: fmtCurDec });
     const nova = {
       id: uid("pdf"), broj: sljedeciBrojPodloge(db.podlogeZaFakturu, projekt.sifra), vrsta: "avans", projektId, narudzbaId: narudzbaId || null, datum,
-      postotak: Math.round(postotakAvansa * 100) / 100, osnovica, ...(napomena.trim() ? { napomena: napomena.trim() } : {}), otpremniceIds: [],
+      postotak: Math.round(postotakAvansa * 100) / 100, osnovica, osnovicaBruto: Math.round(odabrane.reduce((a, n) => a + brutoNarudzbe(n), 0) * 100) / 100,
+      ...(nachlassAvansa ? { nachlassPostotak: nachlassAvansa } : nachlassAvansa === null ? { nachlassRazliciti: true } : {}), ...(napomena.trim() ? { napomena: napomena.trim() } : {}), otpremniceIds: [],
       stavke: [{ naziv: opis, sifra: "", jm: "kom", kolicina: 1, cijena: iznosAvansa, ukupno: iznosAvansa }], zbroj: iznosAvansa, vorkasa: 0, zaPlatiti: iznosAvansa,
     };
     setSprema(true);
@@ -20352,7 +20388,7 @@ function AvansPodlogaModal({ db, update, showToast, onClose }) {
       </div>
       {projektId && (
         <div className="card" style={{ padding: 12, background: "var(--surface-alt)", marginTop: 12, fontSize: 12.5, lineHeight: 1.6 }}>
-          Vrijednost {narudzbaId ? "narudžbe" : "narudžbi projekta"} (bez PDV-a): <strong className="f-mono">{fmtCurDec(osnovica)}</strong>
+          Vrijednost {narudzbaId ? "narudžbe" : "narudžbi projekta"} (bez PDV-a{odabrane.some((n) => iznosiNarudzbe(n).postotak > 0) ? ", nakon popusta" : ""}): <strong className="f-mono">{fmtCurDec(osnovica)}</strong>
           {" · "}avans: <strong className="f-mono">{fmtCurDec(iznosAvansa)}</strong> ({(Math.round(postotakAvansa * 100) / 100).toLocaleString("hr-HR")} %)
           {stanje?.iznos > 0 && <div style={{ color: "var(--warning)" }}>Projekt već ima avans {fmtCurDec(stanje.iznos)} ({stanje.avansi.map((a) => a.broj).join(", ")}), preostalo za odbitak {fmtCurDec(stanje.preostalo)}.</div>}
           {!(osnovica > 0) && <div style={{ color: "var(--rust)" }}>Narudžba nema cijene po stavkama — upiši ih u narudžbu kupca.</div>}
@@ -20390,7 +20426,7 @@ function PodlogaZaFakturuPrintModal({ podloga, projekt, narudzba, narudzbe = [],
 
         <div style={{ fontSize: 11, marginBottom: 12 }}>
           {jeAvans(podloga)
-            ? <><strong>Avans / Anzahlung:</strong> {String(podloga.postotak ?? "").replace(".", ",")} % od vrijednosti narudžbe / vom Auftragswert {fmtCurDec(podloga.osnovica)} — bez PDV-a / netto{podloga.napomena ? ` · ${podloga.napomena}` : ""}</>
+            ? <><strong>Avans / Anzahlung:</strong> {String(podloga.postotak ?? "").replace(".", ",")} % od vrijednosti narudžbe / vom Auftragswert {fmtCurDec(podloga.osnovica)}{podloga.nachlassPostotak ? ` (nakon popusta / nach ${tekstNachlassa(podloga.nachlassPostotak)} Nachlass)` : podloga.nachlassRazliciti ? " (nakon popusta narudžbi / nach Nachlass)" : ""} — bez PDV-a / netto{podloga.napomena ? ` · ${podloga.napomena}` : ""}</>
             : <><strong>Lieferscheine:</strong> {otpremnice.map((o) => o.broj).join(", ") || "—"}</>}
         </div>
 
@@ -20412,6 +20448,10 @@ function PodlogaZaFakturuPrintModal({ podloga, projekt, narudzba, narudzbe = [],
 
         <table style={{ marginLeft: "auto", fontSize: 12, borderCollapse: "collapse", minWidth: 260 }}>
           <tbody>
+            {Number(podloga.nachlass?.iznos) > 0 && <>
+              <tr><td style={{ padding: "4px 10px", border: "1px solid #333" }}>Zwischensumme:</td><td style={{ padding: "4px 10px", border: "1px solid #333", textAlign: "right" }} className="f-mono">{fmtCurDec(podloga.nachlass.prije)}</td></tr>
+              <tr><td style={{ padding: "4px 10px", border: "1px solid #333" }}>{natpisNachlassa(podloga.nachlass, fmtCurDec)}:</td><td style={{ padding: "4px 10px", border: "1px solid #333", textAlign: "right" }} className="f-mono">-{fmtCurDec(podloga.nachlass.iznos)}</td></tr>
+            </>}
             <tr><td style={{ padding: "4px 10px", border: "1px solid #333" }}>Summe:</td><td style={{ padding: "4px 10px", border: "1px solid #333", textAlign: "right", fontWeight: 700 }} className="f-mono">{fmtCurDec(podloga.zbroj)}</td></tr>
             {!jeAvans(podloga) && <tr><td style={{ padding: "4px 10px", border: "1px solid #333" }}>Vorkasse:</td><td style={{ padding: "4px 10px", border: "1px solid #333", textAlign: "right" }} className="f-mono">{fmtCurDec(podloga.vorkasa)}</td></tr>}
             <tr><td style={{ padding: "4px 10px", border: "1px solid #333", fontWeight: 700 }}>Gesamt zu Zahlen:</td><td style={{ padding: "4px 10px", border: "1px solid #333", textAlign: "right", fontWeight: 700 }} className="f-mono">{fmtCurDec(podloga.zaPlatiti)}</td></tr>
@@ -20686,7 +20726,7 @@ function PotvrdeNarudzbeTab({ db, update, showToast, mozeMijenjati, mojId }) {
   const [nova, setNova] = useState(false);
   const [odabranaNarudzba, setOdabranaNarudzba] = useState("");
   const [del, setDel] = useState(null);
-  const iznosNarudzbe = (n) => (n.stavke || []).reduce((a, st) => a + (Number(String(st.kolicina ?? "").replace(",", ".")) || 0) * (Number(st.cijena) || 0), 0);
+  const iznosNarudzbe = (n) => netoNarudzbe(n); // nakon popusta narudžbe (Gesamtsumme na potvrdi)
   const potvrde = db.narudzbe.filter((n) => n.potvrda).sort((a, b) => (b.potvrda.datum || "").localeCompare(a.potvrda.datum || "") || usporediPrirodno(b.potvrda.broj, a.potvrda.broj));
   const bezPotvrde = db.narudzbe.filter((n) => !n.potvrda && db.projekti.some((p) => p.id === n.projektId));
   const otvori = (n) => {
@@ -21931,7 +21971,8 @@ function isporucenoProjekta(p, db, doDatuma) {
     return { posto: Math.min(100, (isporuceno / ukupno) * 100), izvor: "po masi" };
   }
   const narudzbe = (db.narudzbe || []).filter((n) => n.projektId === p.id);
-  const vrijednostNarudzbe = narudzbe.flatMap((n) => n.stavke || []).reduce((a, s) => a + (Number(s.kolicina) || 0) * (Number(s.cijena) || 0), 0);
+  // Vrijednost i otpremljeno nakon popusta narudžbe (Nachlass) — usporedivo s fakturiranim iz Konplasta.
+  const vrijednostNarudzbe = netoNarudzbi(narudzbe);
   if (otpremnice.length === 0) return { posto: 0, izvor: "nema otpremnica", vrijednostNarudzbe };
   if (vrijednostNarudzbe <= 0) return { posto: 0, izvor: "narudžba bez cijena", upozorenje: true, vrijednostNarudzbe };
   let isporuceno = 0;
@@ -21944,7 +21985,7 @@ function isporucenoProjekta(p, db, doDatuma) {
       // Ista veza stavke otpremnice i narudžbe kao u podlogama za fakturu: po id-u, inače po nazivu.
       const nst = narudzba?.stavke?.find((x) => x.id === st.narudzbaStavkaId) || narudzba?.stavke?.find((x) => x.naziv === st.naziv);
       if (!nst) { bezCijene++; return; }
-      isporuceno += kolicina * (Number(nst.cijena) || 0);
+      isporuceno += kolicina * (Number(nst.cijena) || 0) * faktorNachlassa(narudzba);
     });
   });
   return { posto: Math.min(100, (isporuceno / vrijednostNarudzbe) * 100), izvor: "po vrijednosti", upozorenje: bezCijene > 0, vrijednostNarudzbe, isporucenoVrijednost: isporuceno };
@@ -24189,19 +24230,19 @@ function vrijednostOtpremniceKupcu(o, db) {
     const stavke = new Map([...(p.stavkePod || []).map((s) => [s.id, { s, g: "pod" }]), ...(p.stavkeKomplet || []).map((s) => [s.id, { s, g: "komplet" }])]);
     const isporuke = new Map((p.isporuke || []).map((i) => [i.id, i]));
     // stavka vezana uz narudžbu bez komada (paušal viška spojnih profila): cijena iz te stavke narudžbe
-    const stavkeNarudzbi = new Map((db.narudzbe || []).filter((n) => n.projektId === o.projektId).flatMap((n) => n.stavke || []).map((s) => [s.id, s]));
+    const stavkeNarudzbi = new Map((db.narudzbe || []).filter((n) => n.projektId === o.projektId).flatMap((n) => (n.stavke || []).map((s) => [s.id, { ...s, faktor: faktorNachlassa(n) }])));
     return (o.stavke || []).reduce((a, st) => {
       const isp = (st.isporukaIds || []).map((id) => isporuke.get(id)).find(Boolean);
       const x = isp && stavke.get(isp.stavkaId);
-      if (!x && !isp && st.narudzbaStavkaId && stavkeNarudzbi.has(st.narudzbaStavkaId)) return a + (Number(st.kolicina) || 0) * (Number(stavkeNarudzbi.get(st.narudzbaStavkaId).cijena) || 0);
-      return a + (x ? (Number(st.kolicina) || 0) * (Number(x.s.masaJed) || 0) * cijenaKgNormativa(db, p, x.g) : 0);
+      if (!x && !isp && st.narudzbaStavkaId && stavkeNarudzbi.has(st.narudzbaStavkaId)) { const sn = stavkeNarudzbi.get(st.narudzbaStavkaId); return a + (Number(st.kolicina) || 0) * (Number(sn.cijena) || 0) * sn.faktor; }
+      return a + (x ? (Number(st.kolicina) || 0) * (Number(x.s.masaJed) || 0) * cijenaKgNormativa(db, p, x.g) * (stavkeNarudzbi.get(x.s.izNarudzbeId)?.faktor ?? 1) : 0);
     }, 0);
   }
   const narudzbe = (db.narudzbe || []).filter((n) => n.projektId === o.projektId);
   const n = narudzbe.find((x) => x.id === o.narudzbaId) || narudzbe[0];
   return (o.stavke || []).reduce((a, st) => {
     const nst = n?.stavke?.find((x) => x.id === st.narudzbaStavkaId) || n?.stavke?.find((x) => x.naziv === st.naziv);
-    return a + (Number(st.kolicina) || 0) * (Number(nst?.cijena) || 0);
+    return a + (Number(st.kolicina) || 0) * (Number(nst?.cijena) || 0) * faktorNachlassa(n);
   }, 0);
 }
 // Direktni rad u projekciji = kapacitet proizvodnje: broj ljudi × radni dani (pon–pet bez praznika) × sati dnevno.
@@ -24277,10 +24318,12 @@ function izracunProjekcije(db, { od, doMjeseca, danas, trosakSata, materijalPost
     const narudzbe = (db.narudzbe || []).filter((n) => n.projektId === p.id);
     let ugovoreno, izvor;
     if (p.koristiNormativ) {
-      ugovoreno = [...(p.stavkePod || []).map((s) => [s, "pod"]), ...(p.stavkeKomplet || []).map((s) => [s, "komplet"])].reduce((a, [s, g]) => a + (Number(s.komada) || 0) * (Number(s.masaJed) || 0) * cijenaKgNormativa(db, p, g), 0);
+      // popust narudžbe (Nachlass) iz koje je stavka normativa uvezena (B&O narudžbe dosad nemaju popust — cijene su već neto)
+      const faktorStavke = new Map(narudzbe.flatMap((n) => (n.stavke || []).map((s) => [s.id, faktorNachlassa(n)])));
+      ugovoreno = [...(p.stavkePod || []).map((s) => [s, "pod"]), ...(p.stavkeKomplet || []).map((s) => [s, "komplet"])].reduce((a, [s, g]) => a + (Number(s.komada) || 0) * (Number(s.masaJed) || 0) * cijenaKgNormativa(db, p, g) * (faktorStavke.get(s.izNarudzbeId) ?? 1), 0);
       izvor = "normativ (masa × €/kg)";
     } else {
-      ugovoreno = narudzbe.flatMap((n) => n.stavke || []).reduce((a, s) => a + (Number(s.kolicina) || 0) * (Number(s.cijena) || 0), 0);
+      ugovoreno = netoNarudzbi(narudzbe); // nakon popusta narudžbe (Nachlass)
       izvor = "narudžba kupca";
       if (!(ugovoreno > 0)) { ugovoreno = Number(p.vrijednost) || 0; izvor = "vrijednost projekta"; }
     }
@@ -25014,7 +25057,7 @@ function RechnungIzvozModal({ red, zamjena, pregled, db, mojId, showToast, onOsv
     stavke: vrsta === "obracun"
       ? [{ pozicija: 1, opis: opisStavke, jm: "Kpl", kolicina: 1, cijena: izracun.ukupno, iznos: izracun.ukupno }]
       : (podloga.stavke || []).map((s, i) => ({ pozicija: i + 1, opis: [s.sifra, s.naziv].filter(Boolean).join(" — "), jm: s.jm || "Stk", kolicina: s.kolicina, cijena: s.cijena, iznos: s.ukupno ?? (Number(s.kolicina) || 0) * (Number(s.cijena) || 0) })),
-    zbroj: vrsta === "obracun" ? { summeNetto: izracun.ukupno, bisJetzt: izracun.prethodno, endbetrag: iznos || iznosErp } : { summeNetto: podloga.zbroj, vorkasse: podloga.vorkasa, endbetrag: iznos || podloga.zaPlatiti || podloga.zbroj },
+    zbroj: vrsta === "obracun" ? { summeNetto: izracun.ukupno, bisJetzt: izracun.prethodno, endbetrag: iznos || iznosErp } : { summeNetto: podloga.zbroj, vorkasse: podloga.vorkasa, endbetrag: iznos || podloga.zaPlatiti || podloga.zbroj, ...(Number(podloga.nachlass?.iznos) > 0 ? { nachlass: { prije: podloga.nachlass.prije, iznos: podloga.nachlass.iznos, natpis: natpisNachlassa(podloga.nachlass, fmtCurDec) } } : {}) },
     porez, isporuka: ispPolja, zahlung, opisZahlung: zaglavljeLeistung || "Leistung", tvrtka: db.postavkeTvrtke || {}, logo: await ucitajLogoZaPdf(),
   });
   const pregledPdf = async () => {

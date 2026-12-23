@@ -3,6 +3,7 @@
 // EP, GP), Gesamtsumme, voditelj projekta, Anmerkungen, potpis i podnožje s podacima tvrtke na svakoj stranici.
 // Služi za spremanje u mapu Potvrda narudžbe na Z: (dokumentiZ.js). Podaci se pripremaju u podaciPotvrdeNarudzbe (čista funkcija, testirana).
 import { ucitajPdfMake } from "./pdfNabave.js";
+import { popustNaIznos } from "./nachlassNarudzbe.js";
 
 const ZAGLAVLJE_POZADINA = "#f0f0f0";
 const PLAVA_POVEZNICA = "#1F4E9A";
@@ -14,14 +15,10 @@ const tekstRetka = (v) => String(v ?? "").trim();
 // Datum "2026-12-17" → "17.12.2026" (kao na ispisu: bez točke na kraju).
 const datumTocke = (iso) => { const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}.${m[2]}.${m[1]}` : "—"; };
 
-// Nachlass (popust) upisan na potvrdi (potvrda.nachlass, postotak 0–100; neispravno = bez popusta). Iznos popusta zaokružen na cent,
-// kao u narudžbi kupca (npr. 2,00 % od 123.456,78 = 2.469,14). Vraća { postotak, prije, iznos, nakon }.
-export function nachlassPotvrde(ukupno, potvrda) {
-  const prije = Number(ukupno) || 0;
-  const n = Number(String(potvrda?.nachlass ?? "").replace(",", "."));
-  const postotak = Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0;
-  const iznos = Math.round(prije * postotak) / 100;
-  return { postotak, prije, iznos, nakon: Math.round((prije - iznos) * 100) / 100 };
+// Nachlass (popust) narudžbe (narudzba.nachlass; starija potvrda: potvrda.nachlass), postotak 0–100. Ista formula i zaokruživanje kao
+// vrijednost narudžbe i avans (nachlassNarudzbe.js → popustNaIznos: zbroj na cent, popust na cent). Vraća { postotak, prije, iznos, nakon }.
+export function nachlassPotvrde(ukupno, izvor) {
+  return popustNaIznos(ukupno, izvor?.nachlass);
 }
 // Postotak za ispis: "2,00 %".
 export const tekstNachlassa = (postotak) => `${Number(postotak || 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %`;
@@ -39,7 +36,8 @@ export function podaciPotvrdeNarudzbe({ narudzba, potvrda, kupac, tvrtka, zaposl
       menge: `${kolicina.toLocaleString("de-DE")} ${jm}`.trim(), ep: `${fmtIznos(cijena)}${jm ? `/${jm}` : ""}`, gp: fmtIznos(kolicina * cijena),
     };
   });
-  const nl = nachlassPotvrde(stavke.reduce((a, s) => a + s.iznos, 0), p);
+  // Popust je na narudžbi (narudzba.nachlass, upisuje se u narudžbi ili potvrdi); starija potvrda mogla ga je imati samo na sebi.
+  const nl = nachlassPotvrde(stavke.reduce((a, s) => a + s.iznos, 0), { nachlass: narudzba?.nachlass ?? p.nachlass });
   const kontakt = tekstRetka(p.kontakt);
   const prezime = kontakt.split(/\s+/).pop();
   const pozdrav = !kontakt ? "Sehr geehrte Damen und Herren," : p.titula === "frau" ? `Sehr geehrte Frau ${prezime},` : `Sehr geehrter Herr ${prezime},`;

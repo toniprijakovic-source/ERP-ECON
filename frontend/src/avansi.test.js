@@ -48,3 +48,24 @@ test("opis stavke i zaštita od brisanja", () => {
   assert.equal(avansJeOdbijan([avans, { id: "b1", avansIds: ["a1"], vorkasa: 150 }], avans), true);
   assert.equal(avansJeOdbijan([avans, { id: "b1", avansIds: ["a1"], vorkasa: 0 }], avans), false);
 });
+
+test("popust narudžbe (Nachlass): osnovica avansa i razmjerni odbitak nakon popusta", async () => {
+  const { vrijednostNarudzbe, stanjeAvansaProjekta, prijedlogOdbitka, opisAvansa, zajednickiNachlass } = await import("./avansi.js");
+  const n = { id: "nP", broj: "B-9", nachlass: 2, stavke: [{ id: "sp1", kolicina: 10, cijena: 1000 }] };
+  assert.equal(vrijednostNarudzbe(n), 9800, "10.000 − 2 %");
+  assert.equal(zajednickiNachlass([n]), 2);
+  assert.equal(zajednickiNachlass([n, { stavke: [] }]), null, "različiti popusti");
+  assert.equal(zajednickiNachlass([{ stavke: [] }]), 0, "bez popusta");
+  const avans = { id: "av", projektId: "pP", vrsta: "avans", narudzbaId: "nP", osnovica: 9800, osnovicaBruto: 10000, zbroj: 3920 }; // 40 % od 9.800
+  const stanje = stanjeAvansaProjekta([avans], "pP");
+  const p = prijedlogOdbitka(stanje, [{ kljuc: "sp1", ukupno: 5000 }], [n]);
+  assert.equal(p.osnovica, 5000, "bruto stavka");
+  assert.equal(p.razmjerno, 1960, "pola isporuke = pola avansa");
+  const cijela = prijedlogOdbitka(stanje, [{ kljuc: "sp1", ukupno: 10000 }], [n]);
+  assert.equal(cijela.razmjerno, 3920, "cijela isporuka = cijeli avans");
+  // avans izrađen PRIJE nego što je upisan popust (osnovica bruto, bez osnovicaBruto): i dalje se odbija cijeli avans
+  const stari = stanjeAvansaProjekta([{ id: "av0", projektId: "pS", vrsta: "avans", narudzbaId: "nP", osnovica: 10000, zbroj: 4000 }], "pS");
+  assert.equal(prijedlogOdbitka(stari, [{ kljuc: "sp1", ukupno: 10000 }], [n]).razmjerno, 4000);
+  assert.match(opisAvansa({ brojeviNarudzbi: "B-9", postotak: 40, osnovica: 9800, nachlass: 2, fmt: (x) => `${x} €` }), /40 % od 9800 € \(nakon 2,00 % popusta\) \(bez PDV-a\)/);
+  assert.match(opisAvansa({ postotak: 30, osnovica: 100, nachlass: null }), /\(nakon popusta narudžbi\)/);
+});

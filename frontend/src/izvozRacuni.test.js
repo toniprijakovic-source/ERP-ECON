@@ -138,3 +138,13 @@ test("PDF Rechnunga: str. 1 kao Word (broj, Abschlag, zaglavlje, stavka, zbrojev
   assert.equal(buf.slice(0, 5).toString(), "%PDF-");
   assert.ok(buf.length > 8000, `PDF je premalen: ${buf.length}`);
 });
+
+test("Rechnung iz podloge s popustom narudžbe: Zwischensumme i redak Nachlass prije Summe Netto", () => {
+  const p = { broj: "1/1/9", datum: "2027-01-10", kupac: { naziv: "Muster GmbH" }, stavke: [{ pozicija: "1", opis: "Treppe", jm: "psch", kolicina: 1, cijena: 10000, iznos: 10000 }],
+    zbroj: { summeNetto: 9800, endbetrag: 9800, nachlass: { prije: 10000, iznos: 200, natpis: "abzgl. 2,00 % Nachlass" } }, porez: "13b", tvrtka: {} };
+  const s = tekstovi(definicijaPdfRechnunga(p).content);
+  const i = s.indexOf("Zwischensumme"), j = s.indexOf("abzgl. 2,00 % Nachlass"), k = s.indexOf("Summe Netto");
+  assert.ok(i >= 0 && j > i && k > j, "redoslijed Zwischensumme → Nachlass → Summe Netto");
+  const bez = tekstovi(definicijaPdfRechnunga({ ...p, zbroj: { summeNetto: 10000, endbetrag: 10000 } }).content);
+  assert.ok(!bez.includes("Zwischensumme"), "bez popusta nema Zwischensumme");
+});
