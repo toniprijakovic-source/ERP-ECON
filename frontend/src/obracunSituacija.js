@@ -91,6 +91,8 @@ export const prethodniList = (obracun, list) => poRb(obracun?.listovi).filter((l
 // Izračun jednog lista: po grupi linije (svaki red stavke = jedna linija: količina × E.P. × Fertig %), zbroj grupe, ukupno (kumulativno),
 // prethodno (ukupno prethodnog lista) i iznos ovog računa. Stavka bez redova daje jednu nultu liniju (kao u Excelu — vidi se cijeli ugovor).
 // Iznos linije se ne zaokružuje (kao u obračunskom listu); zaokružuju se zbrojevi, a iznos računa je razlika zaokruženih zbrojeva.
+// Popust grupe (Nachlass, g.popustPct — isti kao u ugovoru) oduzima se od zbroja grupe: grupa { zbroj (stavke), popustPct, popust, neto };
+// ukupno = Σ neto (kumulativno nakon popusta), ukupnoBruto = Σ zbroj. Ugovor i avans su već nakon popusta, pa su usporedivi s listom.
 export function izracunLista(obracun, list) {
   if (list?.snimka && list.status === "fakturirano") return list.snimka;
   const redovi = list?.redovi || {};
@@ -105,13 +107,18 @@ export function izracunLista(obracun, list) {
       });
     });
     const zbroj = r2(linije.reduce((a, l) => a + (l.iznos || 0), 0));
-    return { id: g.id, naziv: g.naziv || "", vrsta: g.vrsta, linije, zbroj };
+    const popustPct = broj(g.popustPct);
+    const popust = popustPct > 0 ? r2(zbroj * popustPct / 100) : 0;
+    return { id: g.id, naziv: g.naziv || "", vrsta: g.vrsta, linije, zbroj, popustPct, popust, neto: r2(zbroj - popust) };
   });
-  const ukupno = r2(grupe.reduce((a, g) => a + g.zbroj, 0));
+  const ukupno = r2(grupe.reduce((a, g) => a + g.neto, 0));
+  const ukupnoBruto = r2(grupe.reduce((a, g) => a + g.zbroj, 0));
   const prev = prethodniList(obracun, list);
   const prethodno = prev ? kumulativnoFakturirano(obracun, prev) : 0;
-  return { grupe, ukupno, prethodno, iznos: r2(ukupno - prethodno) };
+  return { grupe, ukupno, ukupnoBruto, popust: r2(ukupnoBruto - ukupno), prethodno, iznos: r2(ukupno - prethodno) };
 }
+// Tekst popusta grupe za ispis: "abzgl. 1,00 % Nachlass".
+export const tekstPopustaGrupe = (g) => `abzgl. ${Number(g?.popustPct || 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} % Nachlass`;
 
 // "Bis jetzt fakturiert" nakon lista: kod fakturiranog lista = njegovo "prethodno" + STVARNI iznos računa (racunIznos, upisan pri fakturiranju;
 // može se razlikovati od izračuna, npr. ispravljeni račun), inače ukupno lista (pretpostavka da će se fakturirati kako je izračunato).

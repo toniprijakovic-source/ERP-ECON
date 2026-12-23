@@ -6,11 +6,12 @@ import { r2, rimski, prazanObracun, ugovorObracuna, izracunLista, noviList, prom
 // Pravila od 2027.: fakturira se samo potvrđen list (potvrda Bauleitunga).
 const potvrdi = (l) => ({ ...l, status: "potvrdjeno", potvrdio: "Hr. Muster (Bauleitung)", datumPotvrde: "2026-09-05" });
 
-const obracun = () => ({
+// popustPct = popust grupe Hauptauftrag (Nachlass); listovi bez popusta računaju se kao i prije.
+const obracun = (popustPct = 0) => ({
   zaglavlje: [{ oznaka: "BV:", tekst: "Musterstraße 1, Musterstadt" }],
   auftraggeber: "Kupac GmbH",
   grupe: [
-    { id: "g1", naziv: "Hauptauftrag", vrsta: "ugovor", popustPct: 3, stavke: [
+    { id: "g1", naziv: "Hauptauftrag", vrsta: "ugovor", popustPct, stavke: [
       { id: "n1", tip: "naslov", pozicija: "01.01.", opis: "Balkone" },
       { id: "b", tip: "stavka", pozicija: "01.01.0010", opis: "Balkon Typ A", jm: "Stk", cijena: 1000, kolicina: 10 },
       { id: "g", tip: "stavka", pozicija: "01.02.0010", opis: "Geländer", jm: "m", cijena: 449.83, kolicina: 36.24 },
@@ -30,7 +31,7 @@ test("r2 zaokružuje kao Excel (pola od nule) i rimski brojevi", () => {
 });
 
 test("ugovor: bruto po stavkama (zaokruženo po stavci), popust po grupi, neto", () => {
-  const u = ugovorObracuna(obracun());
+  const u = ugovorObracuna(obracun(3));
   assert.equal(u.grupe[0].bruto, r2(10000 + 16301.84 + 300));
   assert.equal(u.grupe[0].popust, r2(u.grupe[0].bruto * 0.03));
   assert.equal(u.grupe[1].neto, 2200);
@@ -234,4 +235,28 @@ test("zaglavlje iz projekta: BV i Gewerk iz Osnovnih podataka imaju prednost, KS
   assert.equal(zag[0].tekst, "Staro", "ulaz se ne mijenja");
   const bez = zaglavljeSProjektom([], { bv: "BV X", gewerk: "G", kostenstelle: "300", gewerkenummer: "66-1" });
   assert.deepEqual(bez.map((z) => `${z.oznaka} ${z.tekst}`), ["BV: BV X", "KST: 300-66-1", "Gewerk: G"], "prazno zaglavlje: BV, KST, Gewerk");
+});
+
+test("popust grupe (Nachlass) na obračunskom listu: zbroj grupe, popust, neto; kumulativno i iznos računa nakon popusta", () => {
+  const o = obracun(1);
+  const l1 = { ...noviList(o, "2026-09-04"), redovi: { b: [{ kolicina: 5, posto: 80 }], x: [{ kolicina: 1, posto: 100 }] } };
+  o.listovi.push(l1);
+  const i1 = izracunLista(o, l1);
+  assert.equal(i1.grupe[0].zbroj, 4000);
+  assert.equal(i1.grupe[0].popust, 40, "1 % od 4.000");
+  assert.equal(i1.grupe[0].neto, 3960);
+  assert.equal(i1.grupe[1].popust, 0, "Nachtrag bez popusta");
+  assert.equal(i1.ukupnoBruto, 6200);
+  assert.equal(i1.ukupno, 6160, "3.960 + 2.200");
+  assert.equal(i1.popust, 40);
+  assert.equal(i1.iznos, 6160);
+  const l2 = { ...noviList(o, "2026-10-01"), redovi: { b: [{ kolicina: 10, posto: 100 }], x: [{ kolicina: 1, posto: 100 }] } };
+  o.listovi.push(l2);
+  const i2 = izracunLista(o, l2);
+  assert.equal(i2.ukupno, 9900 + 2200);
+  assert.equal(i2.prethodno, 6160);
+  assert.equal(i2.iznos, 5940, "razlika kumulativa nakon popusta");
+  // stari fakturirani list (snimka bez popusta) ostaje kakav je bio
+  const star = { ...l1, status: "fakturirano", snimka: { grupe: [], ukupno: 6200, prethodno: 0, iznos: 6200 }, racunIznos: 6200 };
+  assert.equal(izracunLista(o, star).ukupno, 6200);
 });

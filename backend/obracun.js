@@ -55,11 +55,12 @@ function ocistiSnimku(s) {
   let linija = 0;
   const grupe = (Array.isArray(s.grupe) ? s.grupe : []).slice(0, MAX.grupe).map((g) => ({
     id: tekst(g?.id, 60), naziv: tekst(g?.naziv, 120), vrsta: VRSTE_GRUPA.includes(g?.vrsta) ? g.vrsta : "ugovor", zbroj: broj(g?.zbroj),
+    ...(broj(g?.popust) > 0 ? { popustPct: broj(g?.popustPct, 0, 100), popust: broj(g?.popust), neto: broj(g?.neto) } : {}),
     linije: (Array.isArray(g?.linije) ? g.linije : []).filter(() => ++linija <= MAX.linije).map((l) => (l?.tip === "naslov"
       ? { tip: "naslov", pozicija: tekst(l.pozicija, 30), opis: tekst(l.opis, 600) }
       : { tip: "stavka", stavkaId: tekst(l?.stavkaId, 60), prvi: !!l?.prvi, pozicija: tekst(l?.pozicija, 30), opis: tekst(l?.opis, 600), dodatak: tekst(l?.dodatak, 120), jm: tekst(l?.jm, 12), cijena: broj(l?.cijena), kolicina: broj(l?.kolicina), posto: broj(l?.posto, 0, 100), iznos: broj(l?.iznos), ugovorKol: broj(l?.ugovorKol) })),
   }));
-  return { grupe, ukupno: broj(s.ukupno), prethodno: broj(s.prethodno), iznos: broj(s.iznos) };
+  return { grupe, ukupno: broj(s.ukupno), ...(broj(s.popust) > 0 ? { ukupnoBruto: broj(s.ukupnoBruto), popust: broj(s.popust) } : {}), prethodno: broj(s.prethodno), iznos: broj(s.iznos) };
 }
 
 // Broj narudžbe kupca za XRechnung (most): redak zaglavlja "Auftrags-Nr." / "Bestell-Nr." ako je upisan, inače brojevi upisani po

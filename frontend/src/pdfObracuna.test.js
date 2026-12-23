@@ -89,3 +89,13 @@ test("zaglavlje: Auftrags-Nr. odmah ispod BV — iz retka zaglavlja ili iz grupa
   const o3 = { ...obracun(), zaglavlje: [{ oznaka: "BV:", tekst: "X" }, { oznaka: "Gewerk:", tekst: "Balkone" }] };
   assert.deepEqual(retciZaglavlja(definicijaPdfObracuna({ vrsta: "aufmass", obracun: o3, list: o3.listovi[1], tvrtka: {}, projekt: {} })), [["BV:", "X"], ["Gewerk:", "Balkone"]]);
 });
+
+test("Abrechnungsblatt s popustom grupe: redak 'abzgl. 1,00 % Nachlass' i Summe nach Nachlass; Gesamt Summe nakon popusta", () => {
+  const o = obracun();
+  o.grupe[0].popustPct = 1;
+  const t = tekstovi(definicijaPdfObracuna({ vrsta: "abrechnung", obracun: o, list: o.listovi[0], tvrtka: {}, projekt: { sifra: "RN 170-001" } }));
+  assert.ok(t.includes("abzgl. 1,00 % Nachlass:"), "redak popusta");
+  assert.match(t, /Summe( Hauptauftrag)? nach Nachlass:/, "Summe nach Nachlass");
+  const bez = tekstovi(definicijaPdfObracuna({ vrsta: "abrechnung", obracun: obracun(), list: obracun().listovi[0], tvrtka: {}, projekt: { sifra: "RN 170-001" } }));
+  assert.ok(!/Nachlass/.test(bez), "bez popusta nema retka");
+});

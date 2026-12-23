@@ -58,7 +58,7 @@ import { napraviPdfCmr } from "./pdfCmr";
 import { podaciPotvrdeNarudzbe, napraviPdfPotvrdeNarudzbe, nachlassPotvrde, tekstNachlassa } from "./pdfPotvrdaNarudzbe";
 import { kontaktiPartnera, webPartnera, imaStareKontakte, glavniKontakt, prezimeOsobe, kontaktiZaSpremanje } from "./kontakti";
 import { stanjeRezanja, savijenoPoProfilu, ugradjenoPoProfilu, upozorenjaRokova, rokoviStranica, razlikeVerzija, kvaciceMapa, kljucNesta, plocaNesta, izrezanoPloca, kljucZapisa, komadiProfila, kodSavijanja, procitajKodSavijanja, nadjiProfilPoOznaci, predloziVezeTipova, GRUPA_PROFIL, GRUPA_SPOJNI } from "./pracenjeIzrade";
-import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna, dostupniStatusi, ugovorenaVrijednost, noviAvans, iznosAvansa, postotakAvansa, zbrojAvansa, odbitakAvansa, prijasnjiAvansi, zahlungsspezifikacija, zaglavljeSProjektom } from "./obracunSituacija";
+import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, tekstPopustaGrupe, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna, dostupniStatusi, ugovorenaVrijednost, noviAvans, iznosAvansa, postotakAvansa, zbrojAvansa, odbitakAvansa, prijasnjiAvansi, zahlungsspezifikacija, zaglavljeSProjektom } from "./obracunSituacija";
 import { napraviPdfAkonto, nazivPdfAkonto } from "./pdfAkonto";
 import { napraviPdfObracuna, nazivDatotekePdfObracuna, zaglavljeLista } from "./pdfObracuna";
 import { kandidati as kandidatiFaktureIzvoz, predloziKonplast as predloziKonplastIzvoza, konplastZaProjekt as konplastZaProjektIzvoz, zadnjiRechnungProjekta, zahlungsziel as zahlungszielIzvoza, danaZahlungsziel as danaZahlungszielIzvoza, oznakaDokumenta as oznakaDokumentaIzvoza, predlozeneOtpremnice as predlozeneOtpremniceIzvoza, isporukaRechnunga as isporukaRechnungaIzvoza, erstellt as erstelltIzvoza, brojAbschlaga as brojAbschlagaIzvoza, IZVOZ_POCETAK } from "./izvozRacuni";
@@ -22811,6 +22811,10 @@ function ListObracunaModal({ obracun, pocetno, novi, onClose, onSpremi, sprema }
                     ));
                   })}
                   <tr><td colSpan={8} style={{ ...STIL_CELIJE_OB, textAlign: "right", color: "var(--ink-soft)" }}>Summe {g.naziv}:</td><td className="f-mono" style={{ ...STIL_CELIJE_OB, textAlign: "right", fontWeight: 700 }}>{fmtCurDec(gi?.zbroj)}</td><td style={STIL_CELIJE_OB} /></tr>
+                  {Number(gi?.popust) > 0 && <>
+                    <tr><td colSpan={8} style={{ ...STIL_CELIJE_OB, textAlign: "right", color: "var(--ink-soft)" }}>{tekstPopustaGrupe(gi)}:</td><td className="f-mono" style={{ ...STIL_CELIJE_OB, textAlign: "right" }}>−{fmtCurDec(gi.popust)}</td><td style={STIL_CELIJE_OB} /></tr>
+                    <tr><td colSpan={8} style={{ ...STIL_CELIJE_OB, textAlign: "right", color: "var(--ink-soft)" }}>Summe {g.naziv} nach Nachlass:</td><td className="f-mono" style={{ ...STIL_CELIJE_OB, textAlign: "right", fontWeight: 700 }}>{fmtCurDec(gi.neto)}</td><td style={STIL_CELIJE_OB} /></tr>
+                  </>}
                 </React.Fragment>
               );
             })}

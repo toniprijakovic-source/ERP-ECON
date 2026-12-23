@@ -2,7 +2,7 @@
 // (količina × E.P. × Fertig % = G.P., zbrojevi po grupi, Gesamt Summe, Bis jetzt fakturiert, iznos ovog računa). Raspored je isti kao u
 // dosadašnjem Excelu "<RN>_Aufmaß, Abrechnungsblatt.xls". Izračun daje obracunSituacija.js (fakturirani list = njegova snimka).
 import { ucitajPdfMake } from "./pdfNabave.js";
-import { izracunLista, rimski, nalogaNaListu, tekstNaloga, jeRedakAuftraga, zaglavljeSProjektom } from "./obracunSituacija.js";
+import { izracunLista, rimski, nalogaNaListu, tekstNaloga, jeRedakAuftraga, zaglavljeSProjektom, tekstPopustaGrupe } from "./obracunSituacija.js";
 
 const de = (n, dec = 2) => (Number(n) || 0).toLocaleString("de-DE", { minimumFractionDigits: dec, maximumFractionDigits: dec });
 const deKol = (n) => (Number(n) || 0).toLocaleString("de-DE", { maximumFractionDigits: 3 });
@@ -53,6 +53,11 @@ export function definicijaPdfObracuna({ vrsta, obracun, list, tvrtka, projekt })
       tijelo.push(red);
     });
     if (cijene) tijelo.push([{ text: `Summe${viseGrupa && g.naziv ? ` ${g.naziv}` : ""}:`, bold: true, alignment: "right", colSpan: 6 }, ...prazno(5), { text: de(g.zbroj), bold: true, alignment: "right" }]);
+    // Popust grupe (Nachlass) — stariji fakturirani listovi (snimka bez popusta) ostaju kakvi su bili.
+    if (cijene && Number(g.popust) > 0) {
+      tijelo.push([{ text: `${tekstPopustaGrupe(g)}:`, alignment: "right", colSpan: 6 }, ...prazno(5), { text: `-${de(g.popust)}`, alignment: "right" }]);
+      tijelo.push([{ text: `Summe${viseGrupa && g.naziv ? ` ${g.naziv}` : ""} nach Nachlass:`, bold: true, alignment: "right", colSpan: 6 }, ...prazno(5), { text: de(g.neto), bold: true, alignment: "right" }]);
+    }
   });
   const zbrojevi = [];
   if (cijene) {
