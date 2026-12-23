@@ -54,7 +54,7 @@ import { napraviPdfOtpremnice } from "./pdfOtpremnice";
 import { vezeTipovaNaNarudzbu, nazivTipaNaOtpremnici, redoviZaIspis, tekstTipova, tipoviZaPrikaz } from "./naziviOtpremnice";
 import { podaciUsporedbe, napraviExcelUsporedbe, napraviPdfUsporedbe, nazivDatotekeUsporedbe } from "./ponudeDobavljacaIzvoz";
 import { napraviPdfCmr } from "./pdfCmr";
-import { podaciPotvrdeNarudzbe, napraviPdfPotvrdeNarudzbe } from "./pdfPotvrdaNarudzbe";
+import { podaciPotvrdeNarudzbe, napraviPdfPotvrdeNarudzbe, nachlassPotvrde, tekstNachlassa } from "./pdfPotvrdaNarudzbe";
 import { kontaktiPartnera, webPartnera, imaStareKontakte, glavniKontakt, prezimeOsobe, kontaktiZaSpremanje } from "./kontakti";
 import { stanjeRezanja, savijenoPoProfilu, ugradjenoPoProfilu, upozorenjaRokova, rokoviStranica, razlikeVerzija, kvaciceMapa, kljucNesta, plocaNesta, izrezanoPloca, kljucZapisa, komadiProfila, kodSavijanja, procitajKodSavijanja, nadjiProfilPoOznaci, predloziVezeTipova, GRUPA_PROFIL, GRUPA_SPOJNI } from "./pracenjeIzrade";
 import { r2 as r2Ob, rimski, STATUSI_LISTA, nazivStatusa, prazanObracun, ugovorObracuna, izracunLista, prethodniList, sortiraniListovi, sveStavke as sveStavkeObracuna, kolicinaNaListu, noviList, promijeniStatus as promijeniStatusLista, sazetakObracuna, stavkeIzExcela, greskeObracuna, dostupniStatusi, ugovorenaVrijednost, noviAvans, iznosAvansa, postotakAvansa, zbrojAvansa, odbitakAvansa, prijasnjiAvansi, zahlungsspezifikacija, zaglavljeSProjektom } from "./obracunSituacija";
@@ -12974,6 +12974,8 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
     return { ...st, rb: i + 1, kolicina, cijena, iznos: kolicina * cijena };
   });
   const ukupno = stavke.reduce((a, st) => a + st.iznos, 0);
+  // Nachlass (%) upisan na potvrdi: obračunava se samo na potvrdi (Zwischensumme, abzgl. … Nachlass, Gesamtsumme); narudžba ostaje bez popusta.
+  const nl = nachlassPotvrde(ukupno, form);
   const prezime = String(form.kontakt || "").trim().split(/\s+/).pop();
   const pozdrav = !form.kontakt?.trim() ? "Sehr geehrte Damen und Herren," : form.titula === "frau" ? `Sehr geehrte Frau ${prezime},` : `Sehr geehrter Herr ${prezime},`;
   const adresaKupca = String(kupac?.adresa || "").split(/\s*\|\s*|\n+/).filter(Boolean);
@@ -13016,6 +13018,10 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
           {bvIzNarudzbe && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Mijenja se u narudžbi {narudzba.broj}.</div>}
         </Field>
         <Field label="Bestell-Nummer (broj narudžbe kupca)"><input className="input f-mono" value={form.projektNr} onChange={(e) => postavi("projektNr", e.target.value)} /></Field>
+        <Field label="Nachlass (%)">
+          <input className="input" type="number" min="0" max="100" step="0.01" placeholder="bez popusta" value={form.nachlass ?? ""} onChange={(e) => postavi("nachlass", e.target.value)} />
+          {nl.postotak > 0 && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>−{fmtCurDec(nl.iznos)} → Gesamtsumme {fmtCurDec(nl.nakon)}. Obračunava se samo na potvrdi; narudžba ostaje {fmtCurDec(ukupno)}.</div>}
+        </Field>
         <Field label={adresaIzNarudzbe ? "Lieferanschrift (iz narudžbe)" : "Lieferanschrift (adresa isporuke)"}>
           <input className="input" value={form.lieferanschrift || ""} disabled={adresaIzNarudzbe} placeholder="nije obavezno" onChange={(e) => postavi("lieferanschrift", e.target.value)} />
           {adresaIzNarudzbe ? <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Mijenja se u narudžbi {narudzba.broj}.</div>
@@ -13083,7 +13089,13 @@ function PotvrdaNarudzbeModal({ narudzba, projekt, db, update, showToast, mojId,
             ))}
           </tbody>
         </table>
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 24, fontWeight: 700, fontSize: 12, marginBottom: 2 }}><span>Gesamtsumme:</span><span style={{ minWidth: 100, textAlign: "right" }}>{fmtCurDec(ukupno)}</span></div>
+        {nl.postotak > 0 && (
+          <>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 24, fontSize: 11.5, marginBottom: 2 }}><span>Zwischensumme:</span><span style={{ minWidth: 100, textAlign: "right" }}>{fmtCurDec(nl.prije)}</span></div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 24, fontSize: 11.5, marginBottom: 4 }}><span>abzgl. {tekstNachlassa(nl.postotak)} Nachlass:</span><span style={{ minWidth: 100, textAlign: "right" }}>-{fmtCurDec(nl.iznos)}</span></div>
+          </>
+        )}
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 24, fontWeight: 700, fontSize: 12, marginBottom: 2 }}><span>Gesamtsumme:</span><span style={{ minWidth: 100, textAlign: "right" }}>{fmtCurDec(nl.nakon)}</span></div>
         <div style={{ textAlign: "right", fontSize: 9.5, color: "#555", marginBottom: 14 }}>Preisstellung exkl. MwSt.</div>
 
         {voditelj && (

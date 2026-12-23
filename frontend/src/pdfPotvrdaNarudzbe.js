@@ -14,6 +14,18 @@ const tekstRetka = (v) => String(v ?? "").trim();
 // Datum "2026-12-17" → "17.12.2026" (kao na ispisu: bez točke na kraju).
 const datumTocke = (iso) => { const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}.${m[2]}.${m[1]}` : "—"; };
 
+// Nachlass (popust) upisan na potvrdi (potvrda.nachlass, postotak 0–100; neispravno = bez popusta). Iznos popusta zaokružen na cent,
+// kao u narudžbi kupca (npr. 2,00 % od 123.456,78 = 2.469,14). Vraća { postotak, prije, iznos, nakon }.
+export function nachlassPotvrde(ukupno, potvrda) {
+  const prije = Number(ukupno) || 0;
+  const n = Number(String(potvrda?.nachlass ?? "").replace(",", "."));
+  const postotak = Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0;
+  const iznos = Math.round(prije * postotak) / 100;
+  return { postotak, prije, iznos, nakon: Math.round((prije - iznos) * 100) / 100 };
+}
+// Postotak za ispis: "2,00 %".
+export const tekstNachlassa = (postotak) => `${Number(postotak || 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %`;
+
 // Podaci za PDF iz narudžbe kupca i spremljene potvrde (narudzba.potvrda — s već razriješenim BV-om i Lieferanschriftom).
 // fmtIznos = isti format iznosa kao ispis (fmtCurDec u aplikaciji). Stavke su žive iz narudžbe, kao na ispisu.
 export function podaciPotvrdeNarudzbe({ narudzba, potvrda, kupac, tvrtka, zaposlenici = [], logo = "", fmtIznos = (n) => String(n) }) {
@@ -27,6 +39,7 @@ export function podaciPotvrdeNarudzbe({ narudzba, potvrda, kupac, tvrtka, zaposl
       menge: `${kolicina.toLocaleString("de-DE")} ${jm}`.trim(), ep: `${fmtIznos(cijena)}${jm ? `/${jm}` : ""}`, gp: fmtIznos(kolicina * cijena),
     };
   });
+  const nl = nachlassPotvrde(stavke.reduce((a, s) => a + s.iznos, 0), p);
   const kontakt = tekstRetka(p.kontakt);
   const prezime = kontakt.split(/\s+/).pop();
   const pozdrav = !kontakt ? "Sehr geehrte Damen und Herren," : p.titula === "frau" ? `Sehr geehrte Frau ${prezime},` : `Sehr geehrter Herr ${prezime},`;
@@ -39,7 +52,8 @@ export function podaciPotvrdeNarudzbe({ narudzba, potvrda, kupac, tvrtka, zaposl
     broj: tekstRetka(p.broj), datumTekst: datumTocke(p.datum), logo: logo || "", tvrtka: tvrtka || {},
     kupacNaziv: kupac?.naziv || "—", kupacAdresa: String(kupac?.adresa || "").split(/\s*\|\s*|\n+/).filter(Boolean),
     kontakt2: tekstRetka(p.kontakt2), bv: tekstRetka(p.bv), projektNr: tekstRetka(p.projektNr), lieferanschrift: tekstRetka(p.lieferanschrift),
-    pozdrav, stavke, ukupno: fmtIznos(stavke.reduce((a, s) => a + s.iznos, 0)),
+    pozdrav, stavke, ukupno: fmtIznos(nl.nakon),
+    nachlass: nl.postotak > 0 ? { zwischensumme: fmtIznos(nl.prije), tekst: `abzgl. ${tekstNachlassa(nl.postotak)} Nachlass:`, iznos: `-${fmtIznos(nl.iznos)}` } : null,
     voditelj, projektnoVodstvo: !!(voditelj && (voditelj.telefon || voditelj.email)),
     napomene: tekstRetka(p.napomene), potpisnik, potpisnikJeVoditelj: !!(vod && izr && vod.id === izr.id),
   };
@@ -133,6 +147,10 @@ export function definicijaPdfPotvrdeNarudzbe(d) {
         layout: { hLineWidth: () => 0.75, vLineWidth: () => 0.75, hLineColor: () => "#333", vLineColor: () => "#333", paddingLeft: () => pt(7), paddingRight: () => pt(7), paddingTop: () => pt(5), paddingBottom: () => pt(5) },
         fontSize: pt(11.5), margin: [0, 0, 0, pt(6)],
       },
+      ...(d.nachlass ? [
+        { columnGap: pt(24), columns: [{ width: "*", text: "" }, { width: "auto", text: "Zwischensumme:" }, { width: pt(100), text: d.nachlass.zwischensumme, alignment: "right" }], fontSize: pt(11.5), margin: [0, 0, 0, 2] },
+        { columnGap: pt(24), columns: [{ width: "*", text: "" }, { width: "auto", text: d.nachlass.tekst }, { width: pt(100), text: d.nachlass.iznos, alignment: "right" }], fontSize: pt(11.5), margin: [0, 0, 0, pt(4)] },
+      ] : []),
       {
         columnGap: pt(24),
         columns: [{ width: "*", text: "" }, { width: "auto", text: "Gesamtsumme:" }, { width: pt(100), text: d.ukupno, alignment: "right" }],

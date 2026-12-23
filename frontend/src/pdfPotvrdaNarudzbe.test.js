@@ -70,3 +70,28 @@ test("stvarna izrada PDF-a (pdfmake)", async () => {
   assert.equal(buf.slice(0, 5).toString(), "%PDF-");
   assert.equal((buf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) || []).length, 1, "jedna stranica");
 });
+
+test("Nachlass na potvrdi: Zwischensumme, abzgl. % Nachlass, Gesamtsumme nakon popusta (zaokruženo na cent)", async () => {
+  const { nachlassPotvrde, tekstNachlassa } = await import("./pdfPotvrdaNarudzbe.js");
+  const r = nachlassPotvrde(123456.78, { nachlass: "2" });
+  assert.equal(r.iznos, 2469.14);
+  assert.equal(r.nakon, 120987.64);
+  assert.equal(nachlassPotvrde(100, { nachlass: "2,5" }).iznos, 2.5, "zarez kao decimalni znak");
+  assert.equal(nachlassPotvrde(100, { nachlass: "" }).postotak, 0, "prazno = bez popusta");
+  assert.equal(nachlassPotvrde(100, { nachlass: "abc" }).nakon, 100, "neispravno = bez popusta");
+  assert.equal(nachlassPotvrde(100, { nachlass: "150" }).nakon, 0, "najviše 100 %");
+  assert.equal(nachlassPotvrde(100, { nachlass: "-5" }).nakon, 100, "negativno = bez popusta");
+  assert.equal(tekstNachlassa(2), "2,00 %");
+
+  const jedna = { id: "n2", broj: "B-1", stavke: [{ id: "x", naziv: "Treppenbau", jm: "psch.", kolicina: "1", cijena: 123456.78 }] };
+  const d = podaciPotvrdeNarudzbe({ narudzba: jedna, potvrda: { ...potvrda, nachlass: "2" }, kupac, tvrtka, zaposlenici, fmtIznos });
+  assert.equal(d.ukupno, "120987,64 €");
+  assert.deepEqual(d.nachlass, { zwischensumme: "123456,78 €", tekst: "abzgl. 2,00 % Nachlass:", iznos: "-2469,14 €" });
+  const t = tekstovi(definicijaPdfPotvrdeNarudzbe(d));
+  assert.ok(t.includes("Zwischensumme:") && t.includes("abzgl. 2,00 % Nachlass:") && t.includes("-2469,14 €") && t.includes("120987,64 €"), "PDF ima redove popusta");
+
+  const bez = podaciPotvrdeNarudzbe({ narudzba: jedna, potvrda, kupac, tvrtka, zaposlenici, fmtIznos });
+  assert.equal(bez.nachlass, null);
+  assert.equal(bez.ukupno, "123456,78 €");
+  assert.ok(!tekstovi(definicijaPdfPotvrdeNarudzbe(bez)).includes("Zwischensumme"), "bez popusta nema Zwischensumme");
+});
