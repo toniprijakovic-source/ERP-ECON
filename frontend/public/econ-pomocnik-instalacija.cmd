@@ -25,7 +25,7 @@ try {
   }
   Write-Host ''
   Write-Host 'ECON ERP pomocnik je instaliran.'
-  Write-Host 'U aplikaciji sada rade: Otvori mapu, klik na sifru projekta (mapa projekta), klik na broj atesta (PDF)'
+  Write-Host 'U aplikaciji sada rade: Otvori mapu (i mape strojeva i alata), klik na sifru projekta (mapa projekta), klik na broj atesta (PDF)'
   Write-Host 'i ZIP atesta ugradenog materijala.'
   Write-Host 'Kod prvog klika preglednik pita smije li otvoriti poveznicu - oznaci "Uvijek dopusti" i potvrdi.'
   Write-Host ''
@@ -39,7 +39,7 @@ try {
 # ECON ERP - pomocnik na racunalu: otvara mape projekata i PDF ateste materijala s mreznog diska Z: i slaze ZIP
 # atesta ugradenog materijala projekta. Pokrece ga preglednik preko poveznica econ-mapa:, econ-atest: i econ-atesti:
 # (registrira ih econ-pomocnik-instalacija.cmd). Sve sto stigne u poveznici se provjerava: otvaraju se samo postojece
-# mape pod Z:\ECON_<godina> i PDF-ovi iz mapa atesta, a brojevi atesta smiju imati samo slova, brojke, - i _.
+# mape pod Z:\ECON_<godina> i Z:\ECON_TRAJNO\Econ_Alat\Inventar te PDF-ovi iz mapa atesta, a brojevi atesta smiju imati samo slova, brojke, - i _.
 param([string]$Poveznica = '', [switch]$Proba)
 
 # Godina u mapama na disku: Z:\ECON_<godina>\ECON_<godina>\Econ_<godina>_Projekti. Trazi se u tekucoj godini, pa u dvije prethodne
@@ -52,8 +52,8 @@ if ($Proba) {
   if ($env:ECON_PROBA_GODINA -match '^\d{4}$') { $TekucaGodina = [int]$env:ECON_PROBA_GODINA }
 }
 $Godine = @($TekucaGodina, ($TekucaGodina - 1), ($TekucaGodina - 2))
-# Smiju se otvarati samo mape pod Z:\ECON_<4 znamenke> (bilo koja godina).
-$DozvoljenKorijen = '^' + [regex]::Escape($Disk) + '\\ECON_\d{4}(\\|$)'
+# Smiju se otvarati samo mape pod Z:\ECON_<4 znamenke> (bilo koja godina) i mape strojeva i alata Z:\ECON_TRAJNO\Econ_Alat\Inventar (od v4).
+$DozvoljenKorijen = '^' + [regex]::Escape($Disk) + '\\(ECON_\d{4}|ECON_TRAJNO\\Econ_Alat\\Inventar)(\\|$)'
 # Mape projekata, od tekuce godine unatrag: ime pocinje sifrom projekta, npr. "RN 01-33_Regal za limove" (i "..._ZAVRŠEN").
 $MapeProjekata = @($Godine | ForEach-Object { $Disk + '\ECON_' + $_ + '\ECON_' + $_ + '\Econ_' + $_ + '_Projekti' })
 # Mape s atestima, redom prednosti: nova (po maticnom broju: 3706.pdf, dodatne stranice 3706.1.pdf), pa stara (1719-1.pdf).
@@ -103,7 +103,7 @@ $u = $Poveznica.Trim().TrimEnd('/')
 
 if ($u -match '^econ-mapa:(.+)$') {
   $p = [uri]::UnescapeDataString($Matches[1]).TrimEnd('/')
-  if ($p -match $DozvoljenKorijen -and $p -notmatch '\.\.') {
+  if ($p -match $DozvoljenKorijen -and $p -notmatch '(^|[\\/])\.\.([\\/]|$)') {
     if (Test-Path -LiteralPath $p -PathType Container) { Otvori $p }
     else { Poruka ("Mapa nije pronađena (je li spojen disk Z:?):`n" + $p) }
   }

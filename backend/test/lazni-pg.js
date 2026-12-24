@@ -70,6 +70,7 @@ const opStavke = (Array.isArray(store.__oprema) ? store.__oprema : []).map((x) =
 delete store.__oprema;
 const opDogadaji = [];
 const opServisi = [];
+const opPrilozi = [];
 let opSat = 0;
 
 const klon = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
@@ -77,7 +78,7 @@ async function query(sql, params = []) {
   const s = String(sql);
   if (/^\s*(BEGIN|COMMIT|ROLLBACK)/.test(s)) return odgovor([]);
   // Strojevi i alat (oprema.js).
-  const opRed = (x) => ({ id: x.id, inv: x.inv, vrsta: x.vrsta, status: x.status, podaci: klon(x.podaci), verzija: x.verzija, izmijenjeno: x.izmijenjeno });
+  const opRed = (x) => ({ id: x.id, inv: x.inv, vrsta: x.vrsta, status: x.status, podaci: klon(x.podaci), verzija: x.verzija, izmijenjeno: x.izmijenjeno, mapa_z: x.mapa_z || "", mapa_greska: x.mapa_greska || "" });
   if (/FROM oprema ORDER BY inv_kljuc/.test(s)) return odgovor([...opStavke].sort((a, b) => a.inv_kljuc.localeCompare(b.inv_kljuc)).map(opRed));
   if (/FROM oprema WHERE id = \$1/.test(s)) return odgovor(opStavke.filter((x) => x.id === params[0]).map(opRed));
   if (/^\s*SELECT id FROM oprema WHERE inv_kljuc = \$1/.test(s)) return odgovor(opStavke.filter((x) => x.inv_kljuc === params[0]).map((x) => ({ id: x.id })));
@@ -100,8 +101,22 @@ async function query(sql, params = []) {
     return odgovor([opRed(x)]);
   }
   if (/^\s*INSERT INTO oprema_dogadaji/.test(s)) { opDogadaji.push({ id: params[0], oprema_id: params[1], vrsta: params[2], opis: params[3], podaci: JSON.parse(params[4]), korisnik_id: params[5], korisnik: params[6], vrijeme: new Date(Date.now() + ++opSat).toISOString() }); return odgovor([{}]); }
-  if (/^\s*SELECT id, inv, vrsta, status, podaci, verzija, izmijenjeno FROM oprema WHERE inv_kljuc = \$1/.test(s)) return odgovor(opStavke.filter((x) => x.inv_kljuc === params[0]).map(opRed));
+  if (/^\s*SELECT id, inv, vrsta, status, podaci, verzija, izmijenjeno, mapa_z, mapa_greska FROM oprema WHERE inv_kljuc = \$1/.test(s)) return odgovor(opStavke.filter((x) => x.inv_kljuc === params[0]).map(opRed));
   if (/^\s*UPDATE oprema SET status = \$2/.test(s)) { const x = opStavke.find((y) => y.id === params[0]); if (!x) return odgovor([]); Object.assign(x, { status: params[1], izmijenio: params[2], verzija: x.verzija + 1, izmijenjeno: new Date().toISOString() }); return odgovor([opRed(x)]); }
+  // Dokumenti i mape strojeva (oprema.js, faza 3).
+  const pRed = (x) => ({ id: x.id, oprema_id: x.oprema_id, vrsta: x.vrsta, naziv: x.naziv, mime: x.mime, velicina: x.velicina, dodano: x.dodano, dodao: x.dodao, z_status: x.z_status, z_putanja: x.z_putanja, z_greska: x.z_greska });
+  if (/^\s*INSERT INTO oprema_prilozi/.test(s)) { const [id, oprema_id, vrsta, naziv, mime, velicina, sadrzaj, dodao] = params; opPrilozi.push({ id, oprema_id, vrsta, naziv, mime, velicina, sadrzaj: Buffer.from(sadrzaj), dodao, dodano: new Date(Date.now() + ++opSat).toISOString(), z_status: "ceka", z_putanja: "", z_greska: "", z_pokusaja: 0, z_pokusaj: null }); return odgovor([]); }
+  if (/FROM oprema_prilozi WHERE oprema_id = \$1/.test(s)) return odgovor(opPrilozi.filter((x) => x.oprema_id === params[0]).sort((a, b) => b.dodano.localeCompare(a.dodano)).map(pRed));
+  if (/^\s*SELECT id, oprema_id, vrsta, naziv, mime, sadrzaj, z_status FROM oprema_prilozi WHERE id = \$1/.test(s)) return odgovor(opPrilozi.filter((x) => x.id === params[0]).map((x) => ({ ...pRed(x), sadrzaj: x.sadrzaj })));
+  if (/^\s*DELETE FROM oprema_prilozi WHERE id = \$1/.test(s)) { const i = opPrilozi.findIndex((x) => x.id === params[0]); if (i >= 0) opPrilozi.splice(i, 1); return odgovor([]); }
+  if (/^\s*UPDATE oprema_prilozi SET z_status = 'ceka'/.test(s)) { const x = opPrilozi.find((y) => y.id === params[0] && y.z_status === "greska"); if (x) Object.assign(x, { z_status: "ceka", z_pokusaja: 0, z_pokusaj: null, z_greska: "" }); return odgovor([]); }
+  if (/^\s*UPDATE oprema_prilozi SET z_status = 'spremljeno'/.test(s)) { const x = opPrilozi.find((y) => y.id === params[0]); if (x) Object.assign(x, { z_status: "spremljeno", z_putanja: params[1], z_greska: "" }); return odgovor([]); }
+  if (/^\s*UPDATE oprema_prilozi SET z_pokusaja = z_pokusaja \+ 1/.test(s)) { const x = opPrilozi.find((y) => y.id === params[0]); if (x) { x.z_pokusaja += 1; x.z_pokusaj = new Date().toISOString(); x.z_greska = params[1]; if (x.z_pokusaja >= 12) x.z_status = "greska"; } return odgovor([]); }
+  // u lažnom pg-u nema čekanja između pokušaja (pravi upit pita "starije od 30 / 10 minuta")
+  if (/FROM oprema o WHERE o\.mapa_z = ''/.test(s)) return odgovor(opStavke.filter((o) => !o.mapa_z && ((o.vrsta === "stroj" && o.status !== "rashodovan") || opPrilozi.some((p) => p.oprema_id === o.id && p.z_status === "ceka"))).sort((a, b) => a.inv_kljuc.localeCompare(b.inv_kljuc)).slice(0, 50).map((o) => ({ id: o.id, inv: o.inv, vrsta: o.vrsta, naziv: o.podaci?.naziv || null })));
+  if (/^\s*UPDATE oprema SET mapa_z = \$2/.test(s)) { const o = opStavke.find((y) => y.id === params[0]); if (o) Object.assign(o, { mapa_z: params[1], mapa_greska: "" }); return odgovor([]); }
+  if (/^\s*UPDATE oprema SET mapa_greska = \$2/.test(s)) { const o = opStavke.find((y) => y.id === params[0] && !y.mapa_z); if (o) o.mapa_greska = params[1]; return odgovor([]); }
+  if (/FROM oprema_prilozi p JOIN oprema o/.test(s)) return odgovor(opPrilozi.filter((p) => p.z_status === "ceka" && opStavke.find((o) => o.id === p.oprema_id)?.mapa_z).slice(0, 20).map((p) => ({ id: p.id, naziv: p.naziv, velicina: p.velicina, mapa_z: opStavke.find((o) => o.id === p.oprema_id).mapa_z })));
   if (/^\s*INSERT INTO oprema_servisi/.test(s)) {
     const [id, oprema_id, datum, zaposlenik_id, zaposlenik, vrsta, sati, dijelovi, dijelovi_opis, opis, stanje_nakon, izvor, zahtjev_id, trosak, dobavljac, racun, korisnik_id, korisnik] = params;
     if (zahtjev_id && opServisi.some((x) => x.zahtjev_id === zahtjev_id)) throw new Error("duplicate key value violates unique constraint idx_oprema_servisi_zahtjev");

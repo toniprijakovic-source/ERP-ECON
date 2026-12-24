@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mozeSeZaduziti, usporediInv, filtriraj, poStatusu, stanjeGarancije, prikazDatuma, opisZaduzenja, retciZaExcel, skupine, mjestaIzStavki, zbrojServisa, filtrirajServise, retciServisaZaExcel, fmtSati } from "./strojeviAlat.js";
+import { mozeSeZaduziti, usporediInv, filtriraj, poStatusu, stanjeGarancije, prikazDatuma, opisZaduzenja, retciZaExcel, skupine, mjestaIzStavki, zbrojServisa, filtrirajServise, retciServisaZaExcel, fmtSati, stanjeDokumentaZ, VRSTE_DOKUMENATA } from "./strojeviAlat.js";
 
 const zap = [{ id: "w1", ime: "Ana", prezime: "Anić" }];
 const s = (inv, vrsta, status, podaci) => ({ id: `id-${inv}`, inv, vrsta, status, podaci, verzija: 1 });
@@ -97,4 +97,12 @@ test("održavanje: izvoz u Excel", () => {
   assert.equal(r[2][10], 250);
   assert.equal(r[2][12], "ERP (Ana Anić)");
   assert.equal(r[4][13], "da");
+});
+
+test("dokumenti stavke: stanje na Z: i vrste kao na poslužitelju", () => {
+  assert.equal(stanjeDokumentaZ({ zStatus: "spremljeno" }, true).tekst, "na Z:");
+  assert.equal(stanjeDokumentaZ({ zStatus: "ceka" }, false).tekst, "čeka mapu na Z:");
+  assert.equal(stanjeDokumentaZ({ zStatus: "ceka" }, true).tekst, "čeka spremanje na Z:");
+  assert.equal(stanjeDokumentaZ({ zStatus: "greska", zGreska: "nema prava" }, true).tekst, "nije spremljeno na Z: — nema prava");
+  assert.deepEqual(VRSTE_DOKUMENATA.map((v) => v.key), ["garancija", "racun_nabave", "racun_servisa", "zapisnik", "uputa", "ostalo"]);
 });

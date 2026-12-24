@@ -68,7 +68,7 @@ const seed = {
 const mapa = fs.mkdtempSync(path.join(os.tmpdir(), "erp-test-oprema-"));
 const seedPutanja = path.join(mapa, "seed.json");
 fs.writeFileSync(seedPutanja, JSON.stringify(seed));
-const p = spawn(process.execPath, ["--require", path.join(__dirname, "lazni-pg-preload.js"), path.join(__dirname, "..", "server.js")], { env: { ...process.env, PORT: String(PORT), JWT_SECRET: "test-tajna-samo-za-lokalni-test-0123456789", DATABASE_URL: "fake://lokalno", MOST_TOKEN: "", SEED_FILE: seedPutanja }, cwd: mapa });
+const p = spawn(process.execPath, ["--require", path.join(__dirname, "lazni-pg-preload.js"), path.join(__dirname, "..", "server.js")], { env: { ...process.env, PORT: String(PORT), JWT_SECRET: "test-tajna-samo-za-lokalni-test-0123456789", DATABASE_URL: "fake://lokalno", MOST_TOKEN: "test-most-token-samo-za-lokalni-test-0123", SEED_FILE: seedPutanja }, cwd: mapa });
 const pocisti = (kod) => { p.once("exit", () => { try { fs.rmSync(mapa, { recursive: true, force: true }); } catch { /* privremena mapa ostaje */ } process.exit(kod); }); p.kill(); };
 const dnevnik = [];
 p.stdout.on("data", (d) => dnevnik.push(String(d)));
@@ -80,6 +80,16 @@ const h = async (metoda, ruta, tijelo, zaglavlja = {}) => {
     return { s: r.status, j };
   } catch (e) { return { s: "PREKID", j: null }; }
 };
+
+// sirovo tijelo (datoteka) — za učitavanje dokumenata
+const hb = async (metoda, ruta, bajtovi, zaglavlja = {}) => {
+  try {
+    const r = await fetch(`http://127.0.0.1:${PORT}${ruta}`, { method: metoda, headers: { "Content-Type": "application/octet-stream", ...zaglavlja }, body: bajtovi });
+    const buf = Buffer.from(await r.arrayBuffer()); let j = null; try { j = JSON.parse(buf.toString("utf8")); } catch {}
+    return { s: r.status, j, buf, tip: r.headers.get("content-type") || "" };
+  } catch (e) { return { s: "PREKID", j: null }; }
+};
+const MOST = { "X-Most-Token": "test-most-token-samo-za-lokalni-test-0123" };
 
 (async () => {
   await new Promise((r) => setTimeout(r, 1800));
@@ -239,6 +249,58 @@ const h = async (metoda, ruta, tijelo, zaglavlja = {}) => {
   provjeri("povijest stroja: zahvat s kioska, promjena statusa, vanjski servis, storno",
     op2.includes("Popravak 1,5 h — Test Održavanje (kiosk); dijelovi: četkice; opis: ne pali; nakon: Treba vanjski servis") && op2.includes("Status: Ispravan → Prijavljen kvar — održavanje: treba vanjski servis") &&
     op2.includes("Vanjski servis — Servis d.o.o.; trošak: 250,00 €; račun: R-15; nakon: Ispravan") && op2.includes("Status: Prijavljen kvar → Ispravan — održavanje") && op2[0] === "Storniran zahvat: Popravak 1,5 h — Test Održavanje", JSON.stringify(op2));
+
+  console.log("\n— Mapa i dokumenti na Z:");
+  const PDF = Buffer.from("%PDF-1.4\n% probni dokument\n%%EOF\n");
+  r = await hb("PUT", `/api/oprema/${stroj1.id}/prilog?vrsta=racun_servisa&naziv=${encodeURIComponent("Račun: 15/2026.pdf")}`, PDF, S1);
+  provjeri("skladištar učitava PDF; naziv dobiva datum i vrstu, bez nedopuštenih znakova", r.s === 200 && r.j.prilozi.length === 1 && /^\d{4}-\d{2}-\d{2} Račun popravka - Račun- 15-2026\.pdf$/.test(r.j.prilozi[0].naziv) && r.j.prilozi[0].zStatus === "ceka", JSON.stringify(r.j));
+  const prilog1 = r.j?.prilozi?.[0];
+  r = await hb("PUT", `/api/oprema/${stroj1.id}/prilog?vrsta=racun_servisa&naziv=x.pdf`, Buffer.from("MZ nije pdf"), S1);
+  const rv = await hb("PUT", `/api/oprema/${stroj1.id}/prilog?vrsta=nesto&naziv=x.pdf`, PDF, S1);
+  const rp = await hb("PUT", `/api/oprema/${stroj1.id}/prilog?vrsta=garancija&naziv=x.pdf`, Buffer.alloc(0), S1);
+  provjeri("nije PDF/JPG/PNG, kriva vrsta, prazna datoteka → 400", r.s === 400 && rv.s === 400 && rp.s === 400, `${r.s} ${rv.s} ${rp.s}`);
+  r = await hb("PUT", `/api/oprema/${stroj1.id}/prilog?vrsta=garancija&naziv=x.pdf`, PDF, P1);
+  const rr1 = await hb("PUT", `/api/oprema/${stroj1.id}/prilog?vrsta=garancija&naziv=x.pdf`, PDF, R1);
+  provjeri("prokurist ne učitava (403), radnik bez modula ne vidi stavku (404)", r.s === 403 && rr1.s === 404, `${r.s} ${rr1.s}`);
+  r = await hb("PUT", `/api/oprema/${a2.j.stavka.id}/prilog?vrsta=garancija&naziv=jamstvo.png`, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]), M1);
+  provjeri("radnik održavanja učitava sliku garancije za alat", r.s === 200 && r.j.prilozi[0].mime === "image/png" && /Garancija - jamstvo\.png$/.test(r.j.prilozi[0].naziv), JSON.stringify(r.j));
+  const prilogAlata = r.j?.prilozi?.[0];
+  r = await hb("GET", `/api/oprema/${stroj1.id}/prilog/${prilog1?.id}`, undefined, P1);
+  provjeri("prokurist preuzima dokument (isti sadržaj, PDF)", r.s === 200 && r.buf.equals(PDF) && /application\/pdf/.test(r.tip), `${r.s} ${r.tip}`);
+  r = await hb("GET", `/api/oprema/${a2.j.stavka.id}/prilog/${prilog1?.id}`, undefined, S1);
+  provjeri("dokument tuđe stavke → 404", r.s === 404, r.s);
+
+  r = await h("GET", "/api/most/oprema/mape", undefined, {});
+  provjeri("most bez tokena → 401", r.s === 401, r.s);
+  r = await h("GET", "/api/most/oprema/mape", undefined, MOST);
+  const ids = (r.j?.stavke || []).map((x) => x.id);
+  provjeri("mape trebaju: strojevi i alat s dokumentom koji čeka; ne alat bez dokumenta ni rashodovan", r.s === 200 && ids.includes(stroj1.id) && ids.includes(a2.j.stavka.id) && !ids.includes(novi.id) && r.j.stavke.find((x) => x.id === stroj1.id).naziv === "Savijačica", JSON.stringify(r.j));
+  r = await h("GET", "/api/most/oprema/prilozi-cekaju", undefined, MOST);
+  provjeri("dokument ne ide mostu dok stavka nema mapu", r.s === 200 && r.j.prilozi.length === 0, JSON.stringify(r.j));
+  r = await h("POST", "/api/most/oprema/mape", { rezultati: [{ id: stroj1.id, mapa: "Z:\\ECON_TRAJNO\\Econ_Alat\\Inventar\\1 Savijačica" }, { id: a2.j.stavka.id, mapa: "Z:\\ECON_TRAJNO\\..\\Windows" }] }, MOST);
+  provjeri("most javlja mape; putanja s '..' se ne prima", r.s === 200 && r.j.upisano === 1, JSON.stringify(r.j));
+  r = await h("GET", `/api/oprema/${a2.j.stavka.id}/prilozi`, undefined, S1);
+  const rs1 = await h("GET", `/api/oprema/${stroj1.id}/prilozi`, undefined, S1);
+  provjeri("ERP vidi mapu stroja i grešku mape alata", rs1.j?.mapaZ === "Z:\\ECON_TRAJNO\\Econ_Alat\\Inventar\\1 Savijačica" && r.j?.mapaZ === "" && /stvorena/.test(r.j?.mapaGreska || ""), `${JSON.stringify(rs1.j?.mapaZ)} ${JSON.stringify(r.j)}`);
+  r = await h("GET", "/api/oprema", undefined, S1);
+  provjeri("popis stavki nosi mapu", r.j?.stavke?.find((x) => x.id === stroj1.id)?.mapaZ.endsWith("1 Savijačica"), JSON.stringify(r.j?.stavke?.find((x) => x.id === stroj1.id)));
+  r = await h("GET", "/api/most/oprema/prilozi-cekaju", undefined, MOST);
+  provjeri("sad most dobiva dokument stroja s mapom (ne i alata bez mape)", r.s === 200 && r.j.prilozi.length === 1 && r.j.prilozi[0].id === prilog1?.id && r.j.prilozi[0].mapa.endsWith("1 Savijačica"), JSON.stringify(r.j));
+  r = await hb("GET", `/api/most/oprema/prilog/${prilog1?.id}`, undefined, MOST);
+  provjeri("most preuzima sadržaj", r.s === 200 && r.buf.equals(PDF), r.s);
+  r = await h("POST", `/api/most/oprema/prilog/${prilog1?.id}/rezultat`, { status: "spremljeno", putanja: "Z:\\ECON_TRAJNO\\Econ_Alat\\Inventar\\1 Savijačica\\x.pdf" }, MOST);
+  const rz = await h("GET", `/api/oprema/${stroj1.id}/prilozi`, undefined, S1);
+  provjeri("rezultat 'spremljeno' se vidi u ERP-u", r.s === 200 && rz.j.prilozi[0].zStatus === "spremljeno" && rz.j.prilozi[0].zPutanja.endsWith("x.pdf"), JSON.stringify(rz.j));
+  for (let i = 0; i < 12; i++) await h("POST", `/api/most/oprema/prilog/${prilogAlata?.id}/rezultat`, { status: "greska", poruka: "nema prava" }, MOST);
+  r = await h("GET", `/api/oprema/${a2.j.stavka.id}/prilozi`, undefined, S1);
+  provjeri("nakon 12 neuspjelih pokušaja dokument je u grešci", r.j?.prilozi?.[0]?.zStatus === "greska" && r.j.prilozi[0].zGreska === "nema prava", JSON.stringify(r.j));
+  r = await h("POST", `/api/oprema/${a2.j.stavka.id}/prilog/${prilogAlata?.id}/ponovi`, {}, S1);
+  provjeri("Ponovi vraća dokument u red", r.s === 200 && r.j.prilozi[0].zStatus === "ceka", JSON.stringify(r.j));
+  r = await h("DELETE", `/api/oprema/${stroj1.id}/prilog/${prilog1?.id}`, undefined, P1);
+  provjeri("prokurist ne briše → 403", r.s === 403, r.s);
+  r = await h("DELETE", `/api/oprema/${stroj1.id}/prilog/${prilog1?.id}`, undefined, S1);
+  const rpov = await h("GET", `/api/oprema/${stroj1.id}/povijest`, undefined, S1);
+  provjeri("brisanje iz ERP-a; povijest kaže da na Z: ostaje", r.s === 200 && r.j.prilozi.length === 0 && (rpov.j?.dogadaji || []).some((x) => /^Obrisan dokument: .* \(na Z: ostaje\)$/.test(x.opis)) && rpov.j.dogadaji.some((x) => /^Dodan dokument: /.test(x.opis)), JSON.stringify(rpov.j?.dogadaji?.slice(0, 3)));
 
   console.log("\n— Jednokratni uvoz (uvoz-oprema.js)");
   const { spawnSync } = require("child_process");

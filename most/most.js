@@ -18,6 +18,7 @@ import { uskladiStrukturu, pratiDokumente } from "./lib/dokumenti.js";
 import { uskladiArhivu } from "./lib/arhiva.js";
 import { uskladiMapePonuda } from "./lib/mape-ponuda.js";
 import { obradiDokumenteZ } from "./lib/dokumenti-z.js";
+import { uskladiMapeInventara, spremiDokumenteInventara } from "./lib/inventar.js";
 import { obradiUlazneRacune, obradiOvjereneRacune, ZADANI_KORIJEN_KONPLASTA } from "./lib/ulazni-racuni.js";
 import { obradiIzlazneRacune } from "./lib/izlazni-racuni.js";
 import { obradiKupaonice } from "./lib/kupaonice.js";
@@ -56,6 +57,8 @@ const okolina = {
 okolina.korijenNesukladnosti = process.env.KORIJEN_NESUKLADNOSTI || okolina.postavke.mapaNesukladnosti || "";
 // PDF dokumenti iz ERP-a (ponude, upiti, narudžbenice, otpremnice, CMR): korijen godine (zadano Z:/ECON_{godina}/ECON_{godina}), vidi lib/dokumenti-z.js.
 okolina.korijenDokumenata = process.env.KORIJEN_DOKUMENATA || okolina.postavke.korijenDokumenata || "";
+// Strojevi i alat: mape stavki i dokumenti (zadano Z:/ECON_TRAJNO/Econ_Alat/Inventar — mora postojati), vidi lib/inventar.js.
+okolina.korijenInventara = process.env.KORIJEN_INVENTARA || okolina.postavke.korijenInventara || "";
 // Ulazni računi: Konplastova mapa Kipos_dokumenti\1 (SAMO ČITANJE; zadano \\192.168.100.250\Konplast\podaci\Kipos_dokumenti\1) i stanje preuzimanja (lib/ulazni-racuni.js).
 okolina.korijenKonplasta = process.env.KORIJEN_KONPLASTA || okolina.postavke.korijenKonplasta || ZADANI_KORIJEN_KONPLASTA; // isti zadani korijen koriste i XRechnung (lib/obradi.js) i preuzimanja
 okolina.datotekaStanjaUlaznih = path.join(mapaMosta, "ulazni-racuni-stanje.json");
@@ -184,7 +187,7 @@ let greskaDokumenataZPrijavljena = false;
 // mapa aktivnih projekata svakih 5 minuta, uz premještanje mapa arhiviranih projekata u Arhivu (greška se u zapisnik upisuje jednom, do oporavka).
 let zadnjeStanje = 0, zadnjeMape = 0, zadnjaStruktura = 0, zadnjiDokumenti = 0, zadnjiUlazni = 0, zadnjiOvjereni = 0, zadnjiIzlazni = 0, zadnjeKupaonice = 0, zadnjePrimke = 0, zadnjiAvansi = 0, zadnjiIzvodi = 0, zadnjeKnjige = 0;
 let greskaUlaznih = false, greskaOvjerenih = false, greskaIzlaznih = false, greskaKupaonica = false, greskaPrimki = false, greskaAvansa = false, greskaIzvoda = false, greskaKnjiga = false;
-let greskaStanja = false, greskaMapa = false, greskaStrukture = false, greskaDokumenata = false, greskaArhive = false, greskaMapaPonuda = false;
+let greskaStanja = false, greskaMapa = false, greskaStrukture = false, greskaInventara = false, greskaDokumenata = false, greskaArhive = false, greskaMapaPonuda = false;
 for (;;) {
   provjeriPogone();
   try {
@@ -329,6 +332,15 @@ for (;;) {
     } catch (e) {
       if (!greskaStrukture && !greskaPrijavljena) log("Struktura mapa novih projekata: nije uspjelo:", e.message);
       greskaStrukture = true;
+    }
+    // Strojevi i alat: mape stavki na Z: pa dokumenti iz ERP-a u njih (zasebno, da greška ne zaustavi strukturu projekata).
+    try {
+      await uskladiMapeInventara(api, okolina, log);
+      await spremiDokumenteInventara(api, apiBajtovi, okolina, log);
+      greskaInventara = false;
+    } catch (e) {
+      if (!greskaInventara && !greskaPrijavljena) log("Mape i dokumenti strojeva i alata: nije uspjelo:", e.message);
+      greskaInventara = true;
     }
   }
   if (Date.now() - zadnjiDokumenti >= 5 * 60_000) {

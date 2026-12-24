@@ -1,9 +1,9 @@
 // Strojevi i alat → kartice Strojevi i Alati: registar s inventarnim brojem, statusom, zaduženjem (radnik i/ili mjesto) i poviješću promjena;
 // kartica Održavanje: zahvati (kiosk i ERP), sati po stroju i po radniku, vanjski servis s troškom, storno.
 // Podaci i pravila su na poslužitelju (backend/oprema.js); ovdje je samo prikaz, uređivanje i izvoz u Excel. Logika prikaza: strojeviAlat.js.
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { mozeSeZaduziti, STATUSI, NAZIV_STATUSA, BOJA_STATUSA, filtriraj, poStatusu, stanjeGarancije, prikazDatuma, opisZaduzenja, imeRadnika, retciZaExcel, skupine as popisSkupina, mjestaIzStavki, usporediInv,
-  VRSTE_SERVISA, NAZIV_VRSTE_SERVISA, NAZIV_STANJA_NAKON, STANJA_NAKON_ERP, fmtSati, fmtEur, zbrojServisa, filtrirajServise, retciServisaZaExcel } from "./strojeviAlat.js";
+  VRSTE_DOKUMENATA, NAJVISE_DOKUMENT, stanjeDokumentaZ, VRSTE_SERVISA, NAZIV_VRSTE_SERVISA, NAZIV_STANJA_NAKON, STANJA_NAKON_ERP, fmtSati, fmtEur, zbrojServisa, filtrirajServise, retciServisaZaExcel } from "./strojeviAlat.js";
 import { preuzmiDatoteku } from "./pdfNabave";
 
 const danasHr = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zagreb" });
@@ -33,8 +33,89 @@ const Polje = ({ naziv, children, siroko }) => (
   </div>
 );
 
+// Mapa stavke na Z: i dokumenti (garancija, računi, zapisnici): učitavaju se u ERP, a most ih prepisuje u mapu stavke
+// (Z:\ECON_TRAJNO\Econ_Alat\Inventar\<inv> <naziv>); do tada su sačuvani u ERP-u. Brisanje u ERP-u ne briše datoteku na Z:.
+function DokumentiStavke({ stavka, api, apiDatoteka, MapaGumbi, showToast, mozeMijenjati }) {
+  const [podaci, setPodaci] = useState(null); // { prilozi, mapaZ, mapaGreska }
+  const [vrstaDok, setVrstaDok] = useState("");
+  const [datoteka, setDatoteka] = useState(null);
+  const [radi, setRadi] = useState(false);
+  const [brisem, setBrisem] = useState(null);
+  const ulaz = useRef(null);
+  const put = `/api/oprema/${encodeURIComponent(stavka.id)}`;
+  useEffect(() => { api("GET", `${put}/prilozi`).then(setPodaci).catch(() => setPodaci({ prilozi: [], mapaZ: "", mapaGreska: "", nedostupno: true })); }, [stavka.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const posalji = async () => {
+    if (!vrstaDok || !datoteka) return;
+    if (datoteka.size > NAJVISE_DOKUMENT) { showToast("Datoteka je prevelika (najviše 15 MB)."); return; }
+    setRadi(true);
+    try {
+      const j = await (await apiDatoteka("PUT", `${put}/prilog?vrsta=${vrstaDok}&naziv=${encodeURIComponent(datoteka.name)}`, datoteka)).json();
+      setPodaci((p) => ({ ...p, prilozi: j.prilozi || [] }));
+      setDatoteka(null); setVrstaDok("");
+      if (ulaz.current) ulaz.current.value = "";
+      showToast("Dokument je učitan — most ga sprema u mapu stavke na Z:.");
+    } catch (e) { showToast(e.message); } finally { setRadi(false); }
+  };
+  // Prozor se otvara odmah (na klik), inače ga preglednik nakon dugog preuzimanja blokira; ako nema prozora, datoteka se preuzme.
+  const otvoriDok = async (p) => {
+    const prozor = window.open("", "_blank");
+    try {
+      const blob = await (await apiDatoteka("GET", `${put}/prilog/${encodeURIComponent(p.id)}`)).blob();
+      const url = URL.createObjectURL(blob);
+      if (prozor && !prozor.closed) prozor.location.href = url;
+      else preuzmiDatoteku(blob, p.naziv);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { if (prozor) prozor.close(); showToast(e.message); }
+  };
+  const radnja = async (metoda, p, poruka) => {
+    try { const r = await api(metoda, `${put}/prilog/${encodeURIComponent(p.id)}${metoda === "POST" ? "/ponovi" : ""}`, metoda === "POST" ? {} : undefined); setPodaci((x) => ({ ...x, prilozi: r.prilozi || [] })); showToast(poruka); } catch (e) { showToast(e.message); }
+    setBrisem(null);
+  };
+  if (!podaci || podaci.nedostupno) return null;
+  const stroj = stavka.vrsta === "stroj";
+  return (
+    <>
+      <h4 style={{ margin: "18px 0 8px" }}>Mapa i dokumenti</h4>
+      <div style={{ fontSize: 12.5, marginBottom: 8 }}>
+        {podaci.mapaZ
+          ? <span>Mapa na Z: <span className="f-mono" style={mali}>{podaci.mapaZ}</span>{MapaGumbi && <MapaGumbi putanja={podaci.mapaZ} />}</span>
+          : <span style={mali}>{stroj ? "Mapu stroja na Z: (ECON_TRAJNO\\Econ_Alat\\Inventar) stvara most na serveru." : "Mapa alata na Z: stvara se kod prvog dokumenta."}</span>}
+        {podaci.mapaGreska && !podaci.mapaZ && <div style={{ ...mali, color: "var(--rust)" }}>Mapa još nije stvorena: {podaci.mapaGreska}</div>}
+      </div>
+      {podaci.prilozi.length > 0 && (
+        <div style={{ border: "1px solid var(--line)", borderRadius: 4, marginBottom: 8 }}>
+          {podaci.prilozi.map((p) => {
+            const st = stanjeDokumentaZ(p, !!podaci.mapaZ);
+            return (
+              <div key={p.id} style={{ padding: "6px 10px", borderBottom: "1px solid var(--line)", fontSize: 12.5, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <button type="button" className="btn btn-sm btn-ghost" style={{ padding: "2px 6px" }} onClick={() => otvoriDok(p)} title="Otvori dokument">{p.naziv}</button>
+                <span style={{ ...mali, color: st.boja, flex: 1 }} title={p.zPutanja || undefined}>{st.tekst}</span>
+                <span style={{ ...mali, whiteSpace: "nowrap" }}>{datVr(p.dodano)} · {p.dodao}</span>
+                {mozeMijenjati && p.zStatus === "greska" && <button type="button" className="btn btn-sm btn-ghost" onClick={() => radnja("POST", p, "Dokument je ponovno u redu za Z:.")}>Ponovi</button>}
+                {mozeMijenjati && (brisem === p.id
+                  ? <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><span style={mali}>{p.zStatus === "spremljeno" ? "Obrisati iz ERP-a (na Z: ostaje)?" : "Obrisati?"}</span><button type="button" className="btn btn-sm btn-primary" onClick={() => radnja("DELETE", p, "Dokument je obrisan iz ERP-a.")}>Da</button><button type="button" className="btn btn-sm btn-ghost" onClick={() => setBrisem(null)}>Ne</button></span>
+                  : <button type="button" className="btn btn-sm btn-ghost" onClick={() => setBrisem(p.id)}>Obriši</button>)}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {mozeMijenjati && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <select className="select" style={{ maxWidth: 190 }} value={vrstaDok} onChange={(e) => setVrstaDok(e.target.value)}>
+            <option value="">— vrsta dokumenta —</option>{VRSTE_DOKUMENATA.map((v) => <option key={v.key} value={v.key}>{v.naziv}</option>)}
+          </select>
+          <input ref={ulaz} type="file" accept="application/pdf,image/jpeg,image/png" onChange={(e) => setDatoteka(e.target.files?.[0] || null)} style={{ fontSize: 12.5 }} />
+          <button type="button" className="btn btn-sm btn-primary" disabled={!vrstaDok || !datoteka || radi} onClick={posalji}>{radi ? "Učitavam…" : "Učitaj"}</button>
+          <span style={mali}>PDF, JPG ili PNG do 15 MB</span>
+        </div>
+      )}
+    </>
+  );
+}
+
 // Prozor za novu ili postojeću stavku: podaci, status (s napomenom o promjeni), zaduženje i povijest.
-function UrediStavku({ stavka, vrsta, api, showToast, zaposlenici, mjesta, skupine, mozeMijenjati, mozeOstaluVrstu, onSpremljeno, onClose }) {
+function UrediStavku({ stavka, vrsta, api, apiDatoteka, MapaGumbi, showToast, zaposlenici, mjesta, skupine, mozeMijenjati, mozeDokumente, mozeOstaluVrstu, onSpremljeno, onClose }) {
   const nova = !stavka.id;
   const [s, setS] = useState(() => ({ ...stavka, podaci: { ...(stavka.podaci || {}) } }));
   const [napomenaPromjene, setNapomenaPromjene] = useState("");
@@ -141,6 +222,8 @@ function UrediStavku({ stavka, vrsta, api, showToast, zaposlenici, mjesta, skupi
         <Polje naziv="Napomena" siroko><textarea className="textarea" rows={2} value={p.napomena || ""} disabled={!mozeMijenjati} onChange={(e) => postavi("napomena", e.target.value)} /></Polje>
       </div>
 
+      {!nova && apiDatoteka && <DokumentiStavke stavka={stavka} api={api} apiDatoteka={apiDatoteka} MapaGumbi={MapaGumbi} showToast={showToast} mozeMijenjati={mozeDokumente} />}
+
       {!nova && servisi && servisi.length > 0 && (() => {
         const zb = zbrojServisa(servisi);
         return (
@@ -180,7 +263,7 @@ function UrediStavku({ stavka, vrsta, api, showToast, zaposlenici, mjesta, skupi
 }
 
 // Jedna kartica (Strojevi ili Alati). vrsta = "stroj" | "alat".
-export function OpremaTab({ vrsta, api, showToast, zaposlenici }) {
+export function OpremaTab({ vrsta, api, apiDatoteka, MapaGumbi, showToast, zaposlenici }) {
   const [podaci, setPodaci] = useState(null); // { stavke, prava }
   const [greska, setGreska] = useState("");
   const [filtar, setFiltar] = useState({ trazi: "", skupina: "", status: "", zaduzen: "" });
@@ -287,7 +370,7 @@ export function OpremaTab({ vrsta, api, showToast, zaposlenici }) {
           </tbody>
         </table>
       </div>
-      {otvorena && <UrediStavku stavka={otvorena} vrsta={vrsta} api={api} showToast={showToast} zaposlenici={zaposlenici} mjesta={mjesta} skupine={popisSkupina(podaci.stavke)} mozeMijenjati={mozeMijenjati} mozeOstaluVrstu={mozeOstaluVrstu} onSpremljeno={nakonSpremanja} onClose={() => setOtvorena(null)} />}
+      {otvorena && <UrediStavku stavka={otvorena} vrsta={vrsta} api={api} apiDatoteka={apiDatoteka} MapaGumbi={MapaGumbi} showToast={showToast} zaposlenici={zaposlenici} mjesta={mjesta} skupine={popisSkupina(podaci.stavke)} mozeMijenjati={mozeMijenjati} mozeDokumente={mozeMijenjati || !!podaci?.prava?.odrzavanje?.izmjene} mozeOstaluVrstu={mozeOstaluVrstu} onSpremljeno={nakonSpremanja} onClose={() => setOtvorena(null)} />}
     </div>
   );
 }

@@ -148,3 +148,20 @@ export function retciServisaZaExcel(servisi) {
   ]);
   return [zag, ...retci];
 }
+
+// Vrste dokumenata stavke (isto kao VRSTE_PRILOGA u backend/oprema.js); dokumenti idu u mapu stavke na Z:\ECON_TRAJNO\Econ_Alat\Inventar.
+export const VRSTE_DOKUMENATA = [
+  { key: "garancija", naziv: "Garancija" },
+  { key: "racun_nabave", naziv: "Račun nabave" },
+  { key: "racun_servisa", naziv: "Račun popravka" },
+  { key: "zapisnik", naziv: "Servisni zapisnik" },
+  { key: "uputa", naziv: "Uputa, atest, CE" },
+  { key: "ostalo", naziv: "Ostalo" },
+];
+export const NAJVISE_DOKUMENT = 15 * 1024 * 1024;
+// Stanje dokumenta na Z: za prikaz: { tekst, boja }.
+export function stanjeDokumentaZ(p, imaMapu) {
+  if (p.zStatus === "spremljeno") return { tekst: "na Z:", boja: "var(--success)" };
+  if (p.zStatus === "greska") return { tekst: `nije spremljeno na Z:${p.zGreska ? ` — ${p.zGreska}` : ""}`, boja: "var(--rust)" };
+  return { tekst: imaMapu ? "čeka spremanje na Z:" : "čeka mapu na Z:", boja: "var(--ink-faint)" };
+}

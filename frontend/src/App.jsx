@@ -3825,7 +3825,7 @@ export default function App() {
         )}
         {trebaPomocnik && (
           <div role="status" style={{ padding: "8px 24px", background: "var(--info-soft)", borderBottom: "1px solid var(--line)", color: "var(--ink)", fontSize: 13, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-            <span><strong>Instalirajte novog pomoćnika za 2027.</strong> Atesti materijala od 2027. su u trajnoj mapi Z:\ECON_TRAJNO, a stari pomoćnik ih tamo ne traži. Preuzmite datoteku, pokrenite je (dvoklik) i kliknite „Instalirao sam”.</span>
+            <span><strong>Instalirajte novog pomoćnika.</strong> Atesti materijala od 2027. i mape strojeva i alata su u trajnoj mapi Z:\ECON_TRAJNO, a stari pomoćnik ih tamo ne otvara. Preuzmite datoteku, pokrenite je (dvoklik) i kliknite „Instalirao sam”.</span>
             <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <a className="btn btn-primary btn-sm" href={`${URL_POMOCNIKA}?v=${VERZIJA_POMOCNIKA}`} download="econ-pomocnik-instalacija.cmd">Preuzmi pomoćnika</a>
               <Btn size="sm" onClick={() => { potvrdiPomocnika(); showToast("Hvala — pomoćnik je označen kao instaliran na ovom računalu."); }}>Instalirao sam</Btn>
@@ -3917,8 +3917,9 @@ const izvuciPutanjuMape = (tekst) => { const m = String(tekst || "").match(/([A-
 const urlOtvoriMapu = (putanja) => `econ-mapa:${encodeURIComponent(putanja).replace(/'/g, "%27")}`;
 const URL_POMOCNIKA = "/econ-pomocnik-instalacija.cmd";
 // Verzija pomoćnika koju traka "Instalirajte novog pomoćnika" traži (2 = radi za svaku godinu, od 19.11.2026.; 3 = atesti i iz
-// Z:\ECON_TRAJNO\Econ_Kontrola kvalitete, od 23.12.2026.); povećati kad se .cmd bitno promijeni.
-const VERZIJA_POMOCNIKA = 3;
+// Z:\ECON_TRAJNO\Econ_Kontrola kvalitete, od 23.12.2026.; 4 = Otvori mapu i za mape strojeva i alata Z:\ECON_TRAJNO\Econ_Alat\Inventar,
+// od 24.12.2026.); povećati kad se .cmd bitno promijeni.
+const VERZIJA_POMOCNIKA = 4;
 const KLJUC_POMOCNIKA = "econ_pomocnik_verzija";
 const GODINA_MAPA = new Date().getFullYear(); // godina u nazivima mapa na Z: (Econ_<godina>_Projekti …), samo za tekstove uputa
 // Mapa projekta: ručno upisana putanja (polje "Mapa projekta") ili automatski econ-projekt:<šifra> — pomoćnik otvara
@@ -7973,6 +7974,13 @@ const potrosniApi = async (metoda, putanja, tijelo) => {
   if (res.status === 401) window.dispatchEvent(new Event("erp-prijava-istekla"));
   if (!res.ok) throw new Error(podaci.error || "Greška na poslužitelju — pokušaj ponovno.");
   return podaci;
+};
+// Datoteke strojeva i alata (Strojevi i alat → dokumenti stavke): učitavanje (tijelo = sama datoteka) i preuzimanje uz prijavu; vraća Response.
+const opremaDatotekaApi = async (metoda, putanja, datoteka) => {
+  const res = await fetch(`${API_URL}${putanja}`, { method: metoda, headers: { ...(datoteka ? { "Content-Type": "application/octet-stream" } : {}), Authorization: `Bearer ${localStorage.getItem("erp_token")}` }, body: datoteka });
+  if (res.status === 401) window.dispatchEvent(new Event("erp-prijava-istekla"));
+  if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || (res.status === 413 ? "Datoteka je prevelika (najviše 15 MB)." : "Greška na poslužitelju — pokušaj ponovno.")); }
+  return res;
 };
 const JEDINICE_POTROSNOG = ["kom", "par", "kg", "l", "m", "pak", "kutija", "rolna", "boca"];
 const fmtKol = (v) => (Math.round((Number(v) || 0) * 1000) / 1000).toLocaleString("hr-HR");
@@ -30418,8 +30426,8 @@ function StrojeviAlatPage({ db, showToast, mojaPozicija }) {
       <div style={{ display: "flex", gap: 20, borderBottom: "1px solid var(--line)", marginBottom: 16 }}>
         {dozvKartice.map((k) => <div key={k.key} className={`nav-tab ${tab === k.key ? "active" : ""}`} onClick={() => setTab(k.key)}>{k.naziv}</div>)}
       </div>
-      {tab === "strojevi" && dozvKartice.some((k) => k.key === "strojevi") && <OpremaTab key="stroj" vrsta="stroj" api={potrosniApi} showToast={showToast} zaposlenici={db.zaposlenici} />}
-      {tab === "alati" && dozvKartice.some((k) => k.key === "alati") && <OpremaTab key="alat" vrsta="alat" api={potrosniApi} showToast={showToast} zaposlenici={db.zaposlenici} />}
+      {tab === "strojevi" && dozvKartice.some((k) => k.key === "strojevi") && <OpremaTab key="stroj" vrsta="stroj" api={potrosniApi} apiDatoteka={opremaDatotekaApi} MapaGumbi={MapaGumbi} showToast={showToast} zaposlenici={db.zaposlenici} />}
+      {tab === "alati" && dozvKartice.some((k) => k.key === "alati") && <OpremaTab key="alat" vrsta="alat" api={potrosniApi} apiDatoteka={opremaDatotekaApi} MapaGumbi={MapaGumbi} showToast={showToast} zaposlenici={db.zaposlenici} />}
       {tab === "odrzavanje" && dozvKartice.some((k) => k.key === "odrzavanje") && <OdrzavanjeTab api={potrosniApi} showToast={showToast} zaposlenici={db.zaposlenici} />}
     </div>
   );
