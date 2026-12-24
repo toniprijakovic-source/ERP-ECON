@@ -65,10 +65,41 @@ const bankPostavke = new Map();
 const knjige = new Map();
 const racPostavke = new Map();
 
+// Tablice oprema i oprema_dogadaji (oprema.js): strojevi i alat. Početne stavke mogu doći iz SEED_FILE pod ključem __oprema (retci kao u tablici).
+const opStavke = (Array.isArray(store.__oprema) ? store.__oprema : []).map((x) => ({ verzija: 1, izmijenjeno: new Date().toISOString(), ...x }));
+delete store.__oprema;
+const opDogadaji = [];
+let opSat = 0;
+
 const klon = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 async function query(sql, params = []) {
   const s = String(sql);
   if (/^\s*(BEGIN|COMMIT|ROLLBACK)/.test(s)) return odgovor([]);
+  // Strojevi i alat (oprema.js).
+  const opRed = (x) => ({ id: x.id, inv: x.inv, vrsta: x.vrsta, status: x.status, podaci: klon(x.podaci), verzija: x.verzija, izmijenjeno: x.izmijenjeno });
+  if (/FROM oprema ORDER BY inv_kljuc/.test(s)) return odgovor([...opStavke].sort((a, b) => a.inv_kljuc.localeCompare(b.inv_kljuc)).map(opRed));
+  if (/FROM oprema WHERE id = \$1/.test(s)) return odgovor(opStavke.filter((x) => x.id === params[0]).map(opRed));
+  if (/^\s*SELECT id FROM oprema WHERE inv_kljuc = \$1/.test(s)) return odgovor(opStavke.filter((x) => x.inv_kljuc === params[0]).map((x) => ({ id: x.id })));
+  if (/^\s*SELECT inv FROM oprema\s*$/.test(s)) return odgovor(opStavke.map((x) => ({ inv: x.inv })));
+  if (/^\s*SELECT inv_kljuc FROM oprema\s*$/.test(s)) return odgovor(opStavke.map((x) => ({ inv_kljuc: x.inv_kljuc })));
+  if (/^\s*SELECT count\(\*\)::int AS n FROM oprema\s*$/.test(s)) return odgovor([{ n: opStavke.length }]);
+  if (/SELECT to_regclass\('public\.oprema'\)/.test(s)) return odgovor([{ t: "oprema" }]);
+  if (/^\s*INSERT INTO oprema \(/.test(s)) {
+    const [id, inv, inv_kljuc, vrsta, status, podaci, kreirao] = params;
+    if (opStavke.some((x) => x.inv_kljuc === inv_kljuc)) throw new Error("duplicate key value violates unique constraint idx_oprema_inv");
+    const x = { id, inv, inv_kljuc, vrsta, status, podaci: JSON.parse(podaci), verzija: 1, kreirao, izmijenio: kreirao, izmijenjeno: new Date().toISOString() };
+    opStavke.push(x);
+    return odgovor([opRed(x)]);
+  }
+  if (/^\s*UPDATE oprema SET inv = \$2/.test(s)) {
+    const x = opStavke.find((y) => y.id === params[0] && y.verzija === params[7]);
+    if (!x) return odgovor([]);
+    if (opStavke.some((y) => y.id !== x.id && y.inv_kljuc === params[2])) throw new Error("duplicate key value violates unique constraint idx_oprema_inv");
+    Object.assign(x, { inv: params[1], inv_kljuc: params[2], vrsta: params[3], status: params[4], podaci: JSON.parse(params[5]), izmijenio: params[6], verzija: x.verzija + 1, izmijenjeno: new Date().toISOString() });
+    return odgovor([opRed(x)]);
+  }
+  if (/^\s*INSERT INTO oprema_dogadaji/.test(s)) { opDogadaji.push({ id: params[0], oprema_id: params[1], vrsta: params[2], opis: params[3], podaci: JSON.parse(params[4]), korisnik_id: params[5], korisnik: params[6], vrijeme: new Date(Date.now() + ++opSat).toISOString() }); return odgovor([{}]); }
+  if (/FROM oprema_dogadaji WHERE oprema_id = \$1/.test(s)) return odgovor(opDogadaji.filter((x) => x.oprema_id === params[0]).sort((a, b) => b.vrijeme.localeCompare(a.vrijeme)).slice(0, 300).map(klon));
   if (/^\s*INSERT INTO most_zadaci/.test(s)) {
     const [id, vrsta, projekt_id, podaci, kreirao, kreirao_ime, samoCita] = params;
     if (!samoCita && mostZadaci.some((z) => z.projekt_id === projekt_id && !["xrechnung-popis", "izvoz-skenovi"].includes(z.vrsta) && ["Čeka", "Obrada"].includes(z.status))) return odgovor([]);

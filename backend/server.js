@@ -234,6 +234,12 @@ const KARTICE_MODULA = {
   // Zaštita na radu. Liječnički pregledi (uputnice RA-1): kadrovski podaci radnika (OIB, datum rođenja… uz id zaposlenika), predlošci radnih
   // mjesta iz Procjene rizika, izdane uputnice, rezultati pregleda i postavke. To su osobni i zdravstveni podaci, pa ih ne dobiva nitko tko nema ovaj
   // modul (a modul se dodjeljuje izričito, po poziciji). Staž prije dolaska čita se iz Godišnjeg odmora. Kasnije: kartica Zaštitna oprema.
+  // Strojevi i alat: registar strojeva i alata (inventarni broj, status, zaduženje, povijest) je u tablicama oprema / oprema_dogadaji — čitaju ga i mijenjaju
+  // samo rute /api/oprema/* (oprema.js) po pravima ovih kartica; app_data ključeve kartice ne trebaju (zaposlenici su uvijek čitljivi).
+  oprema: {
+    strojevi: { citanje: [], pisanje: [] },
+    alati: { citanje: [], pisanje: [] },
+  },
   zastita: {
     lijecnicki: { citanje: ["kadrovskiPodaci", "radnaMjesta", "uputnice", "pregledi", "zastitaPostavke", "zaposlenici", "pozicijeZaposlenika", "postavkeTvrtke", "godisnjiOdmor"], pisanje: ["kadrovskiPodaci", "radnaMjesta", "uputnice", "pregledi", "zastitaPostavke"] },
   },
@@ -2825,11 +2831,39 @@ async function migrirajDirektorskiPregled() {
   }
 }
 
+// Jednokratna (idempotentna) migracija: modul Strojevi i alat dobivaju direktor, administratori, prokurist (samo pregled), voditelj projekta, tehnolozi i
+// skladištar. Provodi se samo dok nijedna pozicija nema modul i dok je registar prazan (nakon uvoza se više nikad ne provodi), da ponovno pokretanje
+// ne vrati modul onome kome je namjerno oduzet.
+const POZICIJE_OPREMA = ["poz-direktor", "poz-administrator", "poz-prokurist", "poz-voditelj-projekta", "poz-tehnolog", "poz-tehnolog-znr", "poz-skladistar"];
+async function migrirajOpremu() {
+  try { if (Number((await pool.query("SELECT count(*)::int AS n FROM oprema")).rows[0]?.n) > 0) return; } catch { /* tablica još ne postoji — prvo pokretanje */ }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const r = await client.query("SELECT value FROM app_data WHERE key = 'pozicijeZaposlenika' FOR UPDATE");
+    const pozicije = r.rows[0]?.value;
+    const dobiva = (p) => POZICIJE_OPREMA.includes(p.id) || String(p.naziv || "").trim().toLowerCase() === "administrator";
+    if (!Array.isArray(pozicije) || pozicije.some((p) => (p.moduli || []).includes("oprema")) || !pozicije.some(dobiva)) { await client.query("ROLLBACK"); return; }
+    const nove = pozicije.map((p) => (dobiva(p) ? { ...p, moduli: [...(p.moduli || []), "oprema"] } : p));
+    await client.query("UPDATE app_data SET value = $1, updated_at = now() WHERE key = 'pozicijeZaposlenika'", [JSON.stringify(nove)]);
+    await client.query("COMMIT");
+    console.log("Migracija: modul Strojevi i alat dodan pozicijama:", nove.filter(dobiva).map((p) => p.naziv).join(", "));
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Greška kod migracije modula Strojevi i alat:", e);
+  } finally {
+    client.release();
+  }
+}
+
 // Praćenje kioska: ping s oznakom uređaja, popis uređaja i upozorenje kad kiosk šuti (kiosk-pracenje.js).
 const kioskPracenje = require("./kiosk-pracenje").registrirajPracenjeKioska(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu });
 
 // Potrošni materijal: kiosk (uzimanje karticom), zalihe, naručivanje i pregled potrošnje po radniku (potrosni-rute.js).
 const potrosniRute = require("./potrosni-rute").registrirajPotrosneRute(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, klijentIp, neuspjeliKiosk });
+
+// Strojevi i alat: registar, statusi, zaduženja i povijest (oprema.js).
+const oprema = require("./oprema").registrirajOpremu(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, ucitajKljuc });
 
 // Fotografije utovara: QR kod na otpremnici → mobilna stranica bez prijave → slike uz projekt i datum utovara; most ih sprema na Z: (utovar.js).
 const utovarZahtjevi = brojacNeuspjelih(240, 10 * 60 * 1000); // svi zahtjevi javnih ruta po adresi (pregled, slanje slika, uklanjanje)
@@ -2895,9 +2929,10 @@ const PORT = process.env.PORT || 3001;
 app.listen(PORT, () => {
   console.log(`ERP backend sluša na portu ${PORT}`);
   // Migracije pozicija diraju isti zapis (pozicijeZaposlenika), pa idu jedna za drugom, a ne istodobno (svaka sama hvata svoje greške).
-  (async () => { await migrirajEvidencijaSati(); await migrirajZastituNaRadu(); await migrirajDirektorskiPregled(); })();
+  (async () => { await migrirajEvidencijaSati(); await migrirajZastituNaRadu(); await migrirajDirektorskiPregled(); await migrirajOpremu(); })();
   pripremiKorekcije();
   potrosniRute.pripremi();
+  oprema.pripremi();
   kioskPracenje.pripremi();
   utovar.pripremi();
   montaza.pripremi();

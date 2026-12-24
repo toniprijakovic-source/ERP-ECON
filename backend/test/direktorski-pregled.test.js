@@ -57,7 +57,7 @@ const provjeri = (naziv, uvjet, detalj) => { (uvjet ? ok++ : lose++); console.lo
   provjeri("  Direktor ima modul direktor", moduli("poz-direktor").includes("direktor"));
   provjeri("  Glavni administrator ima modul direktor", moduli("poz-administrator").includes("direktor"));
   provjeri("  Voditelj proizvodnje i Nabava ga nemaju", !moduli("poz-voditelj-proizvodnje").includes("direktor") && !moduli("poz-nabava").includes("direktor"));
-  provjeri("  postojeći moduli nisu dirani", moduli("poz-direktor").join() === "dashboard,projekti,ponude,direktor", moduli("poz-direktor").join());
+  provjeri("  postojeći moduli nisu dirani", moduli("poz-direktor").filter((m) => m !== "oprema").join() === "dashboard,projekti,ponude,direktor", moduli("poz-direktor").join());
 
   console.log("\n— Podaci za pregled (čitanje)");
   const kljucevi = ["projekti", "radniNalozi", "podlogeZaFakturu", "narudzbenice", "izdatnice", "cmr", "narudzbe", "otpremnice", "ponude", "kupci", "zaposlenici"];

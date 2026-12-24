@@ -4,7 +4,7 @@ import {
   Plus, Pencil, Trash2, X, Search, AlertTriangle, CheckCircle2, ArrowRight,
   Clock, ChevronRight, Save, PackageCheck, PackageMinus, Settings, Layers,
   ChevronDown, ChevronUp, ChevronLeft, FolderInput, Eye, UserCog, CalendarRange,
-  Database, Download, Upload, AlertCircle, Copy, GripVertical, FileText, Scissors, Printer, Bell, Menu, Inbox, Sun, Moon, ShieldCheck, Container, Mail, HistoryIcon, HardHat, Lightbulb, Gauge, Camera, QrCode, ScanLine, RotateCcw
+  Database, Download, Upload, AlertCircle, Copy, GripVertical, FileText, Scissors, Printer, Bell, Menu, Inbox, Sun, Moon, ShieldCheck, Container, Mail, HistoryIcon, HardHat, Lightbulb, Gauge, Camera, QrCode, ScanLine, RotateCcw, Wrench
 } from "lucide-react";
 import logoEcon from "./assets/logo-econ.jpg";
 import QRCode from "qrcode";
@@ -14,6 +14,7 @@ import { statistikaIsporuka, statistikaGodine, tezinaOtpremnice as tezinaOtpremn
 import { satiPoRadnicimaIOperacijama, projektiSaSatima } from "./satiPoProjektu";
 import { sazetakRacuna, oznakaStavke, brojDatoteka } from "./bankovniIzvodi";
 import { NaplataRacunaTab, UlazniRacuniKnjigaTab } from "./RacuniKartice";
+import { OpremaTab } from "./StrojeviAlatKartice";
 import { provjeriPodjelu, napraviPodjelu, atestIsteSarze } from "./podjelaMaticnog";
 import { trosakKooperanataPoProjektima } from "./kooperantiTrosak";
 import { razlikaProgramaRezanja } from "./programiRezanjaPatch";
@@ -2442,6 +2443,7 @@ const MODULI_APLIKACIJE = [
   { key: "projekti", label: "Projekti", icon: Building2, group: "Proizvodnja" },
   { key: "proizvodnja", label: "Proizvodnja", icon: Factory, group: "Proizvodnja" },
   { key: "kontrola", label: "Kontrola kvalitete", icon: ShieldCheck, group: "Proizvodnja" },
+  { key: "oprema", label: "Strojevi i alat", icon: Wrench, group: "Proizvodnja" },
   { key: "nabava", label: "Nabava", icon: Truck, group: "Logistika" },
   { key: "otpremnice", label: "Otpremnice i CMR", icon: PackageCheck, group: "Logistika" },
   { key: "transporti", label: "Transporti", icon: Container, group: "Logistika" },
@@ -2514,6 +2516,8 @@ const KARTICE_MODULA = {
   },
   // Osobni i zdravstveni podaci (OIB, ocjene sposobnosti): modul se dodjeljuje izričito, po poziciji. Kasnije: kartica Zaštitna oprema.
   zastita: { kartice: [{ key: "lijecnicki", naziv: "Liječnički pregledi" }] },
+  // Registar strojeva i alata (inventarni broj, status, zaduženje, povijest) — podaci i provjera prava su na poslužitelju (backend/oprema.js).
+  oprema: { kartice: [{ key: "strojevi", naziv: "Strojevi" }, { key: "alati", naziv: "Alati" }] },
 };
 
 // Dozvola za jednu karticu — po zadanom TRUE (naslijeđeno od dodjele modula), osim ako je
@@ -3766,6 +3770,7 @@ export default function App() {
           {aktivnaStranica === "partneri" && <PartneriPage db={db} update={update} showToast={showToast} mojaPozicija={mojaPozicija} />}
           {aktivnaStranica === "zaposlenici" && <ZaposleniciPage db={db} update={update} showToast={showToast} refetchKljuc={refetchKljuc} mojaPozicija={mojaPozicija} mojId={prijavljenId} />}
           {aktivnaStranica === "evidencijasati" && <EvidencijaSatiPage db={db} update={update} showToast={showToast} patchEvidencija={patchEvidencija} spremiCiljano={spremiCiljano} mojaPozicija={mojaPozicija} pocetak={evidencijaSatiPocetak} ocistiPocetak={() => setEvidencijaSatiPocetak(null)} />}
+          {aktivnaStranica === "oprema" && <StrojeviAlatPage db={db} showToast={showToast} mojaPozicija={mojaPozicija} />}
           {aktivnaStranica === "zastita" && <ZastitaNaRaduPage db={db} update={update} spremi={spremiCiljano} showToast={showToast} mojaPozicija={mojaPozicija} mojId={zaposlenik?.id} />}
         </div>
 
@@ -30321,6 +30326,25 @@ const znrPreuzmiPdf = async (uputnice, naziv) => {
 const ZNR_ROK = { isteklo: ["Kasni", "Isteklo"], uskoro: ["U tijeku", "Uskoro"], uredu: ["Valjano", "U redu"], nema: ["Čeka", "Nema podatka"] };
 const ZnrRokBadge = ({ status }) => <Badge status={ZNR_ROK[status][0]} label={ZNR_ROK[status][1]} />;
 const ZNR_REDOSLIJED_ROKA = { isteklo: 0, uskoro: 1, uredu: 2, nema: 3 };
+
+// Strojevi i alat: kartice Strojevi i Alati (StrojeviAlatKartice.jsx); prava i podaci su na poslužitelju (backend/oprema.js).
+function StrojeviAlatPage({ db, showToast, mojaPozicija }) {
+  const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "oprema");
+  const [tab, setTab] = useState(dozvKartice[0]?.key || "strojevi");
+  useKarticaIzIzbornika("oprema", tab, setTab, dozvKartice);
+  useEffect(() => { if (dozvKartice.length && !dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0].key); }, [dozvKartice, tab]);
+  return (
+    <div>
+      <PageHeader title="Strojevi i alat" icon={Wrench} subtitle="Inventarni brojevi, nabava, garancija, zaduženje i ispravnost" />
+      {dozvKartice.length === 0 && <EmptyState text="Nemate pristup ni jednoj kartici ovog modula." />}
+      <div style={{ display: "flex", gap: 20, borderBottom: "1px solid var(--line)", marginBottom: 16 }}>
+        {dozvKartice.map((k) => <div key={k.key} className={`nav-tab ${tab === k.key ? "active" : ""}`} onClick={() => setTab(k.key)}>{k.naziv}</div>)}
+      </div>
+      {tab === "strojevi" && dozvKartice.some((k) => k.key === "strojevi") && <OpremaTab key="stroj" vrsta="stroj" api={potrosniApi} showToast={showToast} zaposlenici={db.zaposlenici} />}
+      {tab === "alati" && dozvKartice.some((k) => k.key === "alati") && <OpremaTab key="alat" vrsta="alat" api={potrosniApi} showToast={showToast} zaposlenici={db.zaposlenici} />}
+    </div>
+  );
+}
 
 function ZastitaNaRaduPage({ db, update, spremi, showToast, mojaPozicija, mojId }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, "zastita");

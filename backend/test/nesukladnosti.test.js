@@ -47,7 +47,8 @@ const seed = {
     { id: "poz-tehnolog", naziv: "Tehnolog", moduli: ["dashboard", "kontrola"] },
     { id: "poz-citanje", naziv: "Samo pregled", moduli: ["dashboard", "kontrola"], karticeDozvole: { kontrola: { nesukladnosti: { pristup: true, izmjene: false } } } },
     { id: "poz-ured", naziv: "Ured", moduli: ["dashboard"] },
-    { id: "poz-administrator", naziv: "Glavni administrator", moduli: ["dashboard", "kontrola"] },
+    // "oprema" već dodijeljen: migracija modula Strojevi i alat se preskače (lažni pg ne zaključava redak, pa bi se sudarila s migracijom ove kartice)
+    { id: "poz-administrator", naziv: "Glavni administrator", moduli: ["dashboard", "kontrola", "oprema"] },
     { id: "poz-voditelj-proizvodnje", naziv: "Voditelj proizvodnje", moduli: ["dashboard", "proizvodnja"], karticeDozvole: { proizvodnja: { tablica: { pristup: true, izmjene: true } } } },
   ],
   projekti: [{ id: "p1", sifra: "RN 170-313", naziv: "Test", status: "U izradi" }], dobavljaci: [{ id: "d1", naziv: "Kooperant d.o.o." }], kupci: [], slobodniZadaci: [],
