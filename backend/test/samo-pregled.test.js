@@ -25,7 +25,7 @@ const kraj = (kod) => { srv.once("exit", () => { try { fs.rmSync(mapa, { recursi
 const h = async (m, r, t, z = {}) => { try { const o = await fetch(`http://127.0.0.1:${PORT}${r}`, { method: m, headers: { ...(t !== undefined ? { "Content-Type": "application/json" } : {}), ...z }, body: t === undefined ? undefined : JSON.stringify(t) }); return { s: o.status, j: await o.json().catch(() => null) }; } catch { return { s: "PREKID", j: null }; } };
 // Sve rute koje nešto mijenjaju, osim mosta, kioska, prijave i javnih veza (token u adresi) — te nemaju prijavljenog korisnika.
 const rute = fs.readdirSync(B).filter((x) => x.endsWith(".js")).flatMap((x) => [...fs.readFileSync(path.join(B, x), "utf8").matchAll(/app\.(put|post|delete|patch)\(\s*["'`]([^"'`]+)["'`]\s*,\s*([A-Za-z.]+)/g)].map((m) => ({ m: m[1].toUpperCase(), r: m[2], prvi: m[3] })))
-  .filter((x) => !/^\/api\/(most|auth)\/|\/veza\/:token|^\/api\/kiosk\/(scan|potrosni)/.test(x.r));
+  .filter((x) => !/^\/api\/(most|auth)\/|\/veza\/:token|^\/api\/kiosk\/(scan|potrosni|odrzavanje)/.test(x.r));
 const DOPUSTENE = ["PUT /api/obavijesti/potvrdi", "PUT /api/prijedlozi/patch", "POST /api/aktivnost/ping"];
 
 (async () => {

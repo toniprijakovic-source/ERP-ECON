@@ -69,6 +69,7 @@ const racPostavke = new Map();
 const opStavke = (Array.isArray(store.__oprema) ? store.__oprema : []).map((x) => ({ verzija: 1, izmijenjeno: new Date().toISOString(), ...x }));
 delete store.__oprema;
 const opDogadaji = [];
+const opServisi = [];
 let opSat = 0;
 
 const klon = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
@@ -99,6 +100,20 @@ async function query(sql, params = []) {
     return odgovor([opRed(x)]);
   }
   if (/^\s*INSERT INTO oprema_dogadaji/.test(s)) { opDogadaji.push({ id: params[0], oprema_id: params[1], vrsta: params[2], opis: params[3], podaci: JSON.parse(params[4]), korisnik_id: params[5], korisnik: params[6], vrijeme: new Date(Date.now() + ++opSat).toISOString() }); return odgovor([{}]); }
+  if (/^\s*SELECT id, inv, vrsta, status, podaci, verzija, izmijenjeno FROM oprema WHERE inv_kljuc = \$1/.test(s)) return odgovor(opStavke.filter((x) => x.inv_kljuc === params[0]).map(opRed));
+  if (/^\s*UPDATE oprema SET status = \$2/.test(s)) { const x = opStavke.find((y) => y.id === params[0]); if (!x) return odgovor([]); Object.assign(x, { status: params[1], izmijenio: params[2], verzija: x.verzija + 1, izmijenjeno: new Date().toISOString() }); return odgovor([opRed(x)]); }
+  if (/^\s*INSERT INTO oprema_servisi/.test(s)) {
+    const [id, oprema_id, datum, zaposlenik_id, zaposlenik, vrsta, sati, dijelovi, dijelovi_opis, opis, stanje_nakon, izvor, zahtjev_id, trosak, dobavljac, racun, korisnik_id, korisnik] = params;
+    if (zahtjev_id && opServisi.some((x) => x.zahtjev_id === zahtjev_id)) throw new Error("duplicate key value violates unique constraint idx_oprema_servisi_zahtjev");
+    opServisi.push({ id, oprema_id, datum, zaposlenik_id, zaposlenik, vrsta, sati: String(sati), dijelovi, dijelovi_opis, opis, stanje_nakon, izvor, zahtjev_id, trosak: trosak == null ? null : String(trosak), dobavljac, racun, korisnik_id, korisnik, storno: false, vrijeme: new Date(Date.now() + ++opSat).toISOString() });
+    return odgovor([]);
+  }
+  if (/FROM oprema_servisi WHERE zahtjev_id = \$1/.test(s)) return odgovor(opServisi.filter((x) => x.zahtjev_id === params[0]).map(klon));
+  if (/FROM oprema_servisi WHERE id = \$1/.test(s)) return odgovor(opServisi.filter((x) => x.id === params[0]).map(klon));
+  if (/^\s*UPDATE oprema_servisi SET storno = true/.test(s)) { const x = opServisi.find((y) => y.id === params[0] && !y.storno); if (x) Object.assign(x, { storno: true, storno_korisnik: params[1] }); return odgovor(x ? [{}] : []); }
+  const poDatumu = (a, b) => b.datum.localeCompare(a.datum) || b.vrijeme.localeCompare(a.vrijeme);
+  if (/FROM oprema_servisi s JOIN oprema o/.test(s)) return odgovor(opServisi.filter((x) => x.datum >= params[0] && x.datum <= params[1]).sort(poDatumu).map((x) => { const o = opStavke.find((y) => y.id === x.oprema_id) || {}; return { ...klon(x), inv: o.inv, oprema_vrsta: o.vrsta, naziv: o.podaci?.naziv || null }; }));
+  if (/FROM oprema_servisi WHERE oprema_id = \$1/.test(s)) return odgovor(opServisi.filter((x) => x.oprema_id === params[0]).sort(poDatumu).map(klon));
   if (/FROM oprema_dogadaji WHERE oprema_id = \$1/.test(s)) return odgovor(opDogadaji.filter((x) => x.oprema_id === params[0]).sort((a, b) => b.vrijeme.localeCompare(a.vrijeme)).slice(0, 300).map(klon));
   if (/^\s*INSERT INTO most_zadaci/.test(s)) {
     const [id, vrsta, projekt_id, podaci, kreirao, kreirao_ime, samoCita] = params;

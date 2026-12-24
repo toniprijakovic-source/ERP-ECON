@@ -5,6 +5,7 @@
 //  • dnevnik svakog kretanja = tablica potrosni_dnevnik (raste svaki dan, zato nije u app_data; stvara se pri pokretanju kao korekcije_bodova)
 //  • kiosk rute nemaju prijavu (kao /api/kiosk/scan): osoba se prepoznaje karticom, a neprepoznate kartice se broje po IP adresi
 const P = require("./potrosni");
+const { napraviProvjeruKartice } = require("./kiosk-kartica");
 
 const KLJUC = "potrosniMaterijal";
 const POSTAVKE = "potrosniPostavke";
@@ -107,18 +108,8 @@ function registrirajPotrosneRute(app, d) {
   };
 
   // ---------------- KIOSK (bez prijave, kartica) ----------------
-  const kartica = async (req, res) => {
-    const sirovi = req.body?.rfidKod;
-    if (sirovi != null && (typeof sirovi !== "string" || sirovi.length > 40)) { res.status(400).json({ error: "Kartica nije prepoznata." }); return null; }
-    const kod = (sirovi || "").trim().toUpperCase();
-    if (!kod) { res.status(404).json({ error: "Kartica nije prepoznata." }); return null; }
-    const ip = klijentIp(req);
-    if (neuspjeliKiosk.blokiran(ip)) { res.status(429).json({ error: "Previše neprepoznatih kartica — pokušaj ponovno za nekoliko minuta." }); return null; }
-    const zaposlenici = (await pool.query("SELECT value FROM app_data WHERE key = $1", ["zaposlenici"])).rows[0]?.value || [];
-    const z = zaposlenici.find((x) => String(x.rfidKod || "").trim().toUpperCase() === kod);
-    if (!z) { neuspjeliKiosk.zabiljezi(ip); res.status(404).json({ error: "Kartica nije prepoznata." }); return null; }
-    return z;
-  };
+  // Kartica radnika: zajednička provjera s održavanjem (kiosk-kartica.js) — odbija i karticu bivšeg / neaktivnog radnika.
+  const kartica = napraviProvjeruKartice({ pool, klijentIp, neuspjeliKiosk });
   app.post("/api/kiosk/potrosni/prijava", obradi(async (req, res) => {
     const z = await kartica(req, res);
     if (!z) return;

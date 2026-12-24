@@ -75,3 +75,76 @@ export function retciZaExcel(stavke, zaposlenici, vrsta) {
   });
   return [zag, ...retci];
 }
+
+// ---------------- Održavanje (zahvati na strojevima i alatu; poslužitelj: backend/oprema.js, tablica oprema_servisi) ----------------
+export const VRSTE_SERVISA = [
+  { key: "popravak", naziv: "Popravak" },
+  { key: "odrzavanje", naziv: "Redovno održavanje" },
+  { key: "vanjski", naziv: "Vanjski servis" },
+];
+export const NAZIV_VRSTE_SERVISA = Object.fromEntries(VRSTE_SERVISA.map((v) => [v.key, v.naziv]));
+// Stanje nakon zahvata (isto kao STATUS_NAKON u backend/oprema-logika.js); "treba_vanjski" dolazi s kioska i ostavlja stavku kao prijavljen kvar.
+export const NAZIV_STANJA_NAKON = { "": "", ispravan: "Ispravan", interni_servis: "Još u popravku", treba_vanjski: "Treba vanjski servis", kvar: "Prijavljen kvar", vanjski_servis: "Na vanjskom servisu" };
+export const STANJA_NAKON_ERP = [
+  { key: "", naziv: "Bez promjene statusa" },
+  { key: "ispravan", naziv: "Ispravan" },
+  { key: "interni_servis", naziv: "Još u popravku (interni servis)" },
+  { key: "kvar", naziv: "Prijavljen kvar" },
+  { key: "vanjski_servis", naziv: "Na vanjskom servisu" },
+];
+export const fmtSati = (s) => (Math.round((Number(s) || 0) * 100) / 100).toLocaleString("hr-HR");
+export const fmtEur = (v) => `${(Number(v) || 0).toLocaleString("hr-HR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+const zaokruzi = (x) => Math.round(x * 100) / 100;
+
+// Zbroj zahvata (stornirani se ne broje): ukupno sati i trošak, po stavci (najviše sati prvo) i po radniku (vanjski servis nema radnika).
+export function zbrojServisa(servisi) {
+  const aktivni = (servisi || []).filter((s) => !s.storno);
+  const poStavci = new Map();
+  const poRadniku = new Map();
+  let sati = 0;
+  let trosak = 0;
+  for (const s of aktivni) {
+    const h = Number(s.sati) || 0;
+    const t = Number(s.trosak) || 0;
+    sati += h;
+    trosak += t;
+    const st = poStavci.get(s.opremaId) || { opremaId: s.opremaId, inv: s.inv || "", naziv: s.naziv || "", sati: 0, trosak: 0, broj: 0 };
+    st.sati += h; st.trosak += t; st.broj += 1;
+    poStavci.set(s.opremaId, st);
+    if (s.vrsta !== "vanjski" && (s.zaposlenikId || s.zaposlenik)) {
+      const k = s.zaposlenikId || s.zaposlenik;
+      const r = poRadniku.get(k) || { kljuc: k, ime: s.zaposlenik || "nepoznat radnik", sati: 0, broj: 0 };
+      r.sati += h; r.broj += 1;
+      poRadniku.set(k, r);
+    }
+  }
+  const sredi = (x) => ({ ...x, sati: zaokruzi(x.sati), ...(x.trosak !== undefined ? { trosak: zaokruzi(x.trosak) } : {}) });
+  return {
+    broj: aktivni.length, sati: zaokruzi(sati), trosak: zaokruzi(trosak),
+    poStavci: [...poStavci.values()].map(sredi).sort((a, b) => b.sati - a.sati || b.trosak - a.trosak || usporediInv(a.inv, b.inv)),
+    poRadniku: [...poRadniku.values()].map(sredi).sort((a, b) => b.sati - a.sati || a.ime.localeCompare(b.ime, "hr")),
+  };
+}
+
+// Filtar popisa zahvata: { trazi, vrsta ("" | popravak | odrzavanje | vanjski), opremaVrsta ("" | stroj | alat) }.
+export function filtrirajServise(servisi, filtar) {
+  const rijeci = String(filtar?.trazi || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return (servisi || []).filter((s) => {
+    if (filtar?.vrsta && s.vrsta !== filtar.vrsta) return false;
+    if (filtar?.opremaVrsta && s.opremaVrsta !== filtar.opremaVrsta) return false;
+    if (!rijeci.length) return true;
+    const t = [s.inv, s.naziv, s.zaposlenik, s.dobavljac, s.opis, s.dijeloviOpis, s.racun].join(" ").toLowerCase();
+    return rijeci.every((r) => t.includes(r));
+  });
+}
+
+// Retci za izvoz zahvata u Excel.
+export function retciServisaZaExcel(servisi) {
+  const zag = ["Datum", "Inv. broj", "Naziv", "Stroj / alat", "Zahvat", "Radnik / serviser", "Sati", "Ugrađeni dijelovi", "Opis", "Stanje nakon", "Trošak (€)", "Račun", "Upisano", "Storno"];
+  const retci = (servisi || []).map((s) => [
+    prikazDatuma(s.datum), s.inv || "", s.naziv || "", s.opremaVrsta === "stroj" ? "Stroj" : s.opremaVrsta === "alat" ? "Alat" : "", NAZIV_VRSTE_SERVISA[s.vrsta] || s.vrsta,
+    s.vrsta === "vanjski" ? s.dobavljac || "" : s.zaposlenik || "", Number(s.sati) || 0, s.dijelovi ? s.dijeloviOpis || "da" : "", s.opis || "", NAZIV_STANJA_NAKON[s.stanjeNakon] || "",
+    s.trosak == null ? "" : Number(s.trosak), s.racun || "", s.izvor === "kiosk" ? "kiosk" : `ERP${s.korisnik ? ` (${s.korisnik})` : ""}`, s.storno ? "da" : "",
+  ]);
+  return [zag, ...retci];
+}

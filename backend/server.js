@@ -239,6 +239,7 @@ const KARTICE_MODULA = {
   oprema: {
     strojevi: { citanje: [], pisanje: [] },
     alati: { citanje: [], pisanje: [] },
+    odrzavanje: { citanje: [], pisanje: [] },
   },
   zastita: {
     lijecnicki: { citanje: ["kadrovskiPodaci", "radnaMjesta", "uputnice", "pregledi", "zastitaPostavke", "zaposlenici", "pozicijeZaposlenika", "postavkeTvrtke", "godisnjiOdmor"], pisanje: ["kadrovskiPodaci", "radnaMjesta", "uputnice", "pregledi", "zastitaPostavke"] },
@@ -2863,7 +2864,7 @@ const kioskPracenje = require("./kiosk-pracenje").registrirajPracenjeKioska(app,
 const potrosniRute = require("./potrosni-rute").registrirajPotrosneRute(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, klijentIp, neuspjeliKiosk });
 
 // Strojevi i alat: registar, statusi, zaduženja i povijest (oprema.js).
-const oprema = require("./oprema").registrirajOpremu(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, ucitajKljuc });
+const oprema = require("./oprema").registrirajOpremu(app, { pool, autentikacija, ucitajPozicijuZaposlenika, dozvolaZaKarticu, ucitajKljuc, klijentIp, neuspjeliKiosk });
 
 // Fotografije utovara: QR kod na otpremnici → mobilna stranica bez prijave → slike uz projekt i datum utovara; most ih sprema na Z: (utovar.js).
 const utovarZahtjevi = brojacNeuspjelih(240, 10 * 60 * 1000); // svi zahtjevi javnih ruta po adresi (pregled, slanje slika, uklanjanje)

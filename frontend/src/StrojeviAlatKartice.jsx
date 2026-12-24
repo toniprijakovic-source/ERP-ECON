@@ -1,17 +1,19 @@
-// Strojevi i alat → kartice Strojevi i Alati: registar s inventarnim brojem, statusom, zaduženjem (radnik i/ili mjesto) i poviješću promjena.
+// Strojevi i alat → kartice Strojevi i Alati: registar s inventarnim brojem, statusom, zaduženjem (radnik i/ili mjesto) i poviješću promjena;
+// kartica Održavanje: zahvati (kiosk i ERP), sati po stroju i po radniku, vanjski servis s troškom, storno.
 // Podaci i pravila su na poslužitelju (backend/oprema.js); ovdje je samo prikaz, uređivanje i izvoz u Excel. Logika prikaza: strojeviAlat.js.
 import React, { useEffect, useMemo, useState } from "react";
-import { mozeSeZaduziti, STATUSI, NAZIV_STATUSA, BOJA_STATUSA, filtriraj, poStatusu, stanjeGarancije, prikazDatuma, opisZaduzenja, imeRadnika, retciZaExcel, skupine as popisSkupina, mjestaIzStavki } from "./strojeviAlat.js";
+import { mozeSeZaduziti, STATUSI, NAZIV_STATUSA, BOJA_STATUSA, filtriraj, poStatusu, stanjeGarancije, prikazDatuma, opisZaduzenja, imeRadnika, retciZaExcel, skupine as popisSkupina, mjestaIzStavki, usporediInv,
+  VRSTE_SERVISA, NAZIV_VRSTE_SERVISA, NAZIV_STANJA_NAKON, STANJA_NAKON_ERP, fmtSati, fmtEur, zbrojServisa, filtrirajServise, retciServisaZaExcel } from "./strojeviAlat.js";
 import { preuzmiDatoteku } from "./pdfNabave";
 
 const danasHr = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zagreb" });
 const datVr = (d) => (d ? new Date(d).toLocaleString("hr-HR", { dateStyle: "short", timeStyle: "short" }) : "");
 const mali = { fontSize: 11.5, color: "var(--ink-faint)" };
 
-function Prozor({ naslov, onClose, children, podnozje }) {
+function Prozor({ naslov, onClose, children, podnozje, sirina = 860 }) {
   return (
     <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal-panel" style={{ maxWidth: 860 }}>
+      <div className="modal-panel" style={{ maxWidth: sirina }}>
         <div className="modal-header"><h3>{naslov}</h3><button className="btn btn-icon btn-ghost" onClick={onClose} aria-label="Zatvori">✕</button></div>
         <div className="modal-body">{children}</div>
         {podnozje && <div className="modal-footer">{podnozje}</div>}
@@ -37,6 +39,7 @@ function UrediStavku({ stavka, vrsta, api, showToast, zaposlenici, mjesta, skupi
   const [s, setS] = useState(() => ({ ...stavka, podaci: { ...(stavka.podaci || {}) } }));
   const [napomenaPromjene, setNapomenaPromjene] = useState("");
   const [povijest, setPovijest] = useState(null);
+  const [servisi, setServisi] = useState(null); // null = učitava se ili nema pristupa
   const [sprema, setSprema] = useState(false);
   const [sukob, setSukob] = useState(false);
   // datum nabave: stari upisi imaju samo godinu — tada se upisuje kao tekst, dok korisnik ne prijeđe na puni datum
@@ -47,6 +50,7 @@ function UrediStavku({ stavka, vrsta, api, showToast, zaposlenici, mjesta, skupi
   useEffect(() => {
     if (nova) return;
     api("GET", `/api/oprema/${encodeURIComponent(stavka.id)}/povijest`).then((r) => setPovijest(r.dogadaji || [])).catch(() => setPovijest([]));
+    api("GET", `/api/oprema/${encodeURIComponent(stavka.id)}/servisi`).then((r) => setServisi(r.servisi || [])).catch(() => setServisi(null));
   }, [stavka.id, stavka.verzija]); // eslint-disable-line react-hooks/exhaustive-deps
   const aktivni = useMemo(() => (zaposlenici || []).filter((z) => mozeSeZaduziti(z, danasHr()) || z.id === p.zaduzenId).sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr")), [zaposlenici, p.zaduzenId]);
   const promijenjenStatus = !nova && s.status !== stavka.status;
@@ -136,6 +140,24 @@ function UrediStavku({ stavka, vrsta, api, showToast, zaposlenici, mjesta, skupi
         </Polje>
         <Polje naziv="Napomena" siroko><textarea className="textarea" rows={2} value={p.napomena || ""} disabled={!mozeMijenjati} onChange={(e) => postavi("napomena", e.target.value)} /></Polje>
       </div>
+
+      {!nova && servisi && servisi.length > 0 && (() => {
+        const zb = zbrojServisa(servisi);
+        return (
+          <>
+            <h4 style={{ margin: "18px 0 8px" }}>Održavanje <span style={{ ...mali, fontWeight: 400 }}>— {zb.broj} zahvata · {fmtSati(zb.sati)} h{zb.trosak ? ` · ${fmtEur(zb.trosak)}` : ""}</span></h4>
+            <div style={{ maxHeight: 200, overflowY: "auto", border: "1px solid var(--line)", borderRadius: 4 }}>
+              {servisi.map((x) => (
+                <div key={x.id} style={{ padding: "6px 10px", borderBottom: "1px solid var(--line)", fontSize: 12.5, display: "flex", gap: 10, textDecoration: x.storno ? "line-through" : undefined, opacity: x.storno ? 0.55 : 1 }}>
+                  <span className="f-mono" style={{ ...mali, whiteSpace: "nowrap" }}>{prikazDatuma(x.datum)}</span>
+                  <span style={{ flex: 1 }}>{NAZIV_VRSTE_SERVISA[x.vrsta] || x.vrsta}{x.sati > 0 ? ` ${fmtSati(x.sati)} h` : ""} — {x.vrsta === "vanjski" ? x.dobavljac : x.zaposlenik}{x.dijelovi ? `; dijelovi: ${x.dijeloviOpis}` : ""}{x.opis ? `; ${x.opis}` : ""}{x.trosak != null ? `; ${fmtEur(x.trosak)}` : ""}</span>
+                  <span style={{ ...mali, whiteSpace: "nowrap" }}>{x.izvor === "kiosk" ? "kiosk" : "ERP"}</span>
+                </div>
+              ))}
+            </div>
+          </>
+        );
+      })()}
 
       {!nova && (
         <>
@@ -266,6 +288,180 @@ export function OpremaTab({ vrsta, api, showToast, zaposlenici }) {
         </table>
       </div>
       {otvorena && <UrediStavku stavka={otvorena} vrsta={vrsta} api={api} showToast={showToast} zaposlenici={zaposlenici} mjesta={mjesta} skupine={popisSkupina(podaci.stavke)} mozeMijenjati={mozeMijenjati} mozeOstaluVrstu={mozeOstaluVrstu} onSpremljeno={nakonSpremanja} onClose={() => setOtvorena(null)} />}
+    </div>
+  );
+}
+
+// Prozor za upis zahvata iz ERP-a (popravak / održavanje s radnikom ili vanjski servis sa serviserom, troškom i računom).
+function UpisZahvata({ api, showToast, zaposlenici, onSpremljeno, onClose }) {
+  const [stavke, setStavke] = useState(null);
+  const [inv, setInv] = useState("");
+  const [z, setZ] = useState({ vrsta: "popravak", datum: danasHr(), zaposlenikId: "", dobavljac: "", sati: "", dijelovi: false, dijeloviOpis: "", opis: "", trosak: "", racun: "", stanjeNakon: "" });
+  const [sprema, setSprema] = useState(false);
+  useEffect(() => { api("GET", "/api/oprema/izbor").then((r) => setStavke((r.stavke || []).sort((a, b) => usporediInv(a.inv, b.inv)))).catch((e) => { showToast(e.message); setStavke([]); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const kljuc = (v) => String(v || "").trim().toUpperCase().replace(/\s+/g, " ");
+  const stavka = (stavke || []).find((s) => kljuc(s.inv) === kljuc(inv.split(" — ")[0]));
+  const vanjski = z.vrsta === "vanjski";
+  const radnici = useMemo(() => (zaposlenici || []).filter((x) => mozeSeZaduziti(x, danasHr())).sort((a, b) => `${a.prezime} ${a.ime}`.localeCompare(`${b.prezime} ${b.ime}`, "hr")), [zaposlenici]);
+  const postavi = (k, v) => setZ((x) => ({ ...x, [k]: v }));
+  const spremi = async () => {
+    if (!stavka) { showToast("Odaberite stroj ili alat (inventarni broj)."); return; }
+    setSprema(true);
+    try {
+      // polja vanjskog servisa (serviser, trošak, račun) šalju se samo uz vanjski servis, inače samo radnik
+      await api("POST", "/api/oprema/servisi", { ...z, opremaId: stavka.id, zaposlenikId: vanjski ? "" : z.zaposlenikId, dobavljac: vanjski ? z.dobavljac : "", trosak: vanjski ? z.trosak : "", racun: vanjski ? z.racun : "" });
+      showToast(`Zahvat upisan: ${stavka.inv} ${stavka.naziv || ""}`);
+      onSpremljeno();
+    } catch (e) { showToast(e.message); } finally { setSprema(false); }
+  };
+  return (
+    <Prozor naslov="Upiši zahvat" onClose={onClose} sirina={720}
+      podnozje={<><button className="btn btn-ghost" onClick={onClose}>Odustani</button><button className="btn btn-primary" disabled={sprema || !stavka} onClick={spremi}>{sprema ? "Spremam…" : "Spremi"}</button></>}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: "10px 14px" }}>
+        <Polje naziv="Stroj ili alat (inv. broj)" siroko>
+          <input className="input" list="zahvat-stavke" value={inv} placeholder={stavke === null ? "Učitavam…" : "upišite inventarni broj ili naziv"} onChange={(e) => setInv(e.target.value)} />
+          <datalist id="zahvat-stavke">{(stavke || []).map((s) => <option key={s.id} value={`${s.inv} — ${s.naziv || ""}`} />)}</datalist>
+          {inv && <div style={{ ...mali, color: stavka ? "var(--ink-faint)" : "var(--rust)" }}>{stavka ? <>{stavka.naziv} · <StatusOznaka status={stavka.status} /></> : "Nema stavke s tim inventarnim brojem."}</div>}
+        </Polje>
+        <Polje naziv="Zahvat">
+          <select className="select" value={z.vrsta} onChange={(e) => postavi("vrsta", e.target.value)}>{VRSTE_SERVISA.map((v) => <option key={v.key} value={v.key}>{v.naziv}</option>)}</select>
+        </Polje>
+        <Polje naziv="Datum"><input type="date" className="input" max={danasHr()} value={z.datum} onChange={(e) => postavi("datum", e.target.value)} /></Polje>
+        {vanjski
+          ? <Polje naziv="Serviser (tvrtka)"><input className="input" value={z.dobavljac} maxLength={120} onChange={(e) => postavi("dobavljac", e.target.value)} /></Polje>
+          : <Polje naziv="Radnik"><select className="select" value={z.zaposlenikId} onChange={(e) => postavi("zaposlenikId", e.target.value)}><option value="">— odaberite —</option>{radnici.map((x) => <option key={x.id} value={x.id}>{x.prezime} {x.ime}</option>)}</select></Polje>}
+        <Polje naziv={vanjski ? "Naših sati (ako ih je bilo)" : "Utrošeno sati"}><input className="input" inputMode="decimal" placeholder="npr. 1,5" value={z.sati} onChange={(e) => postavi("sati", e.target.value)} /></Polje>
+        {vanjski && <Polje naziv="Trošak (€, bez PDV-a)"><input className="input" inputMode="decimal" value={z.trosak} onChange={(e) => postavi("trosak", e.target.value)} /></Polje>}
+        {vanjski && <Polje naziv="Račun servisera"><input className="input" value={z.racun} maxLength={60} onChange={(e) => postavi("racun", e.target.value)} /></Polje>}
+        <Polje naziv="Ugrađeni dijelovi">
+          <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}><input type="checkbox" checked={z.dijelovi} onChange={(e) => postavi("dijelovi", e.target.checked)} /> da</label>
+        </Polje>
+        {z.dijelovi && <Polje naziv="Koji dijelovi"><input className="input" value={z.dijeloviOpis} maxLength={300} onChange={(e) => postavi("dijeloviOpis", e.target.value)} /></Polje>}
+        <Polje naziv="Opis" siroko><input className="input" value={z.opis} maxLength={300} onChange={(e) => postavi("opis", e.target.value)} /></Polje>
+        <Polje naziv="Stanje nakon zahvata (mijenja status)">
+          <select className="select" value={z.stanjeNakon} onChange={(e) => postavi("stanjeNakon", e.target.value)}>{STANJA_NAKON_ERP.map((s) => <option key={s.key} value={s.key}>{s.naziv}</option>)}</select>
+        </Polje>
+      </div>
+    </Prozor>
+  );
+}
+
+const GODINA = () => Number(danasHr().slice(0, 4));
+const MJESECI = ["siječanj", "veljača", "ožujak", "travanj", "svibanj", "lipanj", "srpanj", "kolovoz", "rujan", "listopad", "studeni", "prosinac"];
+
+// Kartica Održavanje: zahvati u odabranoj godini / mjesecu, zbroj sati (po stroju i po radniku) i trošak vanjskog servisa.
+export function OdrzavanjeTab({ api, showToast, zaposlenici }) {
+  const [godina, setGodina] = useState(GODINA());
+  const [mjesec, setMjesec] = useState(""); // "" = cijela godina, inače 1–12
+  const [podaci, setPodaci] = useState(null); // { servisi, prava }
+  const [greska, setGreska] = useState("");
+  const [filtar, setFiltar] = useState({ trazi: "", vrsta: "", opremaVrsta: "" });
+  const [upis, setUpis] = useState(false);
+  const [storno, setStorno] = useState(null);
+  const razdoblje = () => {
+    if (!mjesec) return [`${godina}-01-01`, `${godina}-12-31`];
+    const m = String(mjesec).padStart(2, "0");
+    return [`${godina}-${m}-01`, `${godina}-${m}-${String(new Date(Date.UTC(godina, Number(mjesec), 0)).getUTCDate()).padStart(2, "0")}`];
+  };
+  const ucitaj = () => { const [od, do_] = razdoblje(); return api("GET", `/api/oprema/servisi?od=${od}&do=${do_}`).then((r) => { setPodaci(r); setGreska(""); }).catch((e) => setGreska(e.message)); };
+  useEffect(() => { ucitaj(); }, [godina, mjesec]); // eslint-disable-line react-hooks/exhaustive-deps
+  const prikaz = useMemo(() => filtrirajServise(podaci?.servisi, filtar), [podaci, filtar]);
+  const zb = useMemo(() => zbrojServisa(prikaz), [prikaz]);
+  const mozeMijenjati = !!podaci?.prava?.odrzavanje?.izmjene;
+  const izvoz = async () => {
+    try {
+      const XLSX = await import("xlsx");
+      const ws = XLSX.utils.aoa_to_sheet(retciServisaZaExcel(prikaz));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Održavanje");
+      preuzmiDatoteku(new Blob([XLSX.write(wb, { type: "array", bookType: "xlsx" })], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `Održavanje ${godina}${mjesec ? `-${String(mjesec).padStart(2, "0")}` : ""}.xlsx`);
+    } catch (e) { console.error(e); showToast("Greška pri izradi Excela."); }
+  };
+  const stornirajZahvat = async () => {
+    try { await api("POST", `/api/oprema/servisi/${encodeURIComponent(storno.id)}/storno`, {}); showToast("Zahvat je storniran."); setStorno(null); ucitaj(); } catch (e) { showToast(e.message); }
+  };
+  const godine = Array.from({ length: Math.max(1, GODINA() - 2025) }, (_, i) => 2026 + i);
+  if (!godine.includes(godina)) godine.push(godina);
+
+  return (
+    <div>
+      {greska && <div className="card" style={{ padding: 10, marginBottom: 10, color: "var(--rust)", display: "flex", gap: 10, alignItems: "center" }}>{greska}<button className="btn btn-sm btn-ghost" onClick={ucitaj}>Pokušaj ponovno</button></div>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+        <select className="select" style={{ maxWidth: 110 }} value={godina} onChange={(e) => setGodina(Number(e.target.value))}>{godine.map((g) => <option key={g} value={g}>{g}.</option>)}</select>
+        <select className="select" style={{ maxWidth: 160 }} value={mjesec} onChange={(e) => setMjesec(e.target.value)}>
+          <option value="">Cijela godina</option>{MJESECI.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+        </select>
+        <input className="input" style={{ maxWidth: 240 }} placeholder="Traži (broj, naziv, radnik, opis…)" value={filtar.trazi} onChange={(e) => setFiltar({ ...filtar, trazi: e.target.value })} />
+        <select className="select" style={{ maxWidth: 190 }} value={filtar.vrsta} onChange={(e) => setFiltar({ ...filtar, vrsta: e.target.value })}>
+          <option value="">Svi zahvati</option>{VRSTE_SERVISA.map((v) => <option key={v.key} value={v.key}>{v.naziv}</option>)}
+        </select>
+        <select className="select" style={{ maxWidth: 150 }} value={filtar.opremaVrsta} onChange={(e) => setFiltar({ ...filtar, opremaVrsta: e.target.value })}>
+          <option value="">Strojevi i alati</option><option value="stroj">Samo strojevi</option><option value="alat">Samo alati</option>
+        </select>
+        <span style={{ flex: 1 }} />
+        <button className="btn btn-sm btn-ghost" onClick={izvoz} disabled={!prikaz.length}>Izvoz u Excel</button>
+        {mozeMijenjati && <button className="btn btn-sm btn-primary" onClick={() => setUpis(true)}>+ Upiši zahvat</button>}
+      </div>
+      {!podaci ? <div style={mali}>Učitavam…</div> : (
+        <>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
+            {[["Zahvata", zb.broj], ["Utrošeno sati", `${fmtSati(zb.sati)} h`], ["Trošak vanjskog servisa", fmtEur(zb.trosak)]].map(([n, v]) => (
+              <div key={n} className="card" style={{ padding: "10px 14px", minWidth: 160 }}><div style={mali}>{n}</div><div style={{ fontSize: 20, fontWeight: 700 }}>{v}</div></div>
+            ))}
+          </div>
+          {zb.broj > 0 && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 12, marginBottom: 12 }}>
+              <div className="card" style={{ padding: 0, overflowX: "auto" }}>
+                <div style={{ padding: "8px 12px", fontWeight: 600, fontSize: 13 }}>Po stroju / alatu</div>
+                <table className="erp-table"><thead><tr><th>Inv. br.</th><th>Naziv</th><th style={{ textAlign: "right" }}>Zahvata</th><th style={{ textAlign: "right" }}>Sati</th><th style={{ textAlign: "right" }}>Trošak</th></tr></thead>
+                  <tbody>{zb.poStavci.slice(0, 10).map((x) => <tr key={x.opremaId}><td className="f-mono">{x.inv}</td><td>{x.naziv}</td><td style={{ textAlign: "right" }}>{x.broj}</td><td style={{ textAlign: "right" }}>{fmtSati(x.sati)}</td><td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{x.trosak ? fmtEur(x.trosak) : ""}</td></tr>)}</tbody>
+                </table>
+                {zb.poStavci.length > 10 && <div style={{ ...mali, padding: "6px 12px" }}>+ još {zb.poStavci.length - 10} (vidi popis ispod)</div>}
+              </div>
+              <div className="card" style={{ padding: 0 }}>
+                <div style={{ padding: "8px 12px", fontWeight: 600, fontSize: 13 }}>Po radniku</div>
+                <table className="erp-table"><thead><tr><th>Radnik</th><th style={{ textAlign: "right" }}>Zahvata</th><th style={{ textAlign: "right" }}>Sati</th></tr></thead>
+                  <tbody>{zb.poRadniku.map((x) => <tr key={x.kljuc}><td>{x.ime}</td><td style={{ textAlign: "right" }}>{x.broj}</td><td style={{ textAlign: "right" }}>{fmtSati(x.sati)}</td></tr>)}
+                    {zb.poRadniku.length === 0 && <tr><td colSpan={3} style={mali}>Samo vanjski servis.</td></tr>}</tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          <div className="card" style={{ padding: 0, overflowX: "auto" }}>
+            <table className="erp-table">
+              <thead><tr><th>Datum</th><th>Inv. br.</th><th>Naziv</th><th>Zahvat</th><th>Radnik / serviser</th><th style={{ textAlign: "right" }}>Sati</th><th>Dijelovi</th><th>Opis</th><th>Stanje nakon</th><th style={{ textAlign: "right" }}>Trošak</th><th>Upisano</th>{mozeMijenjati && <th />}</tr></thead>
+              <tbody>
+                {prikaz.map((x) => (
+                  <tr key={x.id} style={{ opacity: x.storno ? 0.5 : 1, textDecoration: x.storno ? "line-through" : undefined }}>
+                    <td style={{ whiteSpace: "nowrap" }}>{prikazDatuma(x.datum)}</td>
+                    <td className="f-mono">{x.inv}</td>
+                    <td>{x.naziv}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{NAZIV_VRSTE_SERVISA[x.vrsta] || x.vrsta}</td>
+                    <td>{x.vrsta === "vanjski" ? x.dobavljac : x.zaposlenik}</td>
+                    <td style={{ textAlign: "right" }}>{x.sati > 0 ? fmtSati(x.sati) : ""}</td>
+                    <td style={{ fontSize: 12.5 }}>{x.dijelovi ? x.dijeloviOpis : ""}</td>
+                    <td style={{ fontSize: 12.5 }}>{x.opis}{x.racun && <div style={mali}>račun {x.racun}</div>}</td>
+                    <td style={{ fontSize: 12.5 }}>{NAZIV_STANJA_NAKON[x.stanjeNakon] || ""}</td>
+                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{x.trosak != null ? fmtEur(x.trosak) : ""}</td>
+                    <td style={{ ...mali, whiteSpace: "nowrap" }}>{x.izvor === "kiosk" ? "kiosk" : `ERP${x.korisnik ? ` · ${x.korisnik}` : ""}`}{x.storno && " · storno"}</td>
+                    {mozeMijenjati && <td>{!x.storno && <button className="btn btn-sm btn-ghost" onClick={() => setStorno(x)}>Storno</button>}</td>}
+                  </tr>
+                ))}
+                {prikaz.length === 0 && <tr><td colSpan={mozeMijenjati ? 12 : 11} style={{ ...mali, textAlign: "center", padding: 20 }}>Nema upisanih zahvata u odabranom razdoblju.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ ...mali, marginTop: 8 }}>Zahvate upisuju radnici održavanja na kiosku potrošnog materijala (gumb Održavanje, kartica radnika) ili se upisuju ovdje. Storno ne vraća status stroja — po potrebi ga promijenite na kartici Strojevi / Alati.</div>
+        </>
+      )}
+      {upis && <UpisZahvata api={api} showToast={showToast} zaposlenici={zaposlenici} onSpremljeno={() => { setUpis(false); ucitaj(); }} onClose={() => setUpis(false)} />}
+      {storno && (
+        <Prozor naslov="Stornirati zahvat?" onClose={() => setStorno(null)} sirina={520}
+          podnozje={<><button className="btn btn-ghost" onClick={() => setStorno(null)}>Odustani</button><button className="btn btn-primary" onClick={stornirajZahvat}>Storniraj</button></>}>
+          <div style={{ fontSize: 13.5 }}>{prikazDatuma(storno.datum)} · {storno.inv} {storno.naziv} · {NAZIV_VRSTE_SERVISA[storno.vrsta]}{storno.sati > 0 ? ` ${fmtSati(storno.sati)} h` : ""} — {storno.vrsta === "vanjski" ? storno.dobavljac : storno.zaposlenik}</div>
+          <div style={{ ...mali, marginTop: 8 }}>Zahvat ostaje u popisu prekrižen i više se ne broji u sate i trošak. Status stroja se ne vraća.</div>
+        </Prozor>
+      )}
     </div>
   );
 }

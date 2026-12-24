@@ -29,13 +29,30 @@ provjeri("zadužiti se smije samo aktivan radnik (ne neaktivan, ne stanica, ne o
 let dog = L.dogadajiPromjene({ inv: "1", vrsta: "alat", status: "ispravan", podaci: { naziv: "A", zaduzenId: "" } }, { inv: "1", vrsta: "alat", status: "vanjski_servis", podaci: { naziv: "B", zaduzenId: "w1", lokacija: "Hala 2" } }, (id) => (id === "w1" ? "Ivo Ivić" : ""), "poslano serviseru");
 provjeri("događaji: status s napomenom, zaduženje s imenom i mjestom, izmjena polja",
   dog.length === 3 && dog[0].opis === "Status: Ispravan → Vanjski servis — poslano serviseru" && dog[1].opis === "Zaduženje: nitko → Ivo Ivić, Hala 2" && dog[2].opis === "Izmijenjeno: Naziv", JSON.stringify(dog));
+let sv = L.provjeriServis({ vrsta: "popravak", sati: 1.5, dijelovi: true, dijeloviOpis: " četkice ", stanjeNakon: "treba_vanjski", trosak: 99, datum: "2020-01-01" }, { kiosk: true, danas: "2026-12-24" });
+provjeri("kiosk: ispravan zahvat, datum je uvijek danas, trošak se ne prima", !sv.greska && sv.servis.sati === 1.5 && sv.servis.dijeloviOpis === "četkice" && sv.servis.datum === "2026-12-24" && sv.servis.trosak === null, JSON.stringify(sv));
+provjeri("kiosk: vanjski servis, četvrt sata, bez odgovora o dijelovima, dijelovi bez opisa, krivo stanje → greška",
+  [{ vrsta: "vanjski", sati: 1, dijelovi: false, stanjeNakon: "ispravan" }, { vrsta: "popravak", sati: 1.25, dijelovi: false, stanjeNakon: "ispravan" }, { vrsta: "popravak", sati: 1, stanjeNakon: "ispravan" },
+   { vrsta: "popravak", sati: 1, dijelovi: true, stanjeNakon: "ispravan" }, { vrsta: "popravak", sati: 1, dijelovi: false, stanjeNakon: "vanjski_servis" }, { vrsta: "popravak", sati: 0, dijelovi: false, stanjeNakon: "ispravan" }, { vrsta: "popravak", sati: 25, dijelovi: false, stanjeNakon: "ispravan" }]
+    .every((b) => L.provjeriServis(b, { kiosk: true, danas: "2026-12-24" }).greska));
+sv = L.provjeriServis({ vrsta: "vanjski", dobavljac: "Servis d.o.o.", trosak: "1.234,50", racun: "R-7", stanjeNakon: "ispravan", datum: "2026-12-20" }, { danas: "2026-12-24" });
+provjeri("ERP: vanjski servis bez sati, trošak u hrvatskom zapisu", !sv.greska && sv.servis.sati === 0 && sv.servis.trosak === 1234.5 && sv.servis.datum === "2026-12-20", JSON.stringify(sv));
+provjeri("ERP: trošak s točkom kao decimalnim znakom (bez zareza) se ne množi",
+  L.provjeriServis({ vrsta: "vanjski", dobavljac: "S", trosak: "250.50" }, { danas: "2026-12-24" }).servis?.trosak === 250.5 && L.provjeriServis({ vrsta: "vanjski", dobavljac: "S", trosak: "12,5" }, { danas: "2026-12-24" }).servis?.trosak === 12.5);
+sv = L.provjeriServis({ vrsta: "popravak", sati: 1, zaposlenikId: "x", trosak: "250", racun: "R-1" }, { danas: "2026-12-24" });
+provjeri("ERP: trošak i račun se spremaju samo uz vanjski servis", !sv.greska && sv.servis.trosak === null && sv.servis.racun === "", JSON.stringify(sv));
+provjeri("ERP: vanjski bez servisera, popravak bez radnika, datum u budućnosti → greška",
+  !!L.provjeriServis({ vrsta: "vanjski" }, { danas: "2026-12-24" }).greska && !!L.provjeriServis({ vrsta: "popravak", sati: 1 }, { danas: "2026-12-24" }).greska && !!L.provjeriServis({ vrsta: "popravak", sati: 1, zaposlenikId: "x", datum: "2026-12-25" }, { danas: "2026-12-24" }).greska);
+provjeri("opis zahvata za povijest", L.opisServisa({ vrsta: "popravak", sati: 1.5, dijelovi: true, dijeloviOpis: "četkice", stanjeNakon: "ispravan", trosak: null }, "Ivo Ivić", "kiosk") === "Popravak 1,5 h — Ivo Ivić (kiosk); dijelovi: četkice; nakon: Ispravan", L.opisServisa({ vrsta: "popravak", sati: 1.5, dijelovi: true, dijeloviOpis: "četkice", stanjeNakon: "ispravan", trosak: null }, "Ivo Ivić", "kiosk"));
+provjeri("kiosk: bivši i neaktivni radnik nisu aktivni", L.kioskAktivan({ status: "Aktivan" }, "2026-12-24") && !L.kioskAktivan({ status: "Neaktivan" }, "2026-12-24") && !L.kioskAktivan({ status: "Aktivan", datumOdlaska: "2026-12-01" }, "2026-12-24"));
 provjeri("bez promjene nema događaja", L.dogadajiPromjene({ inv: "1", vrsta: "alat", status: "ispravan", podaci: { naziv: "A" } }, { inv: "1", vrsta: "alat", status: "ispravan", podaci: { naziv: "A" } }).length === 0);
 
 const bcrypt = require("bcryptjs");
 const hash = bcrypt.hashSync("Test-lozinka-1!", 4);
 const zap = (id, prezime, pozicijaId, extra = {}) => ({ id, ime: "Test", prezime, status: "Aktivan", pozicijaId, lozinkaHash: hash, prijavaUAplikaciju: true, datumZaposlenja: "2020-03-15", ...extra });
 const seed = {
-  zaposlenici: [zap("a1", "Admin", "poz-administrator"), zap("t1", "Tehnolog", "poz-tehnolog"), zap("s1", "Skladištar", "poz-skladistar"), zap("r1", "Radnik", "poz-zaposlenik"), zap("p1", "Prokurist", "poz-prokurist"), zap("x1", "SamoAlati", "poz-samo-alati"), zap("n1", "Neaktivni", "poz-zaposlenik", { status: "Neaktivan" }), zap("st1", "Stanica", "poz-zaposlenik", { status: "Stanica" })],
+  zaposlenici: [zap("a1", "Admin", "poz-administrator"), zap("t1", "Tehnolog", "poz-tehnolog"), zap("s1", "Skladištar", "poz-skladistar"), zap("r1", "Radnik", "poz-zaposlenik"), zap("p1", "Prokurist", "poz-prokurist"), zap("x1", "SamoAlati", "poz-samo-alati"), zap("n1", "Neaktivni", "poz-zaposlenik", { status: "Neaktivan", rfidKod: "KARTA-N1" }), zap("st1", "Stanica", "poz-zaposlenik", { status: "Stanica" }),
+    zap("m1", "Održavanje", "poz-odrzavanje", { rfidKod: "karta-m1" }), zap("o1", "Otišao", "poz-odrzavanje", { rfidKod: "KARTA-O1", datumOdlaska: "2020-01-01" }), zap("r2", "Bez prava", "poz-zaposlenik", { rfidKod: "KARTA-R2" })],
   pozicijeZaposlenika: [
     { id: "poz-administrator", naziv: "Glavni administrator", moduli: ["dashboard", "zaposlenici"] },
     { id: "poz-tehnolog", naziv: "Tehnolog", moduli: ["dashboard"] },
@@ -44,6 +61,8 @@ const seed = {
     { id: "poz-prokurist", naziv: "Prokurist", moduli: ["dashboard"], samoPregled: true },
     // ovoj poziciji admin nakon migracije doda modul, ali bez kartice Strojevi
     { id: "poz-samo-alati", naziv: "Samo alati", moduli: ["dashboard"], karticeDozvole: { oprema: { strojevi: { pristup: false } } } },
+    // radnik održavanja: admin doda modul, a pozicija vidi samo karticu Održavanje (kiosk)
+    { id: "poz-odrzavanje", naziv: "Održavanje", moduli: ["proizvodnja"], karticeDozvole: { oprema: { strojevi: { pristup: false }, alati: { pristup: false } } } },
   ],
 };
 const mapa = fs.mkdtempSync(path.join(os.tmpdir(), "erp-test-oprema-"));
@@ -74,8 +93,8 @@ const h = async (metoda, ruta, tijelo, zaglavlja = {}) => {
   const ima = (id) => (poz.find((x) => x.id === id)?.moduli || []).includes("oprema");
   provjeri("modul dobivaju administrator, tehnolog, skladištar, prokurist; radnik ne", ima("poz-administrator") && ima("poz-tehnolog") && ima("poz-skladistar") && ima("poz-prokurist") && !ima("poz-zaposlenik") && !ima("poz-samo-alati"), JSON.stringify(poz.map((x) => [x.id, x.moduli])));
 
-  r0 = await h("PUT", "/api/data/pozicijeZaposlenika", poz.map((x) => (x.id === "poz-samo-alati" ? { ...x, moduli: [...x.moduli, "oprema"] } : x)), A1);
-  provjeri("admin dodaje modul poziciji Samo alati", r0.s === 200, r0.s);
+  r0 = await h("PUT", "/api/data/pozicijeZaposlenika", poz.map((x) => (["poz-samo-alati", "poz-odrzavanje"].includes(x.id) ? { ...x, moduli: [...x.moduli, "oprema"] } : x)), A1);
+  provjeri("admin dodaje modul pozicijama Samo alati i Održavanje", r0.s === 200, r0.s);
 
   // registar je prazan (migracija se zato provela) — početne stavke dodaje admin
   const s1 = await h("POST", "/api/oprema", { inv: "1", vrsta: "stroj", podaci: { naziv: "Savijačica", skupina: "Obrada metala" } }, A1);
@@ -143,6 +162,83 @@ const h = async (metoda, ruta, tijelo, zaglavlja = {}) => {
   provjeri("nepostojeća stavka → 404", r.s === 404, r.s);
   r = await h("PUT", `/api/oprema/${novi.id}`, { inv: "5", vrsta: "alat", podaci: { naziv: "X" } }, T1);
   provjeri("bez verzije → 400", r.s === 400, r.s);
+
+  console.log("\n— Održavanje: kiosk");
+  const K = (ip) => ({ "CF-Connecting-IP": ip });
+  r = await h("POST", "/api/kiosk/odrzavanje/prijava", { rfidKod: "NEPOZNATA" }, K("203.0.113.61"));
+  provjeri("nepoznata kartica → 404", r.s === 404, r.s);
+  r = await h("POST", "/api/kiosk/odrzavanje/prijava", { rfidKod: "KARTA-R2" }, K("203.0.113.61"));
+  provjeri("radnik bez kartice Održavanje → 403", r.s === 403 && /pravo/.test(r.j?.error || ""), JSON.stringify(r));
+  r = await h("POST", "/api/kiosk/odrzavanje/prijava", { rfidKod: "KARTA-O1" }, K("203.0.113.61"));
+  const rn = await h("POST", "/api/kiosk/odrzavanje/prijava", { rfidKod: "KARTA-N1" }, K("203.0.113.61"));
+  provjeri("kartica bivšeg i neaktivnog radnika → 403", r.s === 403 && rn.s === 403 && /više nije aktivna/.test(r.j?.error || ""), `${r.s} ${rn.s}`);
+  r = await h("POST", "/api/kiosk/potrosni/prijava", { rfidKod: "KARTA-O1" }, K("203.0.113.61"));
+  provjeri("ni potrošni materijal ne prima karticu bivšeg radnika → 403", r.s === 403, r.s);
+  r = await h("POST", "/api/kiosk/odrzavanje/prijava", { rfidKod: " KARTA-M1 " }, K("203.0.113.62"));
+  provjeri("radnik održavanja se prijavljuje karticom", r.s === 200 && r.j.prezime === "Održavanje", JSON.stringify(r));
+  const M = { rfidKod: "KARTA-M1" };
+  r = await h("POST", "/api/kiosk/odrzavanje/stavka", { ...M, inv: "1" }, K("203.0.113.62"));
+  provjeri("traženje po inventarnom broju vraća naziv i status", r.s === 200 && r.j.stavka.id === stroj1.id && r.j.stavka.naziv === "Savijačica" && r.j.stavka.status === "ispravan", JSON.stringify(r.j));
+  r = await h("POST", "/api/kiosk/odrzavanje/stavka", { ...M, inv: "G5" }, K("203.0.113.62"));
+  const rx = await h("POST", "/api/kiosk/odrzavanje/stavka", { ...M, inv: "777" }, K("203.0.113.62"));
+  const rr = await h("POST", "/api/kiosk/odrzavanje/stavka", { ...M, inv: "201" }, K("203.0.113.62"));
+  provjeri("G5 nađe g5; nepostojeći broj → 404; rashodovan → 400", r.s === 200 && rx.s === 404 && rr.s === 400 && /rashodovan/.test(rr.j?.error || ""), `${r.s} ${rx.s} ${rr.s}`);
+  const upis = { ...M, opremaId: stroj1.id, vrsta: "popravak", sati: 1.5, dijelovi: true, dijeloviOpis: "četkice", opis: "ne pali", stanjeNakon: "treba_vanjski" };
+  r = await h("POST", "/api/kiosk/odrzavanje/upis", { ...upis, zahtjevId: "x" }, K("203.0.113.62"));
+  provjeri("bez ispravnog zahtjeva → 400", r.s === 400, r.s);
+  r = await h("POST", "/api/kiosk/odrzavanje/upis", { ...upis, zahtjevId: "k-test-0001" }, K("203.0.113.62"));
+  provjeri("upis zahvata: stanje 'treba vanjski servis' prebacuje stroj u prijavljen kvar", r.s === 200 && !r.j.vecZabiljezeno && r.j.stavka.status === "kvar" && r.j.sati === 1.5, JSON.stringify(r.j));
+  r = await h("POST", "/api/kiosk/odrzavanje/upis", { ...upis, zahtjevId: "k-test-0001" }, K("203.0.113.62"));
+  provjeri("ponovljeno slanje istog zahtjeva se ne upisuje dvaput", r.s === 200 && r.j.vecZabiljezeno === true, JSON.stringify(r.j));
+  r = await h("POST", "/api/kiosk/odrzavanje/upis", { ...upis, opremaId: a2.j.stavka.id, zahtjevId: "k-test-0001" }, K("203.0.113.62"));
+  provjeri("isti zahtjev za drugu stavku → 409 (ne javlja lažno da je zabilježeno)", r.s === 409, JSON.stringify(r));
+  r = await h("POST", "/api/kiosk/odrzavanje/upis", { ...upis, opremaId: novi.id, zahtjevId: "k-test-0002" }, K("203.0.113.62"));
+  provjeri("zahvat na rashodovanoj stavci → 400", r.s === 400, r.s);
+  r = await h("POST", "/api/kiosk/odrzavanje/upis", { ...upis, rfidKod: "KARTA-R2", zahtjevId: "k-test-0003" }, K("203.0.113.63"));
+  provjeri("upis bez prava → 403", r.s === 403, r.s);
+
+  console.log("\n— Održavanje: ERP");
+  const RAZ = "/api/oprema/servisi?od=2000-01-01&do=2099-12-31";
+  r = await h("GET", RAZ, undefined, S1);
+  provjeri("skladištar vidi zahvat s kioska (inventarni broj, naziv, radnik, dijelovi)", r.s === 200 && r.j.servisi.length === 1 && r.j.servisi[0].inv === "1" && r.j.servisi[0].naziv === "Savijačica" && r.j.servisi[0].zaposlenik === "Test Održavanje" && r.j.servisi[0].izvor === "kiosk" && r.j.servisi[0].dijeloviOpis === "četkice" && /^\d{4}-\d{2}-\d{2}$/.test(r.j.servisi[0].datum), JSON.stringify(r.j));
+  const kioskServis = r.j?.servisi?.[0];
+  r = await h("GET", RAZ, undefined, R1);
+  provjeri("radnik bez modula → 403", r.s === 403, r.s);
+  r = await h("GET", "/api/oprema/servisi?od=2026-02-01&do=2026-01-01", undefined, S1);
+  const rd = await h("GET", "/api/oprema/servisi?od=2026-02-30&do=2026-12-31", undefined, S1);
+  provjeri("krivo razdoblje i nepostojeći datum → 400", r.s === 400 && rd.s === 400, `${r.s} ${rd.s}`);
+  const M1 = await prijava("m1", "198.51.100.167");
+  r = await h("GET", "/api/oprema", undefined, M1);
+  const ri = await h("GET", "/api/oprema/izbor", undefined, M1);
+  provjeri("pozicija samo s karticom Održavanje: registar ne vidi, ali dobiva popis za odabir (bez rashodovanih)", r.s === 403 && ri.s === 200 && ri.j.stavke.some((x) => x.id === stroj1.id && x.naziv === "Savijačica") && !ri.j.stavke.some((x) => x.status === "rashodovan"), `${r.s} ${ri.s}`);
+  r = await h("GET", "/api/oprema/izbor", undefined, P1);
+  provjeri("prokurist ne dobiva popis za upis → 403", r.s === 403, r.s);
+  r = await h("POST", "/api/oprema/servisi", { opremaId: stroj1.id, vrsta: "odrzavanje", sati: "0,5", zaposlenikId: "m1", stanjeNakon: "" }, M1);
+  provjeri("radnik održavanja upisuje zahvat u ERP-u", r.s === 200 && r.j.stavka.status === "kvar", JSON.stringify(r.j));
+  r = await h("GET", RAZ, undefined, P1);
+  provjeri("prokurist vidi održavanje, ali ne upisuje", r.s === 200 && r.j.prava.odrzavanje.pristup && !r.j.prava.odrzavanje.izmjene, JSON.stringify(r.j?.prava));
+  r = await h("POST", "/api/oprema/servisi", { opremaId: stroj1.id, vrsta: "vanjski", dobavljac: "Servis d.o.o.", trosak: "250,00", stanjeNakon: "ispravan" }, P1);
+  provjeri("prokurist ne može upisati zahvat → 403", r.s === 403, r.s);
+  r = await h("POST", "/api/oprema/servisi", { opremaId: stroj1.id, vrsta: "vanjski", dobavljac: "Servis d.o.o.", trosak: "250,00", racun: "R-15", stanjeNakon: "ispravan" }, S1);
+  provjeri("skladištar upisuje vanjski servis s troškom; stroj je opet ispravan", r.s === 200 && r.j.stavka.status === "ispravan", JSON.stringify(r.j));
+  r = await h("POST", "/api/oprema/servisi", { opremaId: stroj1.id, vrsta: "popravak", sati: 2, zaposlenikId: "st1" }, S1);
+  provjeri("račun stanice ne može biti radnik zahvata → 400", r.s === 400, r.s);
+  r = await h("GET", `/api/oprema/${stroj1.id}/servisi`, undefined, T1);
+  provjeri("zahvati stavke: sva tri, najnoviji prvi", r.s === 200 && r.j.servisi.length === 3 && r.j.servisi[0].vrsta === "vanjski" && r.j.servisi[0].trosak === 250 && r.j.servisi[0].racun === "R-15", JSON.stringify(r.j));
+  r = await h("GET", `/api/oprema/${stroj1.id}/servisi`, undefined, R1);
+  provjeri("radnik bez modula ne vidi zahvate stavke → 404", r.s === 404, r.s);
+  r = await h("POST", `/api/oprema/servisi/${kioskServis?.id}/storno`, {}, P1);
+  provjeri("prokurist ne stornira → 403", r.s === 403, r.s);
+  r = await h("POST", `/api/oprema/servisi/${kioskServis?.id}/storno`, {}, S1);
+  const r2 = await h("POST", `/api/oprema/servisi/${kioskServis?.id}/storno`, {}, S1);
+  provjeri("storno zahvata; drugi put → 409", r.s === 200 && r2.s === 409, `${r.s} ${r2.s}`);
+  r = await h("GET", RAZ, undefined, S1);
+  provjeri("storniran zahvat ostaje u popisu označen", r.s === 200 && r.j.servisi.find((x) => x.id === kioskServis?.id)?.storno === true, JSON.stringify(r.j?.servisi));
+  r = await h("GET", `/api/oprema/${stroj1.id}/povijest`, undefined, S1);
+  const op2 = (r.j?.dogadaji || []).map((x) => x.opis);
+  provjeri("povijest stroja: zahvat s kioska, promjena statusa, vanjski servis, storno",
+    op2.includes("Popravak 1,5 h — Test Održavanje (kiosk); dijelovi: četkice; opis: ne pali; nakon: Treba vanjski servis") && op2.includes("Status: Ispravan → Prijavljen kvar — održavanje: treba vanjski servis") &&
+    op2.includes("Vanjski servis — Servis d.o.o.; trošak: 250,00 €; račun: R-15; nakon: Ispravan") && op2.includes("Status: Prijavljen kvar → Ispravan — održavanje") && op2[0] === "Storniran zahvat: Popravak 1,5 h — Test Održavanje", JSON.stringify(op2));
 
   console.log("\n— Jednokratni uvoz (uvoz-oprema.js)");
   const { spawnSync } = require("child_process");

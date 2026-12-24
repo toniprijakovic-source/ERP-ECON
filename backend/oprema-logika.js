@@ -93,4 +93,74 @@ function dogadajiPromjene(staro, novo, imeZaposlenika = () => "", napomena = "")
 // Smije li se radnik (novo) zadužiti: postoji, nije neaktivan ni račun stanice i nije otišao prije danas (YYYY-MM-DD).
 const mozeSeZaduziti = (z, danas) => !!z && z.status !== "Neaktivan" && z.status !== "Stanica" && !(z.datumOdlaska && z.datumOdlaska < danas);
 
-module.exports = { mozeSeZaduziti, MAX_INV, VRSTE, STATUSI, NAZIV_STATUSA, ocistiPodatke, provjeriStavku, sljedeciBroj, dogadajiPromjene, normInv, kljucInv };
+// ---------------- Održavanje: zahvati na stroju / alatu (tablica oprema_servisi) ----------------
+// Upisuje ih radnik održavanja na kiosku (karticom) ili skladištar / voditelj u ERP-u (i vanjski servis s troškom).
+const VRSTE_SERVISA = ["popravak", "odrzavanje", "vanjski"];
+const NAZIV_VRSTE_SERVISA = { popravak: "Popravak", odrzavanje: "Redovno održavanje", vanjski: "Vanjski servis" };
+// Stanje nakon zahvata → novi status stavke (null = bez promjene). "treba_vanjski" (kiosk) ostavlja stavku kao prijavljen kvar — u servis je šalje skladištar.
+const STATUS_NAKON = { "": null, ispravan: "ispravan", interni_servis: "interni_servis", treba_vanjski: "kvar", kvar: "kvar", vanjski_servis: "vanjski_servis" };
+const NAZIV_STANJA_NAKON = { "": "Bez promjene", ispravan: "Ispravan", interni_servis: "Još u popravku", treba_vanjski: "Treba vanjski servis", kvar: "Prijavljen kvar", vanjski_servis: "Na vanjskom servisu" };
+const KIOSK_STANJA = ["ispravan", "interni_servis", "treba_vanjski"];
+const MAX_SATI_KIOSK = 24;
+const MAX_SATI_ERP = 500;
+const MAX_TROSAK = 10000000;
+const satiTekst = (s) => String(Math.round(Number(s) * 100) / 100).replace(".", ",");
+
+// Zahvat iz zahtjeva: { servis } ili { greska }. Na kiosku: samo popravak / održavanje, 0,5–24 h u koracima od pola sata, datum = danas,
+// obavezan odgovor o dijelovima i stanje nakon. U ERP-u: i vanjski servis (serviser obavezan, sati smiju biti 0), datum do danas, trošak, račun.
+function provjeriServis(ulaz, { kiosk = false, danas } = {}) {
+  const b = ulaz && typeof ulaz === "object" && !Array.isArray(ulaz) ? ulaz : {};
+  const vrsta = b.vrsta;
+  if (!VRSTE_SERVISA.includes(vrsta) || (kiosk && vrsta === "vanjski")) return { greska: "Odaberite vrstu zahvata." };
+  const sati = typeof b.sati === "number" ? b.sati : typeof b.sati === "string" && b.sati.trim() ? Number(b.sati.replace(",", ".")) : vrsta === "vanjski" ? 0 : NaN;
+  if (!Number.isFinite(sati) || sati < 0 || sati > (kiosk ? MAX_SATI_KIOSK : MAX_SATI_ERP)) return { greska: "Neispravan broj sati." };
+  if (kiosk ? sati * 2 !== Math.round(sati * 2) : sati * 4 !== Math.round(sati * 4)) return { greska: kiosk ? "Sati se upisuju u koracima od pola sata." : "Sati se upisuju na četvrt sata (npr. 1,25)." };
+  if (vrsta !== "vanjski" && sati <= 0) return { greska: "Upišite utrošene sate." };
+  if (kiosk && b.dijelovi !== true && b.dijelovi !== false) return { greska: "Odgovorite jesu li ugrađeni dodatni dijelovi." };
+  const dijelovi = b.dijelovi === true;
+  const dijeloviOpis = dijelovi ? tekst(b.dijeloviOpis, 300) : "";
+  if (dijelovi && !dijeloviOpis) return { greska: "Upišite koji su dijelovi ugrađeni." };
+  const stanjeNakon = b.stanjeNakon == null ? "" : String(b.stanjeNakon);
+  if (!(stanjeNakon in STATUS_NAKON) || (kiosk && !KIOSK_STANJA.includes(stanjeNakon))) return { greska: "Odaberite stanje nakon zahvata." };
+  const servis = { vrsta, sati, dijelovi, dijeloviOpis, opis: tekst(b.opis, 300), stanjeNakon, datum: danas, trosak: null, dobavljac: "", racun: "", zaposlenikId: "" };
+  if (kiosk) return { servis };
+  const datum = tekst(b.datum, 10) || danas;
+  if (!jeDatum(datum)) return { greska: "Neispravan datum zahvata." };
+  if (danas && datum > danas) return { greska: "Datum zahvata ne može biti u budućnosti." };
+  servis.datum = datum;
+  // trošak i račun samo uz vanjski servis; "1.234,50" (hrvatski zapis, sa zarezom) ili "1234.50" (bez zareza točka je decimalna)
+  if (vrsta === "vanjski" && b.trosak != null && String(b.trosak).trim() !== "") {
+    const s = String(b.trosak).trim().replace(/\s/g, "");
+    const t = typeof b.trosak === "number" ? b.trosak : s.includes(",") ? Number(s.replace(/\./g, "").replace(",", ".")) : Number(s);
+    if (!Number.isFinite(t) || t < 0 || t > MAX_TROSAK) return { greska: "Neispravan trošak." };
+    servis.trosak = Math.round(t * 100) / 100;
+  }
+  servis.dobavljac = tekst(b.dobavljac, 120);
+  servis.racun = vrsta === "vanjski" ? tekst(b.racun, 60) : "";
+  servis.zaposlenikId = tekst(b.zaposlenikId, 60);
+  if (vrsta === "vanjski" && !servis.dobavljac) return { greska: "Upišite tko je radio vanjski servis." };
+  if (vrsta !== "vanjski" && !servis.zaposlenikId) return { greska: "Odaberite radnika koji je radio zahvat." };
+  return { servis };
+}
+
+// Opis zahvata za povijest stavke, npr. "Popravak 1,5 h — Ivo Ivić (kiosk); dijelovi: četkice; opis: ne pali".
+function opisServisa(s, ime, izvor) {
+  const tko = s.vrsta === "vanjski" ? s.dobavljac : ime;
+  const dijelovi = [
+    `${NAZIV_VRSTE_SERVISA[s.vrsta] || s.vrsta}${Number(s.sati) > 0 ? ` ${satiTekst(s.sati)} h` : ""}${tko ? ` — ${tko}` : ""}${izvor === "kiosk" ? " (kiosk)" : ""}`,
+    s.dijelovi ? `dijelovi: ${s.dijeloviOpis}` : "",
+    s.trosak != null ? `trošak: ${Number(s.trosak).toLocaleString("hr-HR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : "",
+    s.racun ? `račun: ${s.racun}` : "",
+    s.opis ? `opis: ${s.opis}` : "",
+    s.stanjeNakon ? `nakon: ${NAZIV_STANJA_NAKON[s.stanjeNakon] || s.stanjeNakon}` : "",
+  ];
+  return dijelovi.filter(Boolean).join("; ");
+}
+
+// Radnik na kiosku: kartica mora pripadati radniku koji nije neaktivan i nije otišao prije danas.
+const kioskAktivan = (z, danas) => !!z && z.status !== "Neaktivan" && !(z.datumOdlaska && z.datumOdlaska < danas);
+
+module.exports = {
+  mozeSeZaduziti, MAX_INV, VRSTE, STATUSI, NAZIV_STATUSA, ocistiPodatke, provjeriStavku, sljedeciBroj, dogadajiPromjene, normInv, kljucInv,
+  VRSTE_SERVISA, NAZIV_VRSTE_SERVISA, STATUS_NAKON, NAZIV_STANJA_NAKON, KIOSK_STANJA, provjeriServis, opisServisa, kioskAktivan, jeDatum,
+};

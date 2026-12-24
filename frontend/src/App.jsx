@@ -14,7 +14,8 @@ import { statistikaIsporuka, statistikaGodine, tezinaOtpremnice as tezinaOtpremn
 import { satiPoRadnicimaIOperacijama, projektiSaSatima } from "./satiPoProjektu";
 import { sazetakRacuna, oznakaStavke, brojDatoteka } from "./bankovniIzvodi";
 import { NaplataRacunaTab, UlazniRacuniKnjigaTab } from "./RacuniKartice";
-import { OpremaTab } from "./StrojeviAlatKartice";
+import { OpremaTab, OdrzavanjeTab } from "./StrojeviAlatKartice";
+import { KioskOdrzavanje } from "./KioskOdrzavanje";
 import { provjeriPodjelu, napraviPodjelu, atestIsteSarze } from "./podjelaMaticnog";
 import { trosakKooperanataPoProjektima } from "./kooperantiTrosak";
 import { razlikaProgramaRezanja } from "./programiRezanjaPatch";
@@ -2517,7 +2518,8 @@ const KARTICE_MODULA = {
   // Osobni i zdravstveni podaci (OIB, ocjene sposobnosti): modul se dodjeljuje izričito, po poziciji. Kasnije: kartica Zaštitna oprema.
   zastita: { kartice: [{ key: "lijecnicki", naziv: "Liječnički pregledi" }] },
   // Registar strojeva i alata (inventarni broj, status, zaduženje, povijest) — podaci i provjera prava su na poslužitelju (backend/oprema.js).
-  oprema: { kartice: [{ key: "strojevi", naziv: "Strojevi" }, { key: "alati", naziv: "Alati" }] },
+  // Kartica Održavanje: zahvati (kiosk i ERP). Radniku održavanja admin dodijeli modul samo s karticom Održavanje — tada smije upisivati na kiosku.
+  oprema: { kartice: [{ key: "strojevi", naziv: "Strojevi" }, { key: "alati", naziv: "Alati" }, { key: "odrzavanje", naziv: "Održavanje" }] },
 };
 
 // Dozvola za jednu karticu — po zadanom TRUE (naslijeđeno od dodjele modula), osim ako je
@@ -2690,11 +2692,19 @@ function KioskView({ onPrijava, samoPotrosni = false }) {
   const [potrosniGotovo, setPotrosniGotovo] = useState(null); // { ime, prezime, stavke }
   const istekNacinaRef = useRef(null);
   const zahtjevPotrosnogRef = useRef(null);
+  // Održavanje (samo na zaslonu potrošnog materijala): tipka "Održavanje" → kartica radnika održavanja → upis zahvata (KioskOdrzavanje.jsx) → potvrda.
+  // nacin: "odrzavanjeKartica" → "odrzavanjeUnos" → "odrzavanjeGotovo".
+  const [odrzavanje, setOdrzavanje] = useState(null); // { rfidKod, ime, prezime }
+  const [odrzavanjeSaljem, setOdrzavanjeSaljem] = useState(false);
+  const [odrzavanjeGreska, setOdrzavanjeGreska] = useState("");
+  const [odrzavanjeGotovo, setOdrzavanjeGotovo] = useState(null); // { ime, prezime, stavka, sati, vec }
+  const zahtjevOdrzavanjaRef = useRef(null);
+  const ponistiOdrzavanje = () => { setOdrzavanje(null); setOdrzavanjeGreska(""); setOdrzavanjeGotovo(null); zahtjevOdrzavanjaRef.current = null; };
   const promijeniNacin = (novi, istekMs) => {
     nacinRef.current = novi;
     setNacin(novi);
     if (istekNacinaRef.current) { clearTimeout(istekNacinaRef.current); istekNacinaRef.current = null; }
-    if (novi !== "dolazak") istekNacinaRef.current = setTimeout(() => { nacinRef.current = "dolazak"; setNacin("dolazak"); setPotrosni(null); setPotrosniGreska(""); setPotrosniGotovo(null); zahtjevPotrosnogRef.current = null; }, istekMs);
+    if (novi !== "dolazak") istekNacinaRef.current = setTimeout(() => { nacinRef.current = "dolazak"; setNacin("dolazak"); setPotrosni(null); setPotrosniGreska(""); setPotrosniGotovo(null); zahtjevPotrosnogRef.current = null; ponistiOdrzavanje(); }, istekMs);
   };
   useEffect(() => () => { if (istekNacinaRef.current) clearTimeout(istekNacinaRef.current); }, []);
 
@@ -2822,8 +2832,57 @@ function KioskView({ onPrijava, samoPotrosni = false }) {
       setPotrosniSaljem(false);
     }
   };
+  // Održavanje, korak 1: kartica nakon tipke "Održavanje" — poslužitelj provjerava smije li radnik upisivati održavanje.
+  const kioskPost = async (putanja, tijelo) => {
+    const res = await fetch(`${API_URL}${putanja}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(tijelo) });
+    return { res, data: await res.json().catch(() => ({})) };
+  };
+  const prijavaOdrzavanje = async (kod) => {
+    try {
+      const { res, data } = await kioskPost("/api/kiosk/odrzavanje/prijava", { rfidKod: kod });
+      if (!res.ok) {
+        kratkaPoruka({ tip: "greska", tekst: data.error || "Kartica nije prepoznata", detalj: res.status === 404 ? `Kod: ${kod} — javi se administratoru.` : "" });
+        promijeniNacin("dolazak");
+        return;
+      }
+      ponistiOdrzavanje();
+      setOdrzavanje({ rfidKod: kod, ime: data.ime, prezime: data.prezime });
+      promijeniNacin("odrzavanjeUnos", 120 * 1000);
+    } catch {
+      kratkaPoruka({ tip: "greska", tekst: "Nema veze s poslužiteljem", detalj: "Pokušaj ponovno." });
+      promijeniNacin("dolazak");
+    }
+  };
+  // Korak 2: inventarni broj → naziv i status stavke (greška se prikaže u zaslonu upisa).
+  const traziOdrzavanje = async (inv) => {
+    const { res, data } = await kioskPost("/api/kiosk/odrzavanje/stavka", { rfidKod: odrzavanje?.rfidKod, inv });
+    if (!res.ok) throw new Error(data.error || "Nije pronađeno.");
+    return data.stavka;
+  };
+  // Korak 3: potvrda zahvata; isti zahtjevId dok ne uspije, pa se ponovljeno slanje ne upisuje dvaput.
+  const potvrdiOdrzavanje = async (podaci) => {
+    if (!odrzavanje || odrzavanjeSaljem) return;
+    // isti zahtjev samo za isti sadržaj (ponovno slanje nakon prekida veze); promijenjen stroj ili podaci = novi zahtjev
+    const sadrzaj = JSON.stringify(podaci);
+    if (!zahtjevOdrzavanjaRef.current || zahtjevOdrzavanjaRef.current.sadrzaj !== sadrzaj) zahtjevOdrzavanjaRef.current = { id: `o-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, sadrzaj };
+    setOdrzavanjeSaljem(true);
+    setOdrzavanjeGreska("");
+    try {
+      const { res, data } = await kioskPost("/api/kiosk/odrzavanje/upis", { ...podaci, rfidKod: odrzavanje.rfidKod, zahtjevId: zahtjevOdrzavanjaRef.current.id });
+      if (!res.ok) { setOdrzavanjeGreska(data.error || "Nije zabilježeno — pokušaj ponovno."); return; }
+      zahtjevOdrzavanjaRef.current = null;
+      setOdrzavanje(null);
+      setOdrzavanjeGotovo({ ime: data.ime, prezime: data.prezime, stavka: data.stavka, sati: data.sati, vec: !!data.vecZabiljezeno });
+      promijeniNacin("odrzavanjeGotovo", 5000);
+    } catch {
+      setOdrzavanjeGreska("Nema veze s poslužiteljem — pokušaj ponovno.");
+    } finally {
+      setOdrzavanjeSaljem(false);
+    }
+  };
   const obradiKod = async (kod) => {
     setPoruka(null); // bez međuporuke "Obrađujem…" — ekran ostaje miran do stvarnog rezultata
+    if (nacinRef.current === "odrzavanjeKartica") { await prijavaOdrzavanje(kod); return; }
     // Zaslon samo za potrošni materijal: kartica na početnom zaslonu odmah otvara odabir (nikad evidencija dolaska/odlaska).
     if (nacinRef.current === "potrosniKartica" || (samoPotrosni && nacinRef.current === "dolazak")) { await prijavaPotrosni(kod); return; }
     if (nacinRef.current !== "dolazak") return; // dok radnik bira artikle, tuđe kartice se ne obrađuju (ni kao prijava ni kao odjava)
@@ -2882,7 +2941,11 @@ function KioskView({ onPrijava, samoPotrosni = false }) {
         <KioskPotrosniOdabir ime={potrosni.ime} prezime={potrosni.prezime} artikli={potrosni.artikli} saljem={potrosniSaljem} greska={potrosniGreska}
           onPotvrdi={potvrdiPotrosni} onOdustani={() => { zahtjevPotrosnogRef.current = null; setPotrosni(null); setPotrosniGreska(""); promijeniNacin("dolazak"); }} onAktivnost={() => promijeniNacin("potrosniOdabir", 90 * 1000)} />
       )}
-      {nacin !== "potrosniOdabir" && (
+      {nacin === "odrzavanjeUnos" && odrzavanje && (
+        <KioskOdrzavanje ime={odrzavanje.ime} prezime={odrzavanje.prezime} onTrazi={traziOdrzavanje} saljem={odrzavanjeSaljem} greska={odrzavanjeGreska}
+          onPotvrdi={potvrdiOdrzavanje} onOdustani={() => { ponistiOdrzavanje(); promijeniNacin("dolazak"); }} onAktivnost={() => promijeniNacin("odrzavanjeUnos", 120 * 1000)} />
+      )}
+      {nacin !== "potrosniOdabir" && nacin !== "odrzavanjeUnos" && (
       <div className="card" style={{ width: 840, maxWidth: "100%", padding: 56, background: "var(--surface)", textAlign: "center" }}>
         <div style={{ fontSize: 26, color: "var(--ink-faint)", marginBottom: 10, textTransform: "capitalize" }}>{sat.toLocaleDateString("hr-HR", { weekday: "long", day: "numeric", month: "long" })}</div>
         <div style={{ fontSize: 72, fontWeight: 700, marginBottom: 30 }}>{sat.toLocaleTimeString("hr-HR", { hour: "2-digit", minute: "2-digit" })}</div>
@@ -2892,6 +2955,18 @@ function KioskView({ onPrijava, samoPotrosni = false }) {
             <div style={{ fontSize: 40, fontWeight: 700 }}>Potrošni materijal</div>
             <div style={{ fontSize: 28, color: "var(--ink-soft)", margin: "10px 0 24px" }}>Prisloni karticu čitaču</div>
             <button type="button" className="btn" style={{ fontSize: 24, padding: "14px 40px" }} onClick={() => promijeniNacin("dolazak")}>Odustani</button>
+          </div>
+        ) : nacin === "odrzavanjeKartica" ? (
+          <div style={{ padding: "10px 0" }}>
+            <div style={{ fontSize: 40, fontWeight: 700 }}>Održavanje</div>
+            <div style={{ fontSize: 28, color: "var(--ink-soft)", margin: "10px 0 24px" }}>Prisloni karticu čitaču</div>
+            <button type="button" className="btn" style={{ fontSize: 24, padding: "14px 40px" }} onClick={() => promijeniNacin("dolazak")}>Odustani</button>
+          </div>
+        ) : nacin === "odrzavanjeGotovo" && odrzavanjeGotovo ? (
+          <div style={{ padding: "30px 24px", borderRadius: 6, background: "var(--success-soft)", border: "1px solid var(--success-line)" }}>
+            <div style={{ fontSize: 44, fontWeight: 700, color: "var(--success)" }}>{odrzavanjeGotovo.vec ? "VEĆ ZABILJEŽENO" : "ZABILJEŽENO 🙂"}</div>
+            <div style={{ fontSize: 28, margin: "6px 0 10px" }}>{odrzavanjeGotovo.ime} {odrzavanjeGotovo.prezime}</div>
+            <div style={{ fontSize: 24, color: "var(--ink-soft)" }}>Inv. {odrzavanjeGotovo.stavka?.inv} — {odrzavanjeGotovo.stavka?.naziv} · {String(odrzavanjeGotovo.sati ?? "").replace(".", ",")} h</div>
           </div>
         ) : nacin === "potrosniGotovo" && potrosniGotovo ? (
           <div style={{ padding: "30px 24px", borderRadius: 6, background: "var(--success-soft)", border: "1px solid var(--success-line)" }}>
@@ -2906,6 +2981,9 @@ function KioskView({ onPrijava, samoPotrosni = false }) {
           </div>
         ) : (
           <div style={{ fontSize: 26, color: "var(--ink-soft)" }}>{samoPotrosni ? "Prisloni karticu da uzmeš potrošni materijal" : "Prisloni karticu čitaču"}</div>
+        )}
+        {nacin === "dolazak" && samoPotrosni && (
+          <button type="button" className="btn" style={{ marginTop: 30, fontSize: 26, padding: "16px 48px" }} onClick={() => promijeniNacin("odrzavanjeKartica", 30 * 1000)}>Održavanje strojeva i alata</button>
         )}
         {nacin === "dolazak" && !samoPotrosni && KIOSK_TIPKA_POTROSNI && (
           <button type="button" className="btn btn-primary" style={{ marginTop: 30, fontSize: 30, padding: "20px 60px" }} onClick={() => promijeniNacin("potrosniKartica", 30 * 1000)}>Potrošni materijal</button>
@@ -30335,13 +30413,14 @@ function StrojeviAlatPage({ db, showToast, mojaPozicija }) {
   useEffect(() => { if (dozvKartice.length && !dozvKartice.some((k) => k.key === tab)) setTab(dozvKartice[0].key); }, [dozvKartice, tab]);
   return (
     <div>
-      <PageHeader title="Strojevi i alat" icon={Wrench} subtitle="Inventarni brojevi, nabava, garancija, zaduženje i ispravnost" />
+      <PageHeader title="Strojevi i alat" icon={Wrench} subtitle="Inventarni brojevi, nabava, garancija, zaduženje, ispravnost i održavanje" />
       {dozvKartice.length === 0 && <EmptyState text="Nemate pristup ni jednoj kartici ovog modula." />}
       <div style={{ display: "flex", gap: 20, borderBottom: "1px solid var(--line)", marginBottom: 16 }}>
         {dozvKartice.map((k) => <div key={k.key} className={`nav-tab ${tab === k.key ? "active" : ""}`} onClick={() => setTab(k.key)}>{k.naziv}</div>)}
       </div>
       {tab === "strojevi" && dozvKartice.some((k) => k.key === "strojevi") && <OpremaTab key="stroj" vrsta="stroj" api={potrosniApi} showToast={showToast} zaposlenici={db.zaposlenici} />}
       {tab === "alati" && dozvKartice.some((k) => k.key === "alati") && <OpremaTab key="alat" vrsta="alat" api={potrosniApi} showToast={showToast} zaposlenici={db.zaposlenici} />}
+      {tab === "odrzavanje" && dozvKartice.some((k) => k.key === "odrzavanje") && <OdrzavanjeTab api={potrosniApi} showToast={showToast} zaposlenici={db.zaposlenici} />}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mozeSeZaduziti, usporediInv, filtriraj, poStatusu, stanjeGarancije, prikazDatuma, opisZaduzenja, retciZaExcel, skupine, mjestaIzStavki } from "./strojeviAlat.js";
+import { mozeSeZaduziti, usporediInv, filtriraj, poStatusu, stanjeGarancije, prikazDatuma, opisZaduzenja, retciZaExcel, skupine, mjestaIzStavki, zbrojServisa, filtrirajServise, retciServisaZaExcel, fmtSati } from "./strojeviAlat.js";
 
 const zap = [{ id: "w1", ime: "Ana", prezime: "Anić" }];
 const s = (inv, vrsta, status, podaci) => ({ id: `id-${inv}`, inv, vrsta, status, podaci, verzija: 1 });
@@ -67,4 +67,34 @@ test("izvoz u Excel: strojevi imaju dodatne stupce", () => {
   assert.ok(st[0].includes("Rok pregleda") && !a[0].includes("Rok pregleda") && a[0].includes("Tvornički broj"), "tvornički broj i za alat");
   assert.equal(a[1][a[0].indexOf("Zadužen radnik")], "Ana Anić");
   assert.equal(st[1][st[0].indexOf("Rok pregleda")], "01.03.2027.");
+});
+
+const servisi = [
+  { id: "1", opremaId: "s1", inv: "10", naziv: "Savijačica", opremaVrsta: "stroj", vrsta: "popravak", sati: 1.5, zaposlenikId: "m1", zaposlenik: "Ivo Ivić", datum: "2026-12-20", dijelovi: true, dijeloviOpis: "četkice", izvor: "kiosk" },
+  { id: "2", opremaId: "s1", inv: "10", naziv: "Savijačica", opremaVrsta: "stroj", vrsta: "vanjski", sati: 0, dobavljac: "Servis d.o.o.", trosak: 250, racun: "R-15", datum: "2026-12-21", izvor: "erp", korisnik: "Ana Anić" },
+  { id: "3", opremaId: "a1", inv: "G5", naziv: "Bušilica", opremaVrsta: "alat", vrsta: "odrzavanje", sati: 0.5, zaposlenikId: "m2", zaposlenik: "Pero Perić", datum: "2026-12-22", izvor: "kiosk" },
+  { id: "4", opremaId: "a1", inv: "G5", naziv: "Bušilica", opremaVrsta: "alat", vrsta: "popravak", sati: 8, zaposlenikId: "m2", zaposlenik: "Pero Perić", datum: "2026-12-23", izvor: "kiosk", storno: true },
+];
+test("održavanje: zbroj bez storniranih, po stavci i po radniku", () => {
+  const z = zbrojServisa(servisi);
+  assert.equal(z.broj, 3);
+  assert.equal(z.sati, 2);
+  assert.equal(z.trosak, 250);
+  assert.deepEqual(z.poStavci.map((x) => [x.inv, x.sati, x.trosak, x.broj]), [["10", 1.5, 250, 2], ["G5", 0.5, 0, 1]]);
+  assert.deepEqual(z.poRadniku.map((x) => [x.ime, x.sati, x.broj]), [["Ivo Ivić", 1.5, 1], ["Pero Perić", 0.5, 1]]);
+  assert.equal(fmtSati(1.5), "1,5");
+});
+test("održavanje: filtar po riječima, vrsti zahvata i vrsti stavke", () => {
+  assert.deepEqual(filtrirajServise(servisi, { trazi: "četkice" }).map((s) => s.id), ["1"]);
+  assert.deepEqual(filtrirajServise(servisi, { vrsta: "vanjski" }).map((s) => s.id), ["2"]);
+  assert.deepEqual(filtrirajServise(servisi, { opremaVrsta: "alat", trazi: "pero" }).map((s) => s.id), ["3", "4"]);
+});
+test("održavanje: izvoz u Excel", () => {
+  const r = retciServisaZaExcel(servisi);
+  assert.equal(r.length, 5);
+  assert.deepEqual(r[1].slice(0, 8), ["20.12.2026.", "10", "Savijačica", "Stroj", "Popravak", "Ivo Ivić", 1.5, "četkice"]);
+  assert.equal(r[2][5], "Servis d.o.o.");
+  assert.equal(r[2][10], 250);
+  assert.equal(r[2][12], "ERP (Ana Anić)");
+  assert.equal(r[4][13], "da");
 });
