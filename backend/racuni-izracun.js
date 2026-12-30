@@ -306,8 +306,11 @@ function procitajKnjiguUlaznih(redovi = []) {
     // brojevi kreću ispočetka svake godine: isti broj s datumom računa udaljenim više od 60 dana je drugi račun
     const dr = datumIz(z[7]), post = poKljucu.get(k0);
     const k = post && post.datumRacuna && dr && Math.abs(danaIzmedju(post.datumRacuna, dr)) > 60 ? `${k0}|${dr.slice(0, 4)}` : k0;
-    const r = poKljucu.get(k) || { dobavljac, broj: br, datumRacuna: datumIz(z[7]), dospijece: datumIz(z[0]), rn: String(z[8] ?? "").trim(), iznos: 0, placenoKnjiga: "", napomena: "", redak: i + 1 };
+    const r = poKljucu.get(k) || { dobavljac, broj: br, datumRacuna: datumIz(z[7]), dospijece: datumIz(z[0]), rn: String(z[8] ?? "").trim(), iznos: 0, placenoKnjiga: "", napomena: "", redak: i + 1, dijelovi: [] };
     r.iznos = r2(r.iznos + iznos);
+    // Dijelovi po datumu retka (rate osiguranja, leasinga… su retci istog računa s različitim datumima) — za plan plaćanja (Kto stanje).
+    const dd = datumIz(z[0]), dio = r.dijelovi.find((x) => x.dospijece === dd);
+    if (dio) dio.iznos = r2(dio.iznos + iznos); else r.dijelovi.push({ dospijece: dd, iznos: r2(iznos) });
     const pl = z[9];
     if (pl !== "" && pl != null && !r.placenoKnjiga) r.placenoKnjiga = datumIz(pl) || String(pl).trim();
     if (!r.napomena && String(z[10] ?? "").trim()) r.napomena = String(z[10]).trim();
@@ -364,7 +367,7 @@ function izracunUlaznih({ racuni = [], isplate = [], danas, pocetakIzvoda = "" }
     return {
       dobavljac: r.dobavljac, broj: r.broj, datumRacuna: r.datumRacuna, dospijece: r.dospijece, rn: r.rn, iznos: r.iznos, placeno: r2(placeno), otvoreno,
       placenoKnjiga: r.placenoKnjiga, izIzvoda, isplate: r.isplate, napomena: r.napomena, dospjelo: !!dospjelo, danaKasni: dospjelo ? danaIzmedju(r.dospijece, danas) : 0, razlike,
-      prijeIzvoda: !!(pocetakIzvoda && r.dospijece && r.dospijece < pocetakIzvoda),
+      prijeIzvoda: !!(pocetakIzvoda && r.dospijece && r.dospijece < pocetakIzvoda), dijelovi: r.dijelovi || [],
     };
   }).sort((a, b) => (a.dobavljac || "").localeCompare(b.dobavljac || "", "hr") || (a.dospijece || "").localeCompare(b.dospijece || ""));
   const dob = new Map();
@@ -392,4 +395,29 @@ function izracunUlaznih({ racuni = [], isplate = [], danas, pocetakIzvoda = "" }
   };
 }
 
-module.exports = { datumIz, brojeviIzTeksta, procitajSpecifikaciju, izracunNaplate, procitajKnjiguUlaznih, izracunUlaznih };
+// Plaće u knjizi ulaznih: retci BEZ broja računa ("Plaća HR -11/2026-Skupno", "Porezi i prirezi -11/2026", "DOPRINOSI HR -11/2026",
+// "UKUPNO PLAĆA 11/2026" — zbroj, bez datuma). Po mjesecu obračuna: iznos = redak UKUPNO ako postoji, inače zbroj dijelova; datum = najčešći
+// datum dijelova (dan isplate). Za plan novca (Kto stanje); izracunUlaznih ih ne vidi (nemaju broj).
+const PLACA_KNJIGA = /^(pla[cć]a|porezi i prirezi|doprinos|ukupno pla[cć]a)/i;
+function procitajPlaceKnjige(redovi = []) {
+  const mj = new Map();
+  (redovi || []).forEach((z, i) => {
+    if (!Array.isArray(z) || i < 3) return;
+    const opis = String(z[5] ?? "").trim();
+    if (!PLACA_KNJIGA.test(opis) || String(z[6] ?? "").trim()) return;
+    const iznos = r2(broj(z[3]) - broj(z[2]));
+    const m = opis.match(/(\d{1,2})\s*\/\s*(\d{4})/);
+    if (!iznos || !m) return;
+    const k = `${m[2]}-${m[1].padStart(2, "0")}`;
+    const o = mj.get(k) || { mjesec: k, ukupno: null, dijelovi: 0, datumi: {} };
+    if (/^ukupno/i.test(opis)) o.ukupno = r2((o.ukupno || 0) + iznos);
+    else { o.dijelovi = r2(o.dijelovi + iznos); const d = datumIz(z[0]); if (d) o.datumi[d] = (o.datumi[d] || 0) + 1; }
+    mj.set(k, o);
+  });
+  return [...mj.values()].map((o) => ({
+    mjesec: o.mjesec, iznos: o.ukupno ?? o.dijelovi,
+    datum: Object.entries(o.datumi).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] || "",
+  })).filter((o) => o.iznos > 0).sort((a, b) => a.mjesec.localeCompare(b.mjesec));
+}
+
+module.exports = { datumIz, brojeviIzTeksta, procitajSpecifikaciju, izracunNaplate, procitajKnjiguUlaznih, izracunUlaznih, procitajPlaceKnjige };

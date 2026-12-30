@@ -7,7 +7,7 @@
 //    (pristup tada ne ovisi o poziciji). Podaci i izmjena pristupa traže i otključanu Banku (šifra Banke, token X-Banka-Token, izvodi.js) —
 //    kartice pokazuju stavke bankovnih izvoda (odluka vlasnika 22.12.2026.).
 //    Odluka vlasnika 22.12.2026.: za sada samo on; kasnije knjigovodstvo (naplata, ulazni).
-const { procitajSpecifikaciju, izracunNaplate, procitajKnjiguUlaznih, izracunUlaznih } = require("./racuni-izracun");
+const { procitajSpecifikaciju, izracunNaplate, procitajKnjiguUlaznih, izracunUlaznih, procitajPlaceKnjige } = require("./racuni-izracun");
 
 const ADMIN_POZICIJA = "poz-administrator";
 const VRSTE = ["izlazni", "ulazni"];
@@ -103,9 +103,8 @@ function registrirajRacuneKnjige(app, d) {
   // ---------- Aplikacija ----------
   app.get("/api/racuni/smijem", autentikacija, obradi(async (req, res) => { res.json({ smije: await smije(req.zaposlenikId) }); }));
 
-  app.get("/api/racuni/naplata", autentikacija, obradi(async (req, res) => {
-    await trazPristup(req);
-    trazOtkljucanuBanku(req);
+  // Naplata i ulazni računi kao na karticama — i za Kto stanje (kto-stanje.js), koje samo provjerava pristup.
+  const ucitajNaplatu = async () => {
     const { novi, stari, godina } = await ucitajIzvore("izlazni");
     const odGodine = stari ? godina - 1 : godina;
     const [izlazni, stavke] = await Promise.all([
@@ -122,12 +121,9 @@ function registrirajRacuneKnjige(app, d) {
       spec.racuni.push(...procitajSpecifikaciju(stari.redovi || [], stari.godina).racuni.filter((r) => !kljucevi.has(`${r.broj}|${r.godina}`) && !bezDatuma.has(`${r.broj}|${normIme(r.kupac)}`)));
     }
     const n = izracunNaplate({ izlazni, spec, uplate: stavke.filter((s) => s.iznos > 0), danas: danasZagreb(), pocetakIzvoda: POCETAK_IZVODA_RBA });
-    res.json({ ...n, specifikacija: opisIzvora(novi), prethodnaSpecifikacija: opisIzvora(stari), pocetakIzvoda: POCETAK_IZVODA_RBA, pristup: await podaciPristupa(req) });
-  }));
-
-  app.get("/api/racuni/ulazni", autentikacija, obradi(async (req, res) => {
-    await trazPristup(req);
-    trazOtkljucanuBanku(req);
+    return { ...n, specifikacija: opisIzvora(novi), prethodnaSpecifikacija: opisIzvora(stari), pocetakIzvoda: POCETAK_IZVODA_RBA };
+  };
+  const ucitajUlazne = async () => {
     const { novi, stari, godina } = await ucitajIzvore("ulazni");
     const stavke = await stavkeIzvoda(`${stari ? godina - 1 : godina}-01-01`);
     // Knjiga nove godine + računi prethodne godine (isti dobavljač i broj: vrijedi nova knjiga).
@@ -138,7 +134,24 @@ function registrirajRacuneKnjige(app, d) {
       racuni.push(...procitajKnjiguUlaznih(stari.redovi || []).filter((r) => !kljucevi.has(k(r))));
     }
     const u = izracunUlaznih({ racuni, isplate: stavke.filter((s) => s.iznos < 0 && s.racun === "rba"), danas: danasZagreb(), pocetakIzvoda: POCETAK_IZVODA_RBA });
-    res.json({ ...u, knjiga: opisIzvora(novi), prethodnaKnjiga: opisIzvora(stari), pocetakIzvoda: POCETAK_IZVODA_RBA });
+    // plaće iz knjige (retci bez broja računa) — nova i prethodna godina; isti mjesec obračuna vrijedi iz nove
+    const place = procitajPlaceKnjige(novi?.redovi || []);
+    if (stari) { const mj = new Set(place.map((p) => p.mjesec)); place.unshift(...procitajPlaceKnjige(stari.redovi || []).filter((p) => !mj.has(p.mjesec))); }
+    return { ...u, place, knjiga: opisIzvora(novi), prethodnaKnjiga: opisIzvora(stari), pocetakIzvoda: POCETAK_IZVODA_RBA };
+  };
+
+  app.get("/api/racuni/naplata", autentikacija, obradi(async (req, res) => {
+    await trazPristup(req);
+    trazOtkljucanuBanku(req);
+    res.json({ ...(await ucitajNaplatu()), pristup: await podaciPristupa(req) });
+  }));
+
+  app.get("/api/racuni/ulazni", autentikacija, obradi(async (req, res) => {
+    await trazPristup(req);
+    trazOtkljucanuBanku(req);
+    const u = await ucitajUlazne();
+    delete u.place;
+    res.json(u);
   }));
 
   app.put("/api/racuni/pristup", autentikacija, obradi(async (req, res) => {
@@ -173,7 +186,7 @@ function registrirajRacuneKnjige(app, d) {
     res.json({ stanje: postojeci ? "izmijenjen" : "novi", redaka: redovi.length });
   }));
 
-  return { pripremi };
+  return { pripremi, ucitajNaplatu, ucitajUlazne };
 }
 
 module.exports = { registrirajRacuneKnjige, ocistiRetke };

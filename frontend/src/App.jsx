@@ -14,6 +14,7 @@ import { statistikaIsporuka, statistikaGodine, tezinaOtpremnice as tezinaOtpremn
 import { satiPoRadnicimaIOperacijama, projektiSaSatima } from "./satiPoProjektu";
 import { sazetakRacuna, oznakaStavke, brojDatoteka } from "./bankovniIzvodi";
 import { NaplataRacunaTab, UlazniRacuniKnjigaTab } from "./RacuniKartice";
+import { KtoStanjeTab } from "./KtoStanjeKartica";
 import { OpremaTab, OdrzavanjeTab } from "./StrojeviAlatKartice";
 import { KioskOdrzavanje } from "./KioskOdrzavanje";
 import { provjeriPodjelu, napraviPodjelu, atestIsteSarze } from "./podjelaMaticnog";
@@ -26302,7 +26303,7 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
   }, [modul]);
   const tabovi = [...dozvKartice, ...(vidiRazduzenje ? [{ key: "razduzenje", naziv: "Razduženje materijala" }] : []),
     ...(vidiRacune ? [{ key: "racuninaplata", naziv: "Računi naplata" }, { key: "racuniulazni", naziv: "Računi ulazni" }] : []),
-    ...(vidiBanku ? [{ key: "banka", naziv: "Banka" }] : [])];
+    ...(vidiBanku ? [{ key: "banka", naziv: "Banka" }, { key: "ktostanje", naziv: "Kto stanje" }] : [])];
   const [tab, setTab] = useState(tabovi[0]?.key || "");
   useKarticaIzIzbornika(modul, tab, setTab, tabovi);
   useEffect(() => { if (!tabovi.some((k) => k.key === tab)) setTab(tabovi[0]?.key || ""); }, [tabovi, tab]);
@@ -26364,6 +26365,8 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
       {tab === "fakturirano" && <FakturiranoPoMjesecimaTab db={db} />}
       {tab === "razduzenje" && vidiRazduzenje && <RazduzenjeMaterijalaTab db={db} showToast={showToast} />}
       {tab === "banka" && vidiBanku && <BankaTab showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} />}
+      {/* Kto stanje: isti pristup kao Banka (popis + šifra Banke), odluka vlasnika 30.12.2026. */}
+      {tab === "ktostanje" && vidiBanku && <RacuniSaSifromBanke>{(api) => <KtoStanjeTab api={api} db={db} showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} preuzmiDatoteku={preuzmiDatoteku} />}</RacuniSaSifromBanke>}
       {tab === "racuninaplata" && vidiRacune && <RacuniSaSifromBanke>{(api) => <NaplataRacunaTab api={api} showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} preuzmiDatoteku={preuzmiDatoteku} />}</RacuniSaSifromBanke>}
       {tab === "racuniulazni" && vidiRacune && <RacuniSaSifromBanke>{(api) => <UlazniRacuniKnjigaTab api={api} />}</RacuniSaSifromBanke>}
       {tab === "izvoz" && <FaktureIzvozTab db={db} update={update} showToast={showToast} mozeMijenjati={mozeIzvoz} mojId={mojId} />}

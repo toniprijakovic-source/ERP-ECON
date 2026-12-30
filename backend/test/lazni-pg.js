@@ -59,10 +59,17 @@ const prVrijeme = () => new Date(Date.now() + ++prBrojac).toISOString();
 // Tablica kupaonice_dijelovi (kupaonice-dijelovi.js): gotovost dijelova kupaonica po naljepnici (pod, stranice, krov).
 const kupDijelovi = [];
 // Tablice bankovni_izvodi i bankovni_izvodi_postavke (izvodi.js): izvodi (jedinstvena oznaka) i postavke (pristup, stanje mosta).
-const bankIzvodi = [];
+const bankIzvodi = Array.isArray(store.__bankovniIzvodi) ? store.__bankovniIzvodi : []; // početni izvodi: SEED_FILE __bankovniIzvodi
+delete store.__bankovniIzvodi;
 const bankPostavke = new Map();
 // Tablice knjige_izvori i racuni_postavke (racuni-knjige.js).
-const knjige = new Map();
+const knjige = new Map((Array.isArray(store.__knjige) ? store.__knjige : []).map((k) => [`${k.vrsta}|${k.godina}`, { datoteka: "", izmijenjeno_datoteke: "", sazetak: "", primljeno: new Date().toISOString(), ...k }])); // SEED_FILE __knjige
+delete store.__knjige;
+// Tablice kto_povijest, kto_plan, kto_postavke (kto-stanje.js). Povijest iz SEED_FILE __ktoPovijest ([{ racun, godina, rb, podaci }]).
+const ktoPovijest = Array.isArray(store.__ktoPovijest) ? store.__ktoPovijest : [];
+delete store.__ktoPovijest;
+const ktoPlan = new Map();
+const ktoPostavke = new Map();
 const racPostavke = new Map();
 
 // Tablice oprema i oprema_dogadaji (oprema.js): strojevi i alat. Početne stavke mogu doći iz SEED_FILE pod ključem __oprema (retci kao u tablici).
@@ -459,6 +466,17 @@ async function query(sql, params = []) {
   let m = s.match(/SELECT value FROM app_data WHERE key = '([^']+)'/);
   if (m) return odgovor(store[m[1]] === undefined ? [] : [{ value: klon(store[m[1]]) }]);
   if (/SELECT value FROM app_data WHERE key = \$1/.test(s)) return odgovor(store[params[0]] === undefined ? [] : [{ value: klon(store[params[0]]) }]);
+  // Kto stanje (kto-stanje.js).
+  if (/FROM kto_plan ORDER BY id/.test(s)) return odgovor([...ktoPlan.values()].sort((a, b) => a.id.localeCompare(b.id)).map(klon));
+  if (/SELECT count\(\*\)::int AS n FROM kto_plan/.test(s)) return odgovor([{ n: ktoPlan.size }]);
+  if (/^\s*INSERT INTO kto_plan/.test(s)) { ktoPlan.set(params[0], { id: params[0], racun: params[1], podaci: JSON.parse(params[2]) }); return odgovor([{}]); }
+  if (/^\s*DELETE FROM kto_plan WHERE id = \$1/.test(s)) { ktoPlan.delete(params[0]); return odgovor([]); }
+  if (/INSERT INTO kto_postavke \(kljuc, vrijednost\) VALUES \('korekcije', jsonb_build_object/.test(s)) { const v = { ...(ktoPostavke.get("korekcije") || {}), [params[0]]: JSON.parse(params[1]) }; ktoPostavke.set("korekcije", v); return odgovor([{ vrijednost: klon(v) }]); }
+  if (/UPDATE kto_postavke SET vrijednost = vrijednost - \$1::text WHERE kljuc = 'korekcije'/.test(s)) { if (!ktoPostavke.has("korekcije")) return odgovor([]); const v = { ...ktoPostavke.get("korekcije") }; delete v[params[0]]; ktoPostavke.set("korekcije", v); return odgovor([{ vrijednost: klon(v) }]); }
+  if (/^\s*INSERT INTO kto_postavke/.test(s)) { ktoPostavke.set(params[0], JSON.parse(params[1])); return odgovor([{}]); }
+  if (/FROM kto_postavke WHERE kljuc = \$1/.test(s)) return odgovor(ktoPostavke.has(params[0]) ? [{ vrijednost: klon(ktoPostavke.get(params[0])) }] : []);
+  if (/FROM kto_povijest GROUP BY/.test(s)) { const g = new Map(); ktoPovijest.forEach((p) => { const k = `${p.racun}|${p.godina}`; g.set(k, { racun: p.racun, godina: p.godina, redaka: (g.get(k)?.redaka || 0) + 1 }); }); return odgovor([...g.values()]); }
+  if (/FROM kto_povijest WHERE racun = \$1 AND godina = \$2/.test(s)) return odgovor(ktoPovijest.filter((p) => p.racun === params[0] && Number(p.godina) === Number(params[1])).sort((a, b) => a.rb - b.rb).map((p) => ({ podaci: klon(p.podaci) })));
   // Računi (racuni-knjige.js).
   if (/^\s*INSERT INTO knjige_izvori/.test(s)) { knjige.set(`${params[0]}|${params[1]}`, { vrsta: params[0], godina: params[1], datoteka: params[2], izmijenjeno_datoteke: params[3], sazetak: params[4], redovi: JSON.parse(params[5]), primljeno: new Date().toISOString() }); return odgovor([{}]); }
   if (/SELECT sazetak FROM knjige_izvori/.test(s)) { const k = knjige.get(`${params[0]}|${params[1]}`); return odgovor(k ? [{ sazetak: k.sazetak }] : []); }
