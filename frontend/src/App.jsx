@@ -2435,7 +2435,7 @@ const postaviTemu = (tema) => {
 };
 
 /* ============================== APP ============================== */
-// Moduli po grupama bočne trake (redoslijed grupa: Prodaja → Proizvodnja → Logistika → Skladište → Financije → Ljudski resursi → Zaštita na radu).
+// Moduli po grupama bočne trake (redoslijed grupa: Prodaja → Proizvodnja → Kontrola kvalitete → Strojevi i alat → Logistika → Skladište → Financije → Ljudski resursi → Zaštita na radu).
 // "fakturiranje" je ključ modula Financije (zadržan zbog postojećih pozicija).
 const MODULI_APLIKACIJE = [
   { key: "dashboard", label: "Nadzorna ploča", icon: LayoutDashboard },
@@ -2443,8 +2443,8 @@ const MODULI_APLIKACIJE = [
   { key: "ponude", label: "Ponude", icon: FileText, group: "Prodaja" },
   { key: "projekti", label: "Projekti", icon: Building2, group: "Proizvodnja" },
   { key: "proizvodnja", label: "Proizvodnja", icon: Factory, group: "Proizvodnja" },
-  { key: "kontrola", label: "Kontrola kvalitete", icon: ShieldCheck, group: "Proizvodnja" },
-  { key: "oprema", label: "Strojevi i alat", icon: Wrench, group: "Proizvodnja" },
+  { key: "kontrola", label: "Kontrola kvalitete", icon: ShieldCheck, group: "Kontrola kvalitete" },
+  { key: "oprema", label: "Strojevi i alat", icon: Wrench, group: "Strojevi i alat" },
   { key: "nabava", label: "Nabava", icon: Truck, group: "Logistika" },
   { key: "otpremnice", label: "Otpremnice i CMR", icon: PackageCheck, group: "Logistika" },
   { key: "transporti", label: "Transporti", icon: Container, group: "Logistika" },
