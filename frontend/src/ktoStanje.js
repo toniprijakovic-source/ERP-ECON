@@ -264,6 +264,56 @@ export function slozenPlan({ stavke, korekcije = {}, stanje, danas, doDatuma, uk
   return { redovi: out, pocetno: s0, kraj: saldo, najnize, dospjelo: dosp, iskljuceno, staro, mjeseci: [...mjeseci.values()].map((m) => ({ ...m, najnize: m.najnize === Infinity ? m.kraj : m.najnize })) };
 }
 
+// Zadana uključenja kartice Kto stanje (i pločica Novca na kartici Start).
+export const ZADANO_UKLJUCI = { plan: true, projekcija: true, interni: false, staro: false, odobrenja: true };
+
+// Cijeli izračun jednog računa za Kto stanje: stvarni promet + plan do doDatuma. podaci = odgovor /api/kto/stanje;
+// projekcija = projekcijaPrihoda(...) (samo RBA). Vraća { stvarno, plan, iskljucene } ili null.
+export function izracunKto({ podaci, racun, projekcija, ukljuci = ZADANO_UKLJUCI, danas, doDatuma }) {
+  const racunStanje = podaci?.racuni?.find((r) => r.kljuc === racun);
+  if (!podaci || !racunStanje) return null;
+  const stvarno = stvarniPromet(racunStanje);
+  const nakon = racunStanje.zadnji?.datum || "";
+  const otvoreno = (podaci.otvoreno || []).filter((s) => s.racun === racun && (ukljuci.interni || !s.interni) && (ukljuci.odobrenja || !s.odobrenje));
+  // plaće iz knjige ulaznih isplaćuju se s RBA — samo tamo zamjenjuju planiranu plaću istog mjeseca
+  const mjeseciPlacaKnjige = new Set();
+  if (racun === "rba") {
+    (podaci.otvoreno || []).filter((s) => s.vrsta === "placa" && s.racun === "rba").forEach((s) => mjeseciPlacaKnjige.add(s.datum.slice(0, 7)));
+    (podaci.place || []).forEach((p) => { if (p.datum) mjeseciPlacaKnjige.add(p.datum.slice(0, 7)); });
+  }
+  const plan = ukljuci.plan ? razvijPlan(podaci.plan, { racun, nakon, doDatuma, mjeseciPlacaKnjige }) : [];
+  const proj = ukljuci.projekcija && racun === "rba" ? (projekcija?.redovi || []).filter((r) => ukljuci.interni || !r.interni) : [];
+  const sveStavke = [...otvoreno, ...plan, ...proj];
+  const p = slozenPlan({ stavke: sveStavke, korekcije: podaci.korekcije || {}, stanje: stvarno.stanje, danas, doDatuma, ukljuciStaro: ukljuci.staro });
+  const iskljucene = sveStavke.filter((s) => podaci.korekcije?.[s.kljuc]?.status === "iskljuceno");
+  return { stvarno, plan: p, iskljucene };
+}
+
+// Sažetak Novca za karticu Start: po računu stanje (zadnji izvod) i najniže stanje u idućih "dana" dana; kupci i dobavljači iz
+// otvorenih računa (s PDV-om, kao Kto stanje: bez internih, starih i isključenih; sporno se ne broji).
+export function sazetakNovca({ podaci, projekcija, danas, dana = 90 }) {
+  if (!podaci) return null;
+  const doDatuma = dodajDane(danas, dana);
+  const racuni = (podaci.racuni || []).map((r) => {
+    const iz = izracunKto({ podaci, racun: r.kljuc, projekcija, danas, doDatuma });
+    return { kljuc: r.kljuc, naziv: r.naziv, stanje: iz?.stvarno.stanje ?? 0, datumIzvoda: r.zadnji?.datum || "", najnize: iz?.plan.najnize || { saldo: 0, datum: danas }, uskladjeno: r.zadnji?.uskladjeno !== false };
+  });
+  const k = podaci.korekcije || {};
+  const vrijedi = (s) => !s.interni && !s.staro && k[s.kljuc]?.status !== "iskljuceno" && k[s.kljuc]?.status !== "sporno";
+  const datumOf = (s) => k[s.kljuc]?.datum || s.datum || "";
+  const kupci = (podaci.otvoreno || []).filter((s) => s.vrsta === "izlazni" && s.iznos > 0 && vrijedi(s) && datumOf(s) < danas);
+  const granicaStaro = dodajDane(danas, -60);
+  const dob = (podaci.otvoreno || []).filter((s) => s.vrsta === "ulazni" && vrijedi(s) && !(!k[s.kljuc]?.datum && s.datum && s.datum < granicaStaro));
+  const tjedan = dodajDane(danas, 7);
+  const zbroj = (l) => r2(l.reduce((a, s) => a + Math.abs(s.iznos), 0));
+  return {
+    racuni, ukupno: r2(racuni.reduce((a, r) => a + r.stanje, 0)),
+    // isto kao kartica Kupci – potraživanja (poslužitelj, neto po kupcu); bez toga (stariji odgovor) iz otvorenih računa
+    kupciDospjelo: podaci.kupciDospjelo ? r2(podaci.kupciDospjelo.iznos) : zbroj(kupci), kupacaDospjelo: podaci.kupciDospjelo ? podaci.kupciDospjelo.kupaca : new Set(kupci.map((s) => s.opis)).size,
+    dobavljaciDospjelo: zbroj(dob.filter((s) => datumOf(s) < danas)), dobavljaciTjedan: zbroj(dob.filter((s) => datumOf(s) >= danas && datumOf(s) < tjedan)),
+  };
+}
+
 // ---------- Izvoz u Excel (isti stupci i boje kao "ECON_Kto stanje") ----------
 const ROZA = "F797E9", CRVENA = "FF0000", ZELENA = "00A050", SVIJETLOPLAVA = "BDD7EE", PLAVA = "00B0F0";
 export function redoviZaExcel({ naziv, iban, stvarno, plan, bezDatuma = [], godina }) {

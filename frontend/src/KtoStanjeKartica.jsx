@@ -3,7 +3,7 @@
 // projekcija prihoda iz planiranih isporuka). RBA i Deutsche Bank odvojeno; prijašnje godine iz Excela (uvoz) ili izvoda.
 // Vidi samo popis pristupa kartice Banka, uz šifru Banke (omotač RacuniSaSifromBanke u App.jsx).
 import React, { useEffect, useMemo, useState } from "react";
-import { KTO_POCETAK, razvijPlan, projekcijaPrihoda, stvarniPromet, slozenPlan, redoviZaExcel, dodajMjesece, NAZIV_PONAVLJANJA, NAZIV_KATEGORIJE } from "./ktoStanje.js";
+import { KTO_POCETAK, projekcijaPrihoda, izracunKto, ZADANO_UKLJUCI, redoviZaExcel, dodajMjesece, NAZIV_PONAVLJANJA, NAZIV_KATEGORIJE } from "./ktoStanje.js";
 import { napraviXlsx } from "./xlsxStil.js";
 
 const novac = (n, valuta = "EUR") => new Intl.NumberFormat("hr-HR", { style: "currency", currency: valuta, maximumFractionDigits: 2 }).format(Number(n) || 0);
@@ -122,7 +122,7 @@ export function KtoStanjeTab({ api, db, showToast, mozeMijenjati, preuzmiDatotek
   const [godina, setGodina] = useState("tekuce");
   const [povijest, setPovijest] = useState(null);
   const [mjeseci, setMjeseci] = useState(12);
-  const [ukljuci, setUkljuci] = useState({ plan: true, projekcija: true, interni: false, staro: false, odobrenja: true });
+  const [ukljuci, setUkljuci] = useState(ZADANO_UKLJUCI);
   const [ponovo, setPonovo] = useState(0); // ponovno učitavanje povijesti nakon greške
   const [sviStvarni, setSviStvarni] = useState(false);
   const [forma, setForma] = useState(null);
@@ -149,24 +149,7 @@ export function KtoStanjeTab({ api, db, showToast, mozeMijenjati, preuzmiDatotek
   }) : { redovi: [], bezDatuma: [], projekti: [] }), [db?.projekti, db?.narudzbe, db?.otpremnice, db?.kupci, db?.podlogeZaFakturu, danas]);
 
   const racunStanje = podaci?.racuni?.find((r) => r.kljuc === racun) || null;
-  const izracun = useMemo(() => {
-    if (!podaci || !racunStanje) return null;
-    const stvarno = stvarniPromet(racunStanje);
-    const nakon = racunStanje.zadnji?.datum || "";
-    const otvoreno = (podaci.otvoreno || []).filter((s) => s.racun === racun && (ukljuci.interni || !s.interni) && (ukljuci.odobrenja || !s.odobrenje));
-    // plaće iz knjige ulaznih isplaćuju se s RBA — samo tamo zamjenjuju planiranu plaću istog mjeseca
-    const mjeseciPlacaKnjige = new Set();
-    if (racun === "rba") {
-      (podaci.otvoreno || []).filter((s) => s.vrsta === "placa" && s.racun === "rba").forEach((s) => mjeseciPlacaKnjige.add(s.datum.slice(0, 7)));
-      (podaci.place || []).forEach((p) => { if (p.datum) mjeseciPlacaKnjige.add(p.datum.slice(0, 7)); });
-    }
-    const plan = ukljuci.plan ? razvijPlan(podaci.plan, { racun, nakon, doDatuma, mjeseciPlacaKnjige }) : [];
-    const proj = ukljuci.projekcija && racun === "rba" ? projekcija.redovi.filter((r) => ukljuci.interni || !r.interni) : [];
-    const sveStavke = [...otvoreno, ...plan, ...proj];
-    const p = slozenPlan({ stavke: sveStavke, korekcije: podaci.korekcije || {}, stanje: stvarno.stanje, danas, doDatuma, ukljuciStaro: ukljuci.staro });
-    const iskljucene = sveStavke.filter((s) => podaci.korekcije?.[s.kljuc]?.status === "iskljuceno");
-    return { stvarno, plan: p, iskljucene };
-  }, [podaci, racunStanje, racun, ukljuci, doDatuma, danas, projekcija]);
+  const izracun = useMemo(() => izracunKto({ podaci, racun, projekcija, ukljuci, danas, doDatuma }), [podaci, racun, ukljuci, doDatuma, danas, projekcija]);
 
   const spremiPlan = async (st) => {
     try { await api("PUT", "/api/kto/plan", st); showToast("Stavka plana spremljena."); setForma(null); ucitaj(); } catch (e) { showToast(e.message); }

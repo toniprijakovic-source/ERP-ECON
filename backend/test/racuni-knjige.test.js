@@ -213,17 +213,20 @@ const SAZ = "a".repeat(64);
   r = await h("GET", "/api/racuni/naplata", undefined, { ...ADM, "X-Banka-Token": "krivi" });
   provjeri("krivi token Banke → 423", r.s === 423, r.s);
   r = await h("GET", "/api/racuni/naplata", undefined, ADMB);
-  provjeri("administrator: naplata, specifikacija opisana, popis pristupa zaključan na njega", r.s === 200 && r.j?.specifikacija?.datoteka === "Fakture_Specifikacija_2026.xls" && r.j?.pristup?.osobe?.map((o) => o.id).join() === "adm" && r.j?.kontrola?.stanjeSpecifikacije === 5700, JSON.stringify({ s: r.s, sp: r.j?.specifikacija, pr: r.j?.pristup }));
+  provjeri("administrator: naplata, specifikacija opisana, pristup = popis Banke (Novac)", r.s === 200 && r.j?.specifikacija?.datoteka === "Fakture_Specifikacija_2026.xls" && r.j?.pristupNovca === true && !r.j?.pristup && r.j?.kontrola?.stanjeSpecifikacije === 5700, JSON.stringify({ s: r.s, sp: r.j?.specifikacija, pr: r.j?.pristup }));
   r = await h("GET", "/api/racuni/ulazni", undefined, ADMB);
   provjeri("administrator: ulazni (4 računa)", r.s === 200 && r.j?.racuni?.length === 4, JSON.stringify(r.j?.ukupno));
-  r = await h("PUT", "/api/racuni/pristup", { ids: ["adm", "ver"] }, ADM);
-  provjeri("izmjena pristupa bez šifre Banke → 423", r.s === 423, r.s);
   r = await h("PUT", "/api/racuni/pristup", { ids: ["adm", "ver"] }, ADMB);
-  provjeri("administrator dodaje knjigovođu", r.s === 200, JSON.stringify(r.j));
+  provjeri("stari popis Računa se više ne mijenja → 410", r.s === 410, r.s);
+  r = await h("GET", "/api/izvodi", undefined, ADMB); // prvo otvaranje Banke upiše administratora na popis
+  r = await h("PUT", "/api/izvodi/pristup", { ids: ["adm", "ver"] }, ADMB);
+  provjeri("administrator dodaje knjigovođu na popis Banke (vrijedi za sav Novac)", r.s === 200, JSON.stringify(r.j));
+  r = await h("GET", "/api/racuni/smijem", undefined, VER);
+  provjeri("knjigovođa na popisu Banke → smije i Račune", r.j?.smije === true, JSON.stringify(r.j));
   r = await h("GET", "/api/racuni/naplata", undefined, VER);
   provjeri("knjigovođa na popisu, ali bez šifre Banke → 423", r.s === 423, r.s);
-  r = await h("PUT", "/api/racuni/pristup", { ids: ["ver"] }, ADMB);
-  provjeri("sebe ne možete maknuti → 400", r.s === 400, r.s);
+  r = await h("PUT", "/api/izvodi/pristup", { ids: ["ver"] }, ADMB);
+  provjeri("sebe ne možete maknuti s popisa Banke → 400", r.s === 400, r.s);
 
   console.log(`\n${ok} prošlo, ${lose} palo`);
   if (lose) console.log(dnevnik.join("").slice(-3000));

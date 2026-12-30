@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { razvijPlan, projekcijaPrihoda, stvarniPromet, slozenPlan, dodajMjesece, redoviZaExcel } from "./ktoStanje.js";
+import { razvijPlan, projekcijaPrihoda, stvarniPromet, slozenPlan, dodajMjesece, redoviZaExcel, sazetakNovca, izracunKto } from "./ktoStanje.js";
 import { napraviXlsx } from "./xlsxStil.js";
 
 // Izmišljeni podaci.
@@ -132,4 +132,29 @@ test("izvoz u Excel: datoteka se čita, boje i formati", () => {
   assert.equal(ws.C10.v, 200);
   assert.equal(ws.F11.v, 1100);
   assert.equal(ws.F13.v, 1400);
+});
+
+test("sažetak novca za Start: stanje, najniže u 90 dana, kupci dospjelo, dobavljači ovaj tjedan", () => {
+  const podaci = {
+    racuni: [{ kljuc: "rba", naziv: "RBA", donos: { datum: "2027-01-01", iznos: 1000 }, stavke: [{ datum: "2027-01-05", iznos: -100 }], zadnji: { datum: "2027-01-05", uskladjeno: true } },
+      { kljuc: "db", naziv: "Deutsche Bank", donos: { datum: "2027-01-01", iznos: 500 }, stavke: [], zadnji: { datum: "2027-01-02" } }],
+    otvoreno: [
+      { kljuc: "iz|1", vrsta: "izlazni", racun: "rba", datum: "2027-01-03", iznos: 300, opis: "Kupac A" },
+      { kljuc: "iz|2", vrsta: "izlazni", racun: "rba", datum: "2027-01-04", iznos: 200, opis: "Econ d.o.o.", interni: true },
+      { kljuc: "ul|1", vrsta: "ulazni", racun: "rba", datum: "2027-01-14", iznos: -700, opis: "Dob" },
+      { kljuc: "ul|2", vrsta: "ulazni", racun: "rba", datum: "2027-01-08", iznos: -50, opis: "Dob" },
+      { kljuc: "ul|3", vrsta: "ulazni", racun: "rba", datum: "2026-09-01", iznos: -999, opis: "Stari" },
+    ],
+    plan: [], korekcije: {}, place: [],
+  };
+  const s = sazetakNovca({ podaci, projekcija: { redovi: [] }, danas, dana: 90 });
+  assert.equal(s.ukupno, 1400);
+  assert.equal(s.kupciDospjelo, 300);
+  assert.equal(s.kupacaDospjelo, 1);
+  assert.equal(s.dobavljaciTjedan, 700);
+  assert.equal(s.dobavljaciDospjelo, 50);
+  const rba = s.racuni.find((r) => r.kljuc === "rba");
+  // 900 + 300 (kupac danas) − 50 (dospjelo danas) = 1150; 14.1. − 700 = 450
+  assert.deepEqual(rba.najnize, { saldo: 450, datum: "2027-01-14" });
+  assert.equal(izracunKto({ podaci, racun: "xx", danas, doDatuma: "2027-04-10" }), null);
 });

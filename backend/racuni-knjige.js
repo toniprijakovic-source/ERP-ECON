@@ -7,6 +7,8 @@
 //    (pristup tada ne ovisi o poziciji). Podaci i izmjena pristupa traže i otključanu Banku (šifra Banke, token X-Banka-Token, izvodi.js) —
 //    kartice pokazuju stavke bankovnih izvoda (odluka vlasnika 22.12.2026.).
 //    Odluka vlasnika 22.12.2026.: za sada samo on; kasnije knjigovodstvo (naplata, ulazni).
+//  • Od 30.12.2026. (Financije → Novac, jedan popis): pristup = popis pristupa kartice Banka (izvodi.js smije, d.smijeNovac). Popis u
+//    racuni_postavke "pristup" se više ne koristi ni ne mijenja (PUT /api/racuni/pristup → 410).
 const { procitajSpecifikaciju, izracunNaplate, procitajKnjiguUlaznih, izracunUlaznih, procitajPlaceKnjige } = require("./racuni-izracun");
 
 const ADMIN_POZICIJA = "poz-administrator";
@@ -39,7 +41,7 @@ const SQL = {
 };
 
 function registrirajRacuneKnjige(app, d) {
-  const { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, mostAutentikacija } = d;
+  const { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, mostAutentikacija, smijeNovac } = d;
   // bez funkcije za šifru Banke (npr. stari poziv) kartice se ne otvaraju — sigurnija strana
   const trazOtkljucanuBanku = d.trazOtkljucanuBanku || (() => { throw Object.assign(greska(423, "Banka je zaključana — upišite šifru."), { zakljucano: true }); });
 
@@ -69,13 +71,14 @@ function registrirajRacuneKnjige(app, d) {
     return { ids: Array.isArray(v?.ids) ? v.ids.filter((x) => ID_OBLIK.test(String(x))) : [], tko: v?.tko || "", vrijeme: v?.vrijeme || "" };
   };
   const smije = async (id) => {
+    if (smijeNovac) return smijeNovac(id);
     const p = await citajPristup();
     if (p.ids.length) return p.ids.includes(id);
     return (await ucitajPozicijuZaposlenika(id))?.id === ADMIN_POZICIJA;
   };
   const trazPristup = async (req) => {
-    if (!(await smije(req.zaposlenikId))) throw greska(403, "Računi (naplata i ulazni) nisu vam dostupni.");
-    if (!(await citajPristup()).ids.length) {
+    if (!(await smije(req.zaposlenikId))) throw greska(403, "Kartice Novca (kupci i dobavljači) nisu vam dostupne.");
+    if (!smijeNovac && !(await citajPristup()).ids.length) {
       const zap = (await ucitajKljuc("zaposlenici")) || [];
       const v = { ids: [req.zaposlenikId], tko: `${imeZaposlenika(zap.find((z) => z.id === req.zaposlenikId))} (automatski, prvo otvaranje)`, vrijeme: new Date().toISOString() };
       await pool.query(SQL.spremiPostavku, ["pristup", JSON.stringify(v)]);
@@ -143,7 +146,7 @@ function registrirajRacuneKnjige(app, d) {
   app.get("/api/racuni/naplata", autentikacija, obradi(async (req, res) => {
     await trazPristup(req);
     trazOtkljucanuBanku(req);
-    res.json({ ...(await ucitajNaplatu()), pristup: await podaciPristupa(req) });
+    res.json({ ...(await ucitajNaplatu()), ...(smijeNovac ? { pristupNovca: true } : { pristup: await podaciPristupa(req) }) });
   }));
 
   app.get("/api/racuni/ulazni", autentikacija, obradi(async (req, res) => {
@@ -155,6 +158,7 @@ function registrirajRacuneKnjige(app, d) {
   }));
 
   app.put("/api/racuni/pristup", autentikacija, obradi(async (req, res) => {
+    if (smijeNovac) throw greska(410, "Pristup Novcu uređuje se na kartici Banka – izvodi (jedan popis za sve kartice Novca).");
     await trazPristup(req);
     trazOtkljucanuBanku(req);
     if ((await ucitajPozicijuZaposlenika(req.zaposlenikId))?.samoPregled === true) throw greska(403, "Vaša pozicija ima samo pregled — izmjene nisu moguće.");

@@ -85,6 +85,8 @@ function registrirajKtoStanje(app, d) {
       danas, pocetak: K.KTO_POCETAK, racuni,
       otvoreno: [...K.planIzlaznih(naplata), ...K.planUlaznih(ulazni), ...K.planPlaca(ulazni.place, zadnjiRba)],
       place: ulazni.place,
+      // kupci dospjelo kao na kartici Kupci – potraživanja (neto po kupcu: preplate i odobrenja prebijena), bez podružnice Econ DE
+      kupciDospjelo: { iznos: naplata.ukupno?.dospjeloNeto ?? 0, kupaca: (naplata.kupci || []).filter((k) => !k.interni && k.dospjeloNeto > 0.99).length },
       plan, korekcije,
       prijedlozi: K.prijedlozi({ stavkePoRacunu, place: ulazni.place, ulazni, plan, danas }),
       povijest: pov.map((p) => ({ racun: p.racun, godina: Number(p.godina), redaka: Number(p.redaka) })),
