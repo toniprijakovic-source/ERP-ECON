@@ -31,8 +31,10 @@ const r = RZ.ocistiRedove([{ kljuc: "170-900", naziv: "T", A: 1.006, udio: 2, F:
 provjeri("redovi: samo poznata polja, udio i F ograničeni", r.length === 1 && r[0].udio === 1 && r[0].F === 0 && r[0].Fp === null && !("zlo" in r[0]) && r[0].A === 1.01, JSON.stringify(r));
 
 const seed = {
-  zaposlenici: [zap("dir", "Direktor", "poz-direktor"), zap("adm", "Admin", "poz-administrator"), zap("w1", "Nabava", "poz-nab")],
-  pozicijeZaposlenika: [{ id: "poz-direktor", naziv: "Direktor", moduli: ["fakturiranje"] }, { id: "poz-administrator", naziv: "Glavni administrator", moduli: ["dashboard"] }, { id: "poz-nab", naziv: "Nabava", moduli: ["fakturiranje", "nabava"] }],
+  zaposlenici: [zap("dir", "Direktor", "poz-direktor"), zap("adm", "Admin", "poz-administrator"), zap("w1", "Nabava", "poz-nab"), zap("k1", "Racunovodstvo", "poz-knj"), zap("k2", "Pregled", "poz-knj2")],
+  pozicijeZaposlenika: [{ id: "poz-direktor", naziv: "Direktor", moduli: ["fakturiranje"] }, { id: "poz-administrator", naziv: "Glavni administrator", moduli: ["dashboard"] }, { id: "poz-nab", naziv: "Nabava", moduli: ["fakturiranje", "nabava"] },
+    { id: "poz-knj", naziv: "Računovodstvo", moduli: ["fakturiranje"], karticeDozvole: { fakturiranje: { razduzenje: { pristup: true } } } },
+    { id: "poz-knj2", naziv: "Pregled", moduli: ["fakturiranje"], karticeDozvole: { fakturiranje: { razduzenje: { pristup: true, izmjene: false } } } }],
   projekti,
 };
 const mapa = fs.mkdtempSync(path.join(os.tmpdir(), "erp-test-rz-"));
@@ -56,11 +58,16 @@ const sazetak = (s) => require("crypto").createHash("sha256").update(s).digest("
   await new Promise((res) => setTimeout(res, 1500));
   const prijava = async (id, ip) => { const x = await h("POST", "/api/auth/login", { zaposlenikId: id, lozinka: "Test-lozinka-1!" }, { "CF-Connecting-IP": ip }); return { Authorization: `Bearer ${x.j?.token}` }; };
   const DIR = await prijava("dir", "198.51.100.181"), ADM = await prijava("adm", "198.51.100.182"), W1 = await prijava("w1", "198.51.100.183");
+  const K1 = await prijava("k1", "198.51.100.184"), K2 = await prijava("k2", "198.51.100.185");
   await h("POST", "/api/most/izlazni-racuni", { izvorKljuc: "2026/IFB/000500", sazetak: sazetak("x"), racun: { broj: "500/1/15", datum: "2026-12-10", iznosi: { neto: 400 }, napomene: ["RN 170-900"] } }, { "X-Most-Token": MOST_TOKEN });
 
   console.log("\n— Pristup");
   let x = await h("GET", "/api/razduzenje", undefined, W1);
   provjeri("nabava (i s modulom Financije) → 403", x.s === 403, x.s);
+  x = await h("GET", "/api/razduzenje", undefined, K1);
+  provjeri("računovodstvo s uključenom karticom Razduženje → 200", x.s === 200, x.s);
+  x = await h("PUT", "/api/razduzenje/pocetno", {}, K2);
+  provjeri("kartica uključena bez izmjena → izmjena 403", x.s === 403, x.s);
   x = await h("GET", "/api/razduzenje");
   provjeri("bez prijave → 401", x.s === 401, x.s);
   x = await h("GET", "/api/razduzenje", undefined, DIR);

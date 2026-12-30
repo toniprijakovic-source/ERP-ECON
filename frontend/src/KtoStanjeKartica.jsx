@@ -278,10 +278,10 @@ export function KtoStanjeTab({ api, db, showToast, mozeMijenjati, preuzmiDatotek
         })()
       ) : (<>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 10, marginBottom: 12 }}>
-          <Kartica naslov={`Stanje ${naziv}`} vrijednost={novac(izracun.stvarno.stanje)} pod={zadnji ? `zadnji izvod ${dat(zadnji.datum)}${zadnji.broj ? ` (br. ${zadnji.broj})` : ""}${zadnji.uskladjeno === false ? " — izvod se ne slaže!" : ""}${racunStanje?.donos?.izracunato ? " · donos izračunat (izvod bez početnog stanja)" : ""}` : "nema izvoda"} boja={izracun.stvarno.stanje < 0 ? CRVENA : undefined} />
+          <Kartica naslov={`Stanje ${naziv} (na računu)`} vrijednost={novac(izracun.stvarno.stanje)} pod={zadnji ? `zadnji izvod ${dat(zadnji.datum)}${zadnji.broj ? ` (br. ${zadnji.broj})` : ""}${zadnji.uskladjeno === false ? " — izvod se ne slaže!" : ""}${racunStanje?.donos?.izracunato ? " · donos izračunat (izvod bez početnog stanja)" : ""}` : "nema izvoda"} boja={izracun.stvarno.stanje < 0 ? CRVENA : undefined} />
           <Kartica naslov={`Stanje ${dat(doDatuma)} (plan)`} vrijednost={novac0(plan.kraj)} boja={plan.kraj < 0 ? CRVENA : undefined} pod={`za ${mjeseci} mj.${racun === "rba" && ukljuci.projekcija ? ", s projekcijom" : ""}`} />
           <Kartica naslov="Najniže stanje u planu" vrijednost={novac0(plan.najnize.saldo)} boja={plan.najnize.saldo < 0 ? CRVENA : undefined} pod={dat(plan.najnize.datum)} />
-          <Kartica naslov="Dospjelo, neplaćeno" vrijednost={novac0(plan.dospjelo.priljevi + plan.dospjelo.odljevi)} pod={`kupci ${novac0(plan.dospjelo.priljevi)} · dobavljači ${novac0(plan.dospjelo.odljevi)} — u stanju danas`} />
+          <Kartica naslov="Dospjelo, neplaćeno (s PDV-om)" vrijednost={novac0(plan.dospjelo.priljevi + plan.dospjelo.odljevi)} pod={`kupci ${novac0(plan.dospjelo.priljevi)} · dobavljači ${novac0(plan.dospjelo.odljevi)} — u stanju danas`} />
         </div>
         {racun === "rba" && podaci.izvori && <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 8 }}>
           Specifikacija faktura: {podaci.izvori.specifikacija?.primljeno ? new Date(podaci.izvori.specifikacija.primljeno).toLocaleString("hr-HR") : "—"} · knjiga ulaznih: {podaci.izvori.knjiga?.primljeno ? new Date(podaci.izvori.knjiga.primljeno).toLocaleString("hr-HR") : "—"}
@@ -309,7 +309,7 @@ export function KtoStanjeTab({ api, db, showToast, mozeMijenjati, preuzmiDatotek
           </table>
         </div>
         <div style={{ fontSize: 11.5, color: "var(--ink-faint)", margin: "6px 2px 14px" }}>
-          Boje kao u Excelu: <span style={{ color: ROZA }}>ružičasto</span> = očekivana uplata po izdanom računu, crno = plaćanje, <span style={{ color: CRVENA }}>crveno</span> = sporno (ne ulazi u stanje), <span style={{ color: ZELENA, fontStyle: "italic" }}>zeleno</span> = projekcija prihoda iz planiranih isporuka. Dospjelo, a neplaćeno ulazi u stanje danas. ✎ = očekivani datum / sporno / isključi.
+          Iznosi su stvarni novac (s PDV-om; projekcija prihoda za strane kupce bez PDV-a). Boje kao u Excelu: <span style={{ color: ROZA }}>ružičasto</span> = očekivana uplata po izdanom računu, crno = plaćanje, <span style={{ color: CRVENA }}>crveno</span> = sporno (ne ulazi u stanje), <span style={{ color: ZELENA, fontStyle: "italic" }}>zeleno</span> = projekcija prihoda iz planiranih isporuka. Dospjelo, a neplaćeno ulazi u stanje danas. ✎ = očekivani datum / sporno / isključi.
         </div>
 
         <div className="card" style={{ padding: 12, marginBottom: 12 }}>

@@ -34,7 +34,7 @@ function Pristup({ pristup, api, showToast, onSpremljeno, mozeMijenjati }) {
   return (
     <div className="card" style={{ padding: 12, marginTop: 14 }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center", fontSize: 12.5 }}>
-        <span><strong>Kartice Računi naplata i Računi ulazni vide: </strong>{pristup.osobe.map((o) => o.ime).join(", ") || "glavni administrator"}</span>
+        <span><strong>Kartice Kupci – potraživanja i Dobavljači – obveze vide: </strong>{pristup.osobe.map((o) => o.ime).join(", ") || "glavni administrator"}</span>
         {mozeMijenjati && !odabrani && <button className="btn btn-sm btn-ghost" onClick={() => { const m = new Set(pristup.kandidati.map((k) => k.id)); setOdabrani(new Set([pristup.ja, ...pristup.osobe.map((o) => o.id)].filter((id) => m.has(id) || id === pristup.ja))); }}>Uredi pristup</button>}
       </div>
       {odabrani && (
@@ -101,8 +101,8 @@ export function NaplataRacunaTab({ api, showToast, mozeMijenjati, preuzmiDatotek
       {zastarjelo}
       {!p.specifikacija && <div style={{ padding: "8px 10px", marginBottom: 10, border: "1px solid var(--rust)", color: "var(--rust)", fontSize: 12.5, borderRadius: 6 }}><strong>Specifikacija faktura još nije stigla.</strong> Brojke ispod računaju se samo iz računa u ERP-u i izvoda (od {dat(p.pocetakIzvoda)}) — računi plaćeni prije toga izgledaju otvoreni. Ne oslanjajte se na njih dok most ne pošalje specifikaciju.</div>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginBottom: 10 }}>
-        <Kartica naslov="Kupci duguju (neto)" vrijednost={eur0(p.ukupno.neto)} pod={`otvoreno ${eur0(p.ukupno.otvoreno)} − preplate ${eur0(-p.ukupno.preplaceno)}${Math.abs(p.ukupno.odobrenja || 0) > 0.99 ? ` − odobrenja ${eur0(-p.ukupno.odobrenja)}` : ""}`} />
-        <Kartica naslov="Dospjelo, nije plaćeno" vrijednost={eur0(p.ukupno.dospjeloNeto)} boja="var(--rust)" pod="preplate prebijene po kupcu" />
+        <Kartica naslov="Kupci duguju (s PDV-om, umanjeno za preplate)" vrijednost={eur0(p.ukupno.neto)} pod={`otvoreno ${eur0(p.ukupno.otvoreno)} − preplate ${eur0(-p.ukupno.preplaceno)}${Math.abs(p.ukupno.odobrenja || 0) > 0.99 ? ` − odobrenja ${eur0(-p.ukupno.odobrenja)}` : ""}`} />
+        <Kartica naslov="Dospjelo, nije plaćeno (s PDV-om)" vrijednost={eur0(p.ukupno.dospjeloNeto)} boja="var(--rust)" pod="preplate prebijene po kupcu" />
         <Kartica naslov="Za provjeru" vrijednost={zaProvjeru.length} pod="razlike izvod ↔ specifikacija" />
         <Kartica naslov="Uplate bez računa" vrijednost={p.nespojeneUplate.length} pod="ERP ih nije spojio" />
       </div>
@@ -119,7 +119,7 @@ export function NaplataRacunaTab({ api, showToast, mozeMijenjati, preuzmiDatotek
       </div>
       <div className="card" style={{ padding: 10, overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse" }}>
-          <thead><tr><th style={th}>Kupac</th><th style={thD}>Otvorenih</th><th style={thD}>Duguje (neto)</th><th style={thD}>Dospjelo</th><th style={thD}>Najdulje kasni</th><th style={th}>Provjera</th></tr></thead>
+          <thead><tr><th style={th}>Kupac</th><th style={thD}>Otvorenih</th><th style={thD} title="s PDV-om, umanjeno za preplate i odobrenja">Duguje</th><th style={thD}>Dospjelo</th><th style={thD}>Najdulje kasni</th><th style={th}>Provjera</th></tr></thead>
           <tbody>
             {kupci.map((ku) => (
               <React.Fragment key={ku.kupac}>
@@ -232,9 +232,9 @@ export function UlazniRacuniKnjigaTab({ api }) {
       {zastarjelo}
       {!p.knjiga && <div style={{ padding: "8px 10px", marginBottom: 10, border: "1px solid var(--rust)", color: "var(--rust)", fontSize: 12.5, borderRadius: 6 }}><strong>Knjiga ulaznih računa još nije stigla.</strong> Most je šalje kad je prvi put pročita.</div>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginBottom: 10 }}>
-        <Kartica naslov="Otvoreno" vrijednost={eur0(p.ukupno.otvoreno)} pod={`${p.ukupno.racuna} računa u knjizi`} />
-        <Kartica naslov="Dospjelo, nije plaćeno" vrijednost={eur0(p.ukupno.dospjelo)} boja="var(--rust)" />
-        <Kartica naslov="Još nije dospjelo" vrijednost={eur0(p.ukupno.prijeDospijeca)} />
+        <Kartica naslov="Otvoreno (s PDV-om)" vrijednost={eur0(p.ukupno.otvoreno)} pod={`${p.ukupno.racuna} računa u knjizi`} />
+        <Kartica naslov="Dospjelo, nije plaćeno (s PDV-om)" vrijednost={eur0(p.ukupno.dospjelo)} boja="var(--rust)" />
+        <Kartica naslov="Još nije dospjelo (s PDV-om)" vrijednost={eur0(p.ukupno.prijeDospijeca)} />
         <Kartica naslov="Isplate bez računa" vrijednost={p.nespojeneIsplate.length} pod="ERP ih nije spojio" />
       </div>
       <div className="card" style={{ padding: 12, marginBottom: 10 }}>

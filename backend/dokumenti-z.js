@@ -25,6 +25,7 @@
 // (broj s _revN), pa za njih ručno spremanje samo ponovi pokušaj. Ako je isti naziv na Z: već spremio DRUGI (npr. obrisani) dokument,
 // i automatsko spremanje ide kao revizija — inače bi na Z: ostao PDF obrisanog dokumenta.
 const crypto = require("crypto");
+const { smijeRazduzenje } = require("./razduzenje");
 
 const MAX_PDF = 3_500_000; // bajtova nakon dekodiranja (zahtjev je JSON do 5 MB)
 const ZADRZI_PDF_DANA = 14; // datoteka se iz baze briše toliko dana nakon što ju most spremi (datoteka je na Z:)
@@ -280,6 +281,8 @@ function registrirajDokumenteZ(app, d) {
   const jeNadzor = async (req) => pozicijeNadzor.includes((await ucitajPozicijuZaposlenika(req.zaposlenikId))?.id);
   // Smije li korisnik slati (pisanje = true) ili gledati stanje dokumenata te vrste.
   const smije = async (req, v, pisanje) => {
+    // Razduženje: direktor / administrator / prokurist ili pozicija s uključenom karticom (backend/razduzenje.js)
+    if (v === VRSTE.razduzenje) return smijeRazduzenje(await ucitajPozicijuZaposlenika(req.zaposlenikId), pozicijeNadzor, { izmjena: !!pisanje });
     if (v.nadzor) return jeNadzor(req);
     const dz = await dozvole(req);
     return (pisanje ? dz.pisivo : dz.citljivo).has(v.kljuc);

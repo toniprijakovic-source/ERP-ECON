@@ -2388,10 +2388,11 @@ const PageHeader = ({ title, subtitle, icon: Icon, action }) => (
 // (samo onih kojima pozicija ima pristup). Klik na modul otvara modul i njegov popis; strelica samo otvara/zatvara popis.
 function ModuliIzbornik({ nav, aktivnaStranica, aktivnaKartica, mojaPozicija, onModul, onKartica, mobitel = false }) {
   const [otvoren, setOtvoren] = useState(aktivnaStranica);
+  const vidljivostNovca = useVidljivostNovca(nav.some((m) => m.key === "fakturiranje"));
   useEffect(() => { setOtvoren(aktivnaStranica); }, [aktivnaStranica]);
   const tipka = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } };
   return nav.map((item, i) => {
-    const kartice = dozvoljeneKarticeModula(mojaPozicija, item.key);
+    const kartice = item.key === "fakturiranje" ? karticeFinancija(mojaPozicija, vidljivostNovca) : dozvoljeneKarticeModula(mojaPozicija, item.key);
     const imaPopis = kartice.length > 1;
     const jeOtvoren = imaPopis && otvoren === item.key;
     const oznaka = mobitel ? {} : { className: "nav-label", style: { display: "none" } };
@@ -2400,7 +2401,7 @@ function ModuliIzbornik({ nav, aktivnaStranica, aktivnaKartica, mojaPozicija, on
         {item.group && item.group !== nav[i - 1]?.group && <div className="sidebar-group">{item.group}</div>}
         <div className={`sidebar-item ${aktivnaStranica === item.key ? "active" : ""}`} role="button" tabIndex={0} title={mobitel ? undefined : item.label}
           aria-expanded={imaPopis ? jeOtvoren : undefined} onKeyDown={tipka}
-          onClick={() => { onModul(item.key); if (imaPopis) setOtvoren(item.key); }}>
+          onClick={() => { onModul(item.key, imaPopis); if (imaPopis) setOtvoren(item.key); }}>
           <item.icon size={mobitel ? 18 : 17} style={{ flexShrink: 0 }} />
           <span {...oznaka}>{item.label}</span>
           {imaPopis && (
@@ -2412,12 +2413,15 @@ function ModuliIzbornik({ nav, aktivnaStranica, aktivnaKartica, mojaPozicija, on
         </div>
         {jeOtvoren && (
           <div className="sidebar-sub" role="group" aria-label={`Kartice: ${item.label}`}>
-            {kartice.map((k) => (
-              <div key={k.key} role="button" tabIndex={0} onKeyDown={tipka} onClick={() => onKartica(item.key, k.key)}
+            {kartice.map((k, ki) => (
+              <React.Fragment key={k.key}>
+              {k.grupa && k.grupa !== kartice[ki - 1]?.grupa && <div style={{ fontSize: 10.5, textTransform: "uppercase", letterSpacing: 0.5, color: "var(--ink-faint)", padding: "6px 10px 2px" }}>{GRUPE_FINANCIJA.find((g) => g.key === k.grupa)?.naziv}</div>}
+              <div role="button" tabIndex={0} onKeyDown={tipka} onClick={() => onKartica(item.key, k.key)}
                 className={`sidebar-subitem ${aktivnaStranica === item.key && aktivnaKartica?.modul === item.key && aktivnaKartica?.kartica === k.key ? "active" : ""}`}
                 aria-current={aktivnaStranica === item.key && aktivnaKartica?.kartica === k.key ? "page" : undefined}>
                 <span>{k.naziv}</span>
               </div>
+              </React.Fragment>
             ))}
           </div>
         )}
@@ -2491,12 +2495,21 @@ const KARTICE_MODULA = {
   skladiste: { kartice: [{ key: "zalihe", naziv: "Zalihe" }, { key: "katalog", naziv: "Katalog profila i limova" }, { key: "kvaliteta", naziv: "Kvaliteta materijala" }, { key: "izdatnice", naziv: "Izdatnice" }, { key: "potrosnja", naziv: "Potrošnja po radniku" }] },
   transporti: { kartice: [{ key: "upiti", naziv: "Upiti za transport" }, { key: "narudzbe", naziv: "Narudžbe za transport" }] },
   kontrola: { kartice: [{ key: "maticna", naziv: "Matična knjiga" }, { key: "ugradeni", naziv: "Ugrađeni materijal" }, { key: "nesukladnosti", naziv: "Nesukladnosti" }] },
-  nabava: { kartice: [{ key: "narudzbenice", naziv: "Narudžbenice" }, { key: "upiti", naziv: "Upiti materijala" }, { key: "ulazniracuni", naziv: "Ulazni računi" }, { key: "postavke", naziv: "Postavke tvrtke" }] },
+  nabava: { kartice: [{ key: "narudzbenice", naziv: "Narudžbenice" }, { key: "upiti", naziv: "Upiti materijala" }, { key: "ulazniracuni", naziv: "Ovjera ulaznih računa" }, { key: "postavke", naziv: "Postavke tvrtke" }] },
   proizvodnja: { kartice: [{ key: "tablica", naziv: "Tablica" }, { key: "gantogram", naziv: "Plan proizvodnje" }, { key: "rezanje", naziv: "Plan rezanja" }, { key: "isporuke", naziv: "Isporuke kupaonica" }, { key: "savijanje", naziv: "Savijanje profila" }, { key: "obavijesti", naziv: "Obavijest o radnom vremenu" }] },
   projekti: { kartice: [{ key: "projekti", naziv: "Projekti" }, { key: "kalendar", naziv: "Kalendar isporuka" }, { key: "potvrde", naziv: "Potvrde narudžbe" }, { key: "zavrseni", naziv: "Arhivirani projekti" }] },
   ponude: { kartice: [{ key: "ponude", naziv: "Ponude" }, { key: "laser", naziv: "Ponude - Laser" }] },
   otpremnice: { kartice: [{ key: "otpremnice", naziv: "Otpremnice" }, { key: "cmr", naziv: "CMR" }, { key: "statistika", naziv: "Statistika isporuka" }] },
-  fakturiranje: { kartice: [{ key: "fakture", naziv: "Fakture" }, { key: "podloge", naziv: "Podloge za fakturu" }, { key: "fakturirano", naziv: "Fakturirano po mjesecima" }, { key: "izvoz", naziv: "Fakture-IZVOZ" }, { key: "nedovrsena", naziv: "Nedovršena proizvodnja" }, { key: "analiza", naziv: "Analiza projekata" }, { key: "produktivnost", naziv: "Produktivnost (kg/h)" }, { key: "projekcija", naziv: "Projekcija" }] },
+  // Financije su u skupinama (grupa → GRUPE_FINANCIJA, odluka vlasnika 30.12.2026.). Fakture (ERP-ov popis FAK-…) su skrivene: računi se izdaju
+  // u Konplastu, naplata se prati na kartici Kupci – potraživanja (podaci i dozvole ostaju). Razduženje materijala: direktor, glavni
+  // administrator, prokurist uvijek; ostalim pozicijama samo izričito uključena kvačica (zadano: false) — isto provjerava backend/razduzenje.js.
+  fakturiranje: { kartice: [
+    { key: "podloge", naziv: "Podloge za fakturu", grupa: "fakturiranje" }, { key: "izvoz", naziv: "Računi za inozemstvo (DE)", grupa: "fakturiranje" },
+    { key: "razduzenje", naziv: "Razduženje materijala", grupa: "zatvaranje", zadano: false }, { key: "nedovrsena", naziv: "Nedovršena proizvodnja", grupa: "zatvaranje" },
+    { key: "fakturirano", naziv: "Fakturirano po mjesecima", grupa: "izvjestaji" }, { key: "projekcija", naziv: "Projekcija rezultata", grupa: "izvjestaji" },
+    { key: "analiza", naziv: "Analiza projekata", grupa: "izvjestaji" }, { key: "produktivnost", naziv: "Produktivnost (kg/h)", grupa: "izvjestaji" },
+    { key: "fakture", naziv: "Fakture (ERP, ne koristi se)", grupa: "fakturiranje", skrivena: true },
+  ] },
   partneri: { kartice: [{ key: "kupci", naziv: "Kupci" }, { key: "dobavljaci", naziv: "Dobavljači" }] },
   // Skidanje sati radniku: POSEBNA dozvola, po zadanom ISKLJUČENA (zadano: false) — vidi smijeSkidatiSate i backend/korekcije-sati.js.
   evidencijasati: {
@@ -2531,6 +2544,8 @@ const KARTICE_MODULA = {
 const IZMJENE_ZADANO_SAMO = { proizvodnja: { obavijesti: ["voditelj proizvodnje", "direktor", "glavni administrator", "direktor i glavni administrator", "administrator"] } };
 const dozvolaZaKarticu = (pozicija, modulKey, karticaKey) => {
   const eksplicitno = pozicija?.karticeDozvole?.[modulKey]?.[karticaKey];
+  // kartica sa zadano: false (npr. Razduženje materijala) vidi se samo uz izričito uključen pristup
+  if ((KARTICE_MODULA[modulKey]?.kartice || []).find((k) => k.key === karticaKey)?.zadano === false && eksplicitno?.pristup !== true) return { pristup: false, izmjene: false, grupe: null };
   const samo = IZMJENE_ZADANO_SAMO[modulKey]?.[karticaKey];
   const zadanoIzmjene = !samo || samo.includes(String(pozicija?.naziv || "").trim().toLowerCase());
   // grupe: popis grupa zaposlenika čiji se podaci vide u kartici (Evidencija rada: radiona, praktikant, ostalo, kooperant); null = sve
@@ -2548,7 +2563,57 @@ const smijeSkidatiSate = (pozicija) => {
 };
 
 // Popis kartica modula na koje pozicija ima pristup (za skrivanje tabova u stranicama).
-const dozvoljeneKarticeModula = (pozicija, modulKey) => (KARTICE_MODULA[modulKey]?.kartice || []).filter((k) => dozvolaZaKarticu(pozicija, modulKey, k.key).pristup);
+const dozvoljeneKarticeModula = (pozicija, modulKey) => (KARTICE_MODULA[modulKey]?.kartice || []).filter((k) => !k.skrivena && dozvolaZaKarticu(pozicija, modulKey, k.key).pristup);
+
+// ---- Financije u skupinama ----
+// Skupine kartica Financija (redom): svakodnevno fakturiranje, novac (samo popis pristupa Banke / Računa + šifra Banke), mjesečno
+// zatvaranje knjiga, izvještaji. Kartice Novca nisu kartice pozicije: poslužitelj kaže smije li osoba (/api/izvodi/smijem,
+// /api/racuni/smijem) i sam to provjerava.
+const GRUPE_FINANCIJA = [
+  { key: "fakturiranje", naziv: "Fakturiranje" }, { key: "novac", naziv: "Novac" }, { key: "zatvaranje", naziv: "Mjesečno zatvaranje" }, { key: "izvjestaji", naziv: "Izvještaji" },
+];
+const KARTICE_NOVCA = [
+  { key: "ktostanje", naziv: "Kto stanje", grupa: "novac", uvjet: "banka" },
+  { key: "racuninaplata", naziv: "Kupci – potraživanja", grupa: "novac", uvjet: "racuni" },
+  { key: "racuniulazni", naziv: "Dobavljači – obveze", grupa: "novac", uvjet: "racuni" },
+  { key: "banka", naziv: "Banka – izvodi", grupa: "novac", uvjet: "banka" },
+];
+// Smije li prijavljena osoba vidjeti kartice Novca — jedan upit po prijavi (ključ = token), dijele ga bočna traka i stranica Financija.
+let vidljivostNovca = { token: null, obecanje: null, vrijednost: null };
+const ucitajVidljivostNovca = () => {
+  const token = localStorage.getItem("erp_token");
+  if (vidljivostNovca.token === token && vidljivostNovca.obecanje) return vidljivostNovca.obecanje;
+  // greška upita (npr. poslužitelj se upravo pokreće) se ne pamti — sljedeće otvaranje pita ponovno
+  let neuspjelo = false;
+  const smije = (put) => potrosniApi("GET", put).then((r) => !!r?.smije).catch(() => { neuspjelo = true; return false; });
+  const zapis = { token, obecanje: null, vrijednost: null };
+  zapis.obecanje = Promise.all([smije("/api/izvodi/smijem"), smije("/api/racuni/smijem")]).then(([banka, racuni]) => {
+    const v = { banka, racuni };
+    if (neuspjelo) { if (vidljivostNovca === zapis) vidljivostNovca = { token: null, obecanje: null, vrijednost: null }; } else zapis.vrijednost = v;
+    return v;
+  });
+  vidljivostNovca = zapis;
+  return zapis.obecanje;
+};
+function useVidljivostNovca(aktivno = true) {
+  const tren = vidljivostNovca.token === localStorage.getItem("erp_token") ? vidljivostNovca.vrijednost : null;
+  const [v, setV] = useState(tren);
+  useEffect(() => {
+    if (!aktivno) return undefined;
+    let ziv = true;
+    ucitajVidljivostNovca().then((x) => { if (ziv) setV(x); });
+    return () => { ziv = false; };
+  }, [aktivno]);
+  return v || { banka: false, racuni: false };
+}
+// Kartice Financija koje pozicija / osoba vidi, poredane po skupinama.
+const karticeFinancija = (pozicija, vidljivost) => {
+  const nadzor = NADZOR_POZICIJE.includes(pozicija?.id);
+  const osnovne = (KARTICE_MODULA.fakturiranje.kartice || []).filter((k) => !k.skrivena && (k.key === "razduzenje" ? nadzor || dozvolaZaKarticu(pozicija, "fakturiranje", k.key).pristup : dozvolaZaKarticu(pozicija, "fakturiranje", k.key).pristup));
+  const novac = KARTICE_NOVCA.filter((k) => vidljivost?.[k.uvjet]);
+  const sve = [...osnovne, ...novac];
+  return GRUPE_FINANCIJA.flatMap((g) => sve.filter((k) => k.grupa === g.key));
+};
 
 // RFID čitač na kiosku "tipka" kod pa šalje Enter — ali ako Enter ikad izostane (kod nekih
 // čitača/kartica, ili ako se dvoje ljudi prisloni gotovo istovremeno), ostatak koda ostaje u
@@ -3803,7 +3868,7 @@ export default function App() {
               </div>
               <div style={{ paddingTop: 6, flex: 1 }}>
                 <ModuliIzbornik mobitel nav={NAV} aktivnaStranica={aktivnaStranica} aktivnaKartica={aktivnaKartica} mojaPozicija={mojaPozicija}
-                  onModul={(k) => { setPage(k); if (dozvoljeneKarticeModula(mojaPozicija, k).length < 2) setIzbornikOtvoren(false); }}
+                  onModul={(k, imaPopis) => { setPage(k); if (!imaPopis) setIzbornikOtvoren(false); }}
                   onKartica={(m, k) => { zatraziKarticu(m, k); setPage(m); setIzbornikOtvoren(false); }} />
               </div>
               <div style={{ padding: "12px 16px", borderTop: "1px solid rgba(255,255,255,0.08)", color: "var(--sidebar-ink)" }}>
@@ -20627,9 +20692,6 @@ function FakturiranoPoMjesecima({ db, onOtvoriPodlogu }) {
   const rucnoUMjesecu = (db.otpremnice || []).filter((o) => o.fakturiranoRucno && (o.fakturiranoRucnoDatum || "").slice(0, 7) === mjesec).length;
   // Naplaćenost: podloga je naplaćena kad je faktura vezana uz nju u statusu "Plaćeno" (iznos je zbroj podloge, bez PDV-a, kao i "Fakturirano").
   const fakturePodlogaMjeseca = podlogeMjeseca.map((p) => ({ p, f: fakturaZaPodlogu(db, p.id) }));
-  const placenoPodloge = fakturePodlogaMjeseca.filter(({ f }) => f?.status === "Plaćeno");
-  const placenoIznos = placenoPodloge.reduce((a, { p }) => a + (Number(p.zbroj) || 0), 0);
-  const bezFakture = fakturePodlogaMjeseca.filter(({ f }) => !f).length;
   const plocica = { flex: "1 1 160px", padding: "10px 14px" };
   return (
     <div className="card" style={{ padding: 14, marginBottom: 14 }}>
@@ -20638,17 +20700,12 @@ function FakturiranoPoMjesecima({ db, onOtvoriPodlogu }) {
         <MjesecOdabir value={mjesec} onChange={setMjesec} style={{ marginLeft: 8 }} />
       </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
-        <div className="card" style={plocica}><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Fakturirano u mjesecu</div><div className="f-mono" style={{ fontWeight: 700, fontSize: 18, color: "var(--steel)" }}>{fmtCurDec(tekuci.zbroj)}</div></div>
+        <div className="card" style={plocica}><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }} title="Zbroj podloga za fakturu (bez avansa) po datumu podloge">Fakturirano u mjesecu (podloge, bez PDV-a)</div><div className="f-mono" style={{ fontWeight: 700, fontSize: 18, color: "var(--steel)" }}>{fmtCurDec(tekuci.zbroj)}</div></div>
         <div className="card" style={plocica}><div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Broj podloga</div><div className="f-mono" style={{ fontWeight: 700, fontSize: 18 }}>{tekuci.broj}</div></div>
         <div className="card" style={plocica}>
           <div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>U odnosu na {NAZIVI_MJESECI[Number(prethodni.slice(5)) - 1].toLowerCase()} {prethodni.slice(0, 4)}.</div>
           <div className="f-mono" style={{ fontWeight: 700, fontSize: 18, color: razlika === null ? "var(--ink-faint)" : razlika >= 0 ? "var(--moss, #2E7D4F)" : "var(--rust)" }}>{razlika === null ? "—" : `${razlika > 0 ? "+" : ""}${razlika} %`}</div>
           <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>prethodno: {fmtCurDec(prosli.zbroj)}</div>
-        </div>
-        <div className="card" style={plocica}>
-          <div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Plaćeno (fakture u sustavu)</div>
-          <div className="f-mono" style={{ fontWeight: 700, fontSize: 18, color: "var(--moss, #2E7D4F)" }}>{fmtCurDec(placenoIznos)}</div>
-          <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{placenoPodloge.length} od {tekuci.broj} podloga{bezFakture > 0 ? ` · bez fakture u sustavu: ${bezFakture}` : ""}</div>
         </div>
       </div>
       {rucnoUMjesecu > 0 && <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 10 }}>Napomena: u ovom mjesecu je još {rucnoUMjesecu} {rucnoUMjesecu === 1 ? "otpremnica označena" : "otpremnica označeno"} kao ručno fakturirano (faktura izdana izvan aplikacije) — bez iznosa, pa nisu u zbroju.</div>}
@@ -20694,16 +20751,15 @@ function FakturiranoPoMjesecima({ db, onOtvoriPodlogu }) {
         <>
           <div className="label" style={{ marginTop: 14, marginBottom: 6 }}>Podloge u mjesecu ({NAZIVI_MJESECI[Number(mjesec.slice(5)) - 1].toLowerCase()} {godina}.)</div>
           <table className="erp-table">
-            <thead><tr><th>Broj</th><th>Projekt</th><th>Kupac</th><th>Datum</th><th style={{ textAlign: "right" }}>Fakturirano</th><th>Faktura</th><th style={{ width: 70 }} /></tr></thead>
+            <thead><tr><th>Broj</th><th>Projekt</th><th>Kupac</th><th>Datum</th><th style={{ textAlign: "right" }}>Fakturirano (bez PDV-a)</th><th style={{ width: 70 }} /></tr></thead>
             <tbody>
-              {fakturePodlogaMjeseca.map(({ p, f }) => (
+              {fakturePodlogaMjeseca.map(({ p }) => (
                 <tr key={p.id}>
                   <td className="f-mono">{p.broj}</td>
                   <td>{db.projekti.find((pr) => pr.id === p.projektId)?.sifra || "—"}</td>
                   <td>{kupacPodloge(p)}</td>
                   <td>{fmtDate(p.datum)}</td>
                   <td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(p.zbroj)}</td>
-                  <td><FakturaPodloge faktura={f} /></td>
                   <td><Btn size="sm" icon={Eye} onClick={() => onOtvoriPodlogu(p)}>PDF</Btn></td>
                 </tr>
               ))}
@@ -20781,7 +20837,7 @@ function PodlogeZaFakturuTab({ db, update, showToast, mozeMijenjati = true, moze
       )}
       {db.podlogeZaFakturu.length === 0 ? <EmptyState text="Nema izrađenih podloga za fakturu." /> : (
         <table className="erp-table">
-          <thead><tr><th>Broj</th><th>Projekt</th><th>Datum</th><th>Za platiti</th><th>Faktura</th><th></th></tr></thead>
+          <thead><tr><th>Broj</th><th>Projekt</th><th>Datum</th><th>Za platiti (bez PDV-a)</th>{mozeFakture && <th>Faktura</th>}<th></th></tr></thead>
           <tbody>
             {[...db.podlogeZaFakturu].sort((a, b) => b.datum.localeCompare(a.datum)).map((p) => {
               const faktura = fakturaZaPodlogu(db, p.id);
@@ -20791,7 +20847,7 @@ function PodlogeZaFakturuTab({ db, update, showToast, mozeMijenjati = true, moze
                   <td>{projektInfo(p.projektId)?.sifra || "—"}</td>
                   <td>{fmtDate(p.datum)}</td>
                   <td className="f-mono">{fmtCurDec(p.zaPlatiti)}</td>
-                  <td><FakturaPodloge faktura={faktura} /></td>
+                  {mozeFakture && <td><FakturaPodloge faktura={faktura} /></td>}
                   <td style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                     {mozeFakture && !faktura && <Btn size="sm" icon={Receipt} onClick={() => onNapraviFakturu(p)}>Kreiraj fakturu</Btn>}
                     <Btn size="sm" icon={Eye} onClick={() => setPrintPodloga(p)}>PDF</Btn>
@@ -22565,7 +22621,7 @@ function ObracunKartica({ projekt, db, kupac, mojId, showToast, mozeMijenjati, p
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
           <div>
             <strong className="f-display" style={{ fontSize: 14 }}>Avans (A-Konto Rechnung)</strong>
-            <div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Broj avansnog računa daje ERP (sljedeći po redu, N/1/3). „Spremi i PDF” izradi njemački A-Konto Rechnung i spremi ga u <span className="f-mono">Fakture\ECON_Fakture-RzP\PREDUJAM</span> na Z:; XRechnung se radi odmah u Financije → Fakture-IZVOZ (A-Konto). Isti broj, iznos i datum upišite u Konplast — ERP ih uspoređuje. Avans se odbija razmjerno na obračunskim listovima.</div>
+            <div style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>Broj avansnog računa daje ERP (sljedeći po redu, N/1/3). „Spremi i PDF” izradi njemački A-Konto Rechnung i spremi ga u <span className="f-mono">Fakture\ECON_Fakture-RzP\PREDUJAM</span> na Z:; XRechnung se radi odmah u Financije → Računi za inozemstvo (DE) (A-Konto). Isti broj, iznos i datum upišite u Konplast — ERP ih uspoređuje. Avans se odbija razmjerno na obračunskim listovima.</div>
           </div>
           {mozeMijenjati && <Btn size="sm" variant="primary" icon={Plus} disabled={sprema} onClick={() => setAvansOtvoren(noviAvans(podaci, todayISO(), `${((podaci.zaglavlje || []).find((z) => /gewerk/i.test(z.oznaka || "")) || {}).tekst || "Leistung"} - Vorauszahlung`))}>Novi avans</Btn>}
         </div>
@@ -23068,7 +23124,7 @@ function AvansObracunaModal({ pocetno, obracun, onClose, onSpremi, sprema, showT
         </div>
         {prijedlogBroja && <div style={{ fontSize: 11.5, color: "var(--ink-soft)", marginTop: 3 }}>Sljedeći slobodni broj za {prijedlogBroja.godina}.: <strong className="f-mono">{prijedlogBroja.prijedlog}</strong> (zadnji u ERP-u {prijedlogBroja.izvori?.erp || "—"}, u Konplastu {prijedlogBroja.izvori?.konplast ?? "nepoznato"}, u mapi PREDUJAM {prijedlogBroja.izvori?.z ?? "nepoznato"}{prijedlogBroja.mostAzurirano ? `; most javio ${new Date(prijedlogBroja.mostAzurirano).toLocaleString("hr-HR")}` : "; most još nije javio stanje Konplasta"}).</div>}
         {String(v.racunBroj || "").trim() && String(v.racunBroj).replace(/\s*[-/]\s*/g, "/").trim() !== String(pocetno.racunBroj || "").replace(/\s*[-/]\s*/g, "/").trim() && prijedlogBroja?.zauzeti?.includes(Number(String(v.racunBroj).trim().split(/\s*[-/]\s*/)[0])) && <div style={{ fontSize: 12, color: "var(--rust)", marginTop: 3 }}><AlertTriangle size={12} style={{ verticalAlign: "-2px" }} /> Broj {String(v.racunBroj).trim()} je već zauzet (ERP, Konplast ili PREDUJAM) — provjerite.</div>}
-        <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Bez broja avans je nacrt (PDF s oznakom ENTWURF) i još se ne odbija. S brojem: A-Konto Rechnung se sprema uz obračun i u mapu PREDUJAM na Z:, avans se odbija razmjerno na listovima, a XRechnung se radi odmah (Financije → Fakture-IZVOZ). Isti broj, iznos i datum upišite u Konplast.</div>
+        <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 3 }}>Bez broja avans je nacrt (PDF s oznakom ENTWURF) i još se ne odbija. S brojem: A-Konto Rechnung se sprema uz obračun i u mapu PREDUJAM na Z:, avans se odbija razmjerno na listovima, a XRechnung se radi odmah (Financije → Računi za inozemstvo (DE)). Isti broj, iznos i datum upišite u Konplast.</div>
       </Field>
       <Field label="Napomena na računu (neobavezno)"><textarea className="textarea" rows={2} maxLength={600} value={v.napomena || ""} onChange={(e) => postavi({ napomena: e.target.value })} /></Field>
     </Modal>
@@ -23419,7 +23475,7 @@ function PocetnoStanjeRazduzenja({ podaci, showToast, onSpremljeno, onOdustani }
   );
 }
 
-function RazduzenjeMaterijalaTab({ db, showToast }) {
+function RazduzenjeMaterijalaTab({ db, showToast, mozeMijenjati = true }) {
   const [podaci, setPodaci] = useState(null);
   const [greska, setGreska] = useState("");
   const [mjesec, setMjesec] = useState("");
@@ -23461,6 +23517,7 @@ function RazduzenjeMaterijalaTab({ db, showToast }) {
   if (greska && !podaci) return <p style={{ color: "var(--rust)" }}>{greska}</p>;
   if (!podaci) return <EmptyState text="Učitavanje razduženja…" />;
   const imaZakljucanih = podaci.mjeseci.some((x) => x.zakljucano);
+  if (!podaci.pocetno && !mozeMijenjati) return <EmptyState text="Početno stanje razduženja još nije upisano." />;
   if (!podaci.pocetno || novoPocetno) return <PocetnoStanjeRazduzenja podaci={podaci} showToast={showToast} onSpremljeno={() => { setNovoPocetno(false); ucitaj(); }} onOdustani={podaci.pocetno ? () => setNovoPocetno(false) : null} />;
   if (!izracun) return <EmptyState text="Učitavanje…" />;
   const { redovi, ukupno } = izracun;
@@ -23503,10 +23560,10 @@ function RazduzenjeMaterijalaTab({ db, showToast }) {
         {zakljucan && stanjeZ && <GumbNaZ vrsta="razduzenje" id={mjesec} broj={nazivDatotekeRazduzenja(mjesec)} izradiPdf={graditeljZaZ("razduzenje", mjesec, db).izradiPdf} showToast={showToast} osvjezavanje={Object.keys(stanjeZ).length + (stanjeZ[mjesec]?.status || "")} />}
         <div style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
           <Btn size="sm" icon={FileText} onClick={preuzmiExcel}>Preuzmi Excel</Btn>
-          {!zakljucan && <Btn size="sm" icon={Save} disabled={!promijenjeno || radi} onClick={spremiIspravke}>Spremi ispravke</Btn>}
-          {!zakljucan && <Btn size="sm" variant="primary" disabled={radi || promijenjeno} title={promijenjeno ? "Najprije spremite ispravke" : undefined} onClick={() => setPotvrda("zakljuci")}>Zaključaj mjesec</Btn>}
-          {zadnjiZakljucani && <Btn size="sm" variant="ghost" disabled={radi} onClick={() => setPotvrda("otkljucaj")}>Otključaj</Btn>}
-          {!imaZakljucanih && <Btn size="sm" variant="ghost" onClick={() => setNovoPocetno(true)}>Početno stanje</Btn>}
+          {!zakljucan && mozeMijenjati && <Btn size="sm" icon={Save} disabled={!promijenjeno || radi} onClick={spremiIspravke}>Spremi ispravke</Btn>}
+          {!zakljucan && mozeMijenjati && <Btn size="sm" variant="primary" disabled={radi || promijenjeno} title={promijenjeno ? "Najprije spremite ispravke" : undefined} onClick={() => setPotvrda("zakljuci")}>Zaključaj mjesec</Btn>}
+          {zadnjiZakljucani && mozeMijenjati && <Btn size="sm" variant="ghost" disabled={radi} onClick={() => setPotvrda("otkljucaj")}>Otključaj</Btn>}
+          {!imaZakljucanih && mozeMijenjati && <Btn size="sm" variant="ghost" onClick={() => setNovoPocetno(true)}>Početno stanje</Btn>}
         </div>
       </div>
       {potvrda && (
@@ -23544,10 +23601,10 @@ function RazduzenjeMaterijalaTab({ db, showToast }) {
                       <td style={td}><span className="f-mono" style={{ fontWeight: 600 }}>{r.kod || "—"}</span> <span style={{ fontSize: 12 }}>{r.naziv || (r.kod ? "" : "Razlika po projektima")}</span>{r.kod && !r.projektId && <div style={{ fontSize: 11, color: "var(--warning)" }}>nije u ERP-u</div>}</td>
                       <td style={tdD} className="f-mono">{fmtCurDec(r.otvoreno)}</td>
                       <td style={tdD} className="f-mono">{fmtCurDec(r.izIzdatnica)}</td>
-                      <td style={tdD} className="f-mono">{zakljucan ? fmtCurDec(r.dodatak) : <input className="input f-mono" style={{ width: 90, textAlign: "right" }} inputMode="decimal" value={ru.dodatak ?? ""} placeholder="0" onChange={(e) => postavi(r.kljuc, "dodatak", e.target.value)} aria-label={`Dodatak materijala za ${r.kod || "razliku"}`} />}</td>
-                      <td style={tdD} className="f-mono">{r.racuniDobavljaca ? <>{fmtCurDec(r.racuniDobavljaca)}{!zakljucan && <button type="button" className="btn btn-sm btn-ghost" title="Dodaj u Dodatak" onClick={() => postavi(r.kljuc, "dodatak", String(Math.round(((Number(String(ru.dodatak ?? 0).replace(",", ".")) || 0) + r.racuniDobavljaca) * 100) / 100))}>+</button>}</> : "—"}</td>
+                      <td style={tdD} className="f-mono">{zakljucan || !mozeMijenjati ? fmtCurDec(r.dodatak) : <input className="input f-mono" style={{ width: 90, textAlign: "right" }} inputMode="decimal" value={ru.dodatak ?? ""} placeholder="0" onChange={(e) => postavi(r.kljuc, "dodatak", e.target.value)} aria-label={`Dodatak materijala za ${r.kod || "razliku"}`} />}</td>
+                      <td style={tdD} className="f-mono">{r.racuniDobavljaca ? <>{fmtCurDec(r.racuniDobavljaca)}{!zakljucan && mozeMijenjati && <button type="button" className="btn btn-sm btn-ghost" title="Dodaj u Dodatak" onClick={() => postavi(r.kljuc, "dodatak", String(Math.round(((Number(String(ru.dodatak ?? 0).replace(",", ".")) || 0) + r.racuniDobavljaca) * 100) / 100))}>+</button>}</> : "—"}</td>
                       <td style={tdD} className="f-mono">{r.fakturirano ? fmtCur(r.fakturirano) : "—"}{r.F != null && <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{Math.round(r.F * 100)} % od {fmtCur(r.vrijednost)}</div>}</td>
-                      <td style={tdD} className="f-mono">{zakljucan ? `${Math.round(r.udio * 1000) / 10}` : <input className="input f-mono" style={{ width: 70, textAlign: "right", borderColor: ru.udio !== undefined && ru.udio !== "" && ru.udio != null ? "var(--steel)" : undefined }} inputMode="decimal" value={ru.udio ?? ""} placeholder={String(Math.round(r.autoUdio * 1000) / 10)} onChange={(e) => postavi(r.kljuc, "udio", e.target.value)} aria-label={`Udio za ${r.kod || "razliku"}`} />}</td>
+                      <td style={tdD} className="f-mono">{zakljucan || !mozeMijenjati ? `${Math.round(r.udio * 1000) / 10}` : <input className="input f-mono" style={{ width: 70, textAlign: "right", borderColor: ru.udio !== undefined && ru.udio !== "" && ru.udio != null ? "var(--steel)" : undefined }} inputMode="decimal" value={ru.udio ?? ""} placeholder={String(Math.round(r.autoUdio * 1000) / 10)} onChange={(e) => postavi(r.kljuc, "udio", e.target.value)} aria-label={`Udio za ${r.kod || "razliku"}`} />}</td>
                       <td style={tdD} className="f-mono">{fmtCurDec(r.A)}</td>
                       <td style={tdD} className="f-mono">{fmtCurDec(r.B)}</td>
                       <td style={tdD} className="f-mono">{fmtCurDec(r.C)}</td>
@@ -24850,7 +24907,7 @@ function ProjekcijaRasporedModal({ red, zapis, danas, onSpremi, onClose }) {
 }
 
 /* ============================== XRECHNUNG ============================== */
-// Financije → Fakture-IZVOZ, sklopivi dio "XRechnung za račun izrađen izvan aplikacije" (do 17.12.2026. zasebna kartica XRechnung). ERP ne vidi mrežni disk Z:, pa "Kreiraj XRechnung" upiše zadatak koji preuzima lokalni "most"
+// Financije → Računi za inozemstvo (DE), sklopivi dio "XRechnung za račun izrađen izvan aplikacije" (do 17.12.2026. zasebna kartica XRechnung). ERP ne vidi mrežni disk Z:, pa "Kreiraj XRechnung" upiše zadatak koji preuzima lokalni "most"
 // (program na uredskom računalu): iz mape Fakture projekta uzme najnoviji Konplastov XML, napravi XRechnung (za projekte s
 // avansom i tablicu kumulativa), službeno ga provjeri i vrati rezultat. Postavke po projektu (e-adresa kupca za račune i
 // referenca kupca) pamte se u db.xrechnungPostavke.
@@ -24877,7 +24934,7 @@ const kumUCfg = (k) => ({
   ],
   isporuka: { ulica: k.ulica, posta: k.posta, grad: k.grad, drzava: k.drzava },
 });
-// ---------- Financije → Fakture-IZVOZ ----------
+// ---------- Financije → Računi za inozemstvo (DE) ----------
 // Njemački Rechnung za inozemne kupce radi se ovdje umjesto u Wordu (odluke 15.12.2026.): rade ga kolegice iz knjigovodstva, broj i knjiženje ostaju
 // u Konplastu, uz račun uvijek idu potpisani skenovi CMR-a i otpremnica (mapa "<Fakture>\Otpremnice" projekta), Zahlungsziel je po kupcu.
 // Tijek: list obračuna potvrđen s Bauleitungom (ili podloga inozemnog kupca) → kolegica izda račun u Konplastu s iznosom koji ERP pokaže → most ga
@@ -24906,7 +24963,7 @@ function FaktureIzvozTab({ db, update, showToast, mozeMijenjati, mojId }) {
   const ucitaj = async () => {
     try {
       const r = await izvozApi("GET", "/api/izvoz/pregled");
-      if (!r.ok) { setGreska(r.podaci.error || "Fakture-IZVOZ se nije mogao učitati."); return; }
+      if (!r.ok) { setGreska(r.podaci.error || "Računi za inozemstvo se nisu mogli učitati."); return; }
       setPregled(r.podaci); setGreska("");
     } catch { setGreska("Nema veze s poslužiteljem."); }
   };
@@ -24939,12 +24996,15 @@ function FaktureIzvozTab({ db, update, showToast, mozeMijenjati, mojId }) {
     <div>
       <div className="card" style={{ padding: 14, marginBottom: 14 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <strong>Fakture-IZVOZ — njemački Rechnung i XRechnung</strong>
+          <strong>Računi za inozemstvo (DE) — njemački Rechnung i XRechnung</strong>
           <span className="f-mono" style={{ fontSize: 11, padding: "2px 7px", border: "1px solid var(--line)", color: pregled.most?.povezan ? "var(--green)" : "var(--rust)" }}>{pregled.most?.povezan ? "MOST JE POVEZAN" : "MOST NIJE POVEZAN"}</span>
         </div>
         <div style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 6 }}>
           1) Izdajte račun u Konplastu s iznosom iz stupca „Iznos za Konplast” (RN u napomeni). 2) Kad most donese račun u ERP (nekoliko minuta), kliknite „Rechnung”.
           3) Most složi Rechnung s Aufmaß/Abrechnungom i potpisanim skenovima CMR-a i otpremnica (mapa <span className="f-mono">Fakture\Otpremnice</span> projekta) i spremi ga u <span className="f-mono">ECON_Fakture-IZVOZ</span> i u mapu računa projekta. 4) „XRechnung”.
+        </div>
+        <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 6 }}>
+          Pojmovi: Rechnung = račun · Abschlagsrechnung = privremena situacija · Schlussrechnung = okončana situacija · A-Konto = predujam (avans) · Aufmaß / Abrechnung = obračun izvedenih količina · Nachlass = popust · Zahlungsziel = rok plaćanja.
         </div>
       </div>
 
@@ -26283,31 +26343,22 @@ function BankaTab({ showToast, mozeMijenjati }) {
 // fakture, podloge za fakturu, nedovršena proizvodnja, analiza projekata, produktivnost).
 function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, showToast, mojaPozicija, mojId }) {
   const dozvKartice = dozvoljeneKarticeModula(mojaPozicija, modul);
-  // Razduženje materijala nije kartica pozicije: vide ga samo direktor i glavni administrator (i poslužitelj to provjerava).
-  const vidiRazduzenje = modul === "fakturiranje" && NADZOR_POZICIJE.includes(mojaPozicija?.id);
-  // Banka (bankovni izvodi i stanje na kontu) nije kartica pozicije: vidi je samo popis pristupa — poslužitelj kaže smije li (i sam to provjerava).
-  const [vidiBanku, setVidiBanku] = useState(false);
-  useEffect(() => {
-    if (modul !== "fakturiranje") return undefined;
-    let ziv = true;
-    potrosniApi("GET", "/api/izvodi/smijem").then((r) => { if (ziv) setVidiBanku(!!r?.smije); }).catch(() => {});
-    return () => { ziv = false; };
-  }, [modul]);
-  // Računi naplata i Računi ulazni (specifikacija faktura, knjiga ulaznih, izvodi): popis pristupa kao Banka — poslužitelj kaže smije li.
-  const [vidiRacune, setVidiRacune] = useState(false);
-  useEffect(() => {
-    if (modul !== "fakturiranje") return undefined;
-    let ziv = true;
-    potrosniApi("GET", "/api/racuni/smijem").then((r) => { if (ziv) setVidiRacune(!!r?.smije); }).catch(() => {});
-    return () => { ziv = false; };
-  }, [modul]);
-  const tabovi = [...dozvKartice, ...(vidiRazduzenje ? [{ key: "razduzenje", naziv: "Razduženje materijala" }] : []),
-    ...(vidiRacune ? [{ key: "racuninaplata", naziv: "Računi naplata" }, { key: "racuniulazni", naziv: "Računi ulazni" }] : []),
-    ...(vidiBanku ? [{ key: "banka", naziv: "Banka" }, { key: "ktostanje", naziv: "Kto stanje" }] : [])];
+  // Financije: kartice u skupinama (karticeFinancija). Novac (Kto stanje, Kupci – potraživanja, Dobavljači – obveze, Banka) vidi samo popis
+  // pristupa uz šifru Banke; Razduženje direktor / glavni administrator / prokurist i pozicija s izričito uključenom kvačicom (poslužitelj provjerava).
+  const vidljivostNovca = useVidljivostNovca(modul === "fakturiranje");
+  const vidiBanku = vidljivostNovca.banka, vidiRacune = vidljivostNovca.racuni;
+  const tabovi = modul === "fakturiranje" ? karticeFinancija(mojaPozicija, vidljivostNovca) : dozvKartice;
+  const vidiRazduzenje = tabovi.some((k) => k.key === "razduzenje");
   const [tab, setTab] = useState(tabovi[0]?.key || "");
   useKarticaIzIzbornika(modul, tab, setTab, tabovi);
   useEffect(() => { if (!tabovi.some((k) => k.key === tab)) setTab(tabovi[0]?.key || ""); }, [tabovi, tab]);
-  const mozeFakture = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "fakture").izmjene;
+  // zadnja otvorena kartica u svakoj skupini — klik na skupinu vraća na nju
+  const zadnjaUGrupi = useRef({});
+  const grupaTaba = tabovi.find((k) => k.key === tab)?.grupa || null;
+  useEffect(() => { if (grupaTaba) zadnjaUGrupi.current[grupaTaba] = tab; }, [grupaTaba, tab]);
+  const grupeFinancija = modul === "fakturiranje" ? GRUPE_FINANCIJA.filter((g) => tabovi.some((k) => k.grupa === g.key)) : [];
+  const vidljiviTabovi = grupeFinancija.length > 1 && grupaTaba ? tabovi.filter((k) => k.grupa === grupaTaba) : tabovi;
+  const mozeFakture = false; // kartica Fakture je skrivena (vidi KARTICE_MODULA) — nema ni gumba "Kreiraj fakturu" u podlogama
   const mozeOtpremnice = dozvolaZaKarticu(mojaPozicija, "otpremnice", "otpremnice").izmjene;
   const mozePodloge = dozvolaZaKarticu(mojaPozicija, "fakturiranje", "podloge").izmjene;
   const mozeCmr = dozvolaZaKarticu(mojaPozicija, "otpremnice", "cmr").izmjene;
@@ -26353,9 +26404,17 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
     <div>
       {modul === "otpremnice"
         ? <PageHeader title="Otpremnice i CMR" icon={PackageCheck} subtitle="Otpremnice kupcima i kooperantima, CMR teretni listovi" />
-        : <PageHeader title="Financije" icon={Receipt} subtitle="Fakture, podloge za fakturu i financijski izvještaji" />}
-      <div style={{ display: "flex", gap: 20, borderBottom: "1px solid var(--line)", marginBottom: 16 }}>
-        {tabovi.map((k) => <div key={k.key} className={`nav-tab ${tab === k.key ? "active" : ""}`} onClick={() => setTab(k.key)}>{k.naziv}</div>)}
+        : <PageHeader title="Financije" icon={Receipt} subtitle="Fakturiranje, novac, mjesečno zatvaranje i izvještaji" />}
+      {grupeFinancija.length > 1 && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+          {grupeFinancija.map((g) => (
+            <button key={g.key} className={`btn btn-sm ${grupaTaba === g.key ? "btn-primary" : "btn-ghost"}`}
+              onClick={() => { const zadnja = zadnjaUGrupi.current[g.key]; setTab(tabovi.some((k) => k.key === zadnja) ? zadnja : tabovi.find((k) => k.grupa === g.key).key); }}>{g.naziv}</button>
+          ))}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 20, borderBottom: "1px solid var(--line)", marginBottom: 16, flexWrap: "wrap" }}>
+        {vidljiviTabovi.map((k) => <div key={k.key} className={`nav-tab ${tab === k.key ? "active" : ""}`} onClick={() => setTab(k.key)}>{k.naziv}</div>)}
       </div>
 
       {tab === "otpremnice" && <OtpremniceTab db={db} update={update} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozeOtpremnice} />}
@@ -26363,7 +26422,7 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
       {tab === "statistika" && <StatistikaIsporukaTab db={db} update={update} showToast={showToast} mojId={mojId} mozeMijenjati={dozvolaZaKarticu(mojaPozicija, "otpremnice", "statistika").izmjene} />}
       {tab === "podloge" && <PodlogeZaFakturuTab db={db} update={update} showToast={showToast} mozeMijenjati={mozePodloge} mozeFakture={mozeFakture} onNapraviFakturu={otvoriFakturuIzPodloge} />}
       {tab === "fakturirano" && <FakturiranoPoMjesecimaTab db={db} />}
-      {tab === "razduzenje" && vidiRazduzenje && <RazduzenjeMaterijalaTab db={db} showToast={showToast} />}
+      {tab === "razduzenje" && vidiRazduzenje && <RazduzenjeMaterijalaTab db={db} showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true && (NADZOR_POZICIJE.includes(mojaPozicija?.id) || dozvolaZaKarticu(mojaPozicija, "fakturiranje", "razduzenje").izmjene)} />}
       {tab === "banka" && vidiBanku && <BankaTab showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} />}
       {/* Kto stanje: isti pristup kao Banka (popis + šifra Banke), odluka vlasnika 30.12.2026. */}
       {tab === "ktostanje" && vidiBanku && <RacuniSaSifromBanke>{(api) => <KtoStanjeTab api={api} db={db} showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} preuzmiDatoteku={preuzmiDatoteku} />}</RacuniSaSifromBanke>}
@@ -26620,7 +26679,7 @@ function PartneriPage({ db, update, showToast, mojaPozicija }) {
           {tab === "kupci" && (
             <Field label="Zahlungsziel — rok plaćanja (dana)">
               <input className="input f-mono" type="number" min="0" max="365" step="1" style={{ maxWidth: 140 }} value={form.zahlungszielDana ?? ""} placeholder="npr. 14" onChange={(e) => setForm({ ...form, zahlungszielDana: e.target.value === "" ? "" : Math.max(0, Math.min(365, Math.round(Number(e.target.value) || 0))) })} />
-              <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>Za Rechnung iz Financije → Fakture-IZVOZ: Zahlungsziel = datum računa + ovoliko dana (prazno = 14).</div>
+              <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>Za Rechnung iz Financije → Računi za inozemstvo (DE): Zahlungsziel = datum računa + ovoliko dana (prazno = 14).</div>
             </Field>
           )}
           {tab === "kupci" && (() => {
@@ -30317,8 +30376,11 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
                     </label>
                     {otvoren && (
                       <div style={{ marginLeft: 25, marginTop: 8, display: "grid", gap: 6 }}>
-                        {(KARTICE_MODULA[m.key]?.kartice || []).map((k) => {
-                          const { pristup, izmjene, grupe } = dozvolaZaKarticu(pozForm, m.key, k.key);
+                        {(KARTICE_MODULA[m.key]?.kartice || []).filter((k) => !k.skrivena).map((k) => {
+                          // kartica sa zadano: false (Razduženje): direktor, glavni administrator i prokurist je vide uvijek
+                          const uvijek = k.zadano === false && NADZOR_POZICIJE.includes(pozForm.id);
+                          const d0 = dozvolaZaKarticu(pozForm, m.key, k.key);
+                          const { pristup, izmjene, grupe } = uvijek ? { pristup: true, izmjene: pozForm.samoPregled !== true, grupe: null } : d0;
                           // Evidencija rada: pozicija može vidjeti samo neke grupe zaposlenika (po zadanom sve)
                           const ogranicivaGrupe = m.key === "evidencijasati" && k.key === "evidencija";
                           const GRUPE_EVIDENCIJE = [["radiona", "Radiona"], ["praktikant", "Praktikanti"], ["ostalo", "Tehnički ured i administracija"], ["kooperant", "Kooperanti"], ["montazaDE", "Montaža DE"]];
@@ -30331,12 +30393,12 @@ function ZaposleniciPage({ db, update, showToast, refetchKljuc, mojaPozicija, mo
                           return (
                             <div key={k.key}>
                               <div style={{ display: "flex", alignItems: "center", gap: 16, fontSize: 12 }}>
-                                <span style={{ flex: 1, color: "var(--ink-soft)" }}>{k.naziv}</span>
-                                <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
-                                  <input type="checkbox" checked={pristup} onChange={(e) => postaviKarticu(m.key, k.key, "pristup", e.target.checked)} /> Pristup
+                                <span style={{ flex: 1, color: "var(--ink-soft)" }}>{k.naziv}{k.zadano === false && <span style={{ fontSize: 11, color: "var(--ink-faint)" }}>{uvijek ? " (ova pozicija uvijek)" : " (po zadanom isključeno)"}</span>}</span>
+                                <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: uvijek ? "not-allowed" : "pointer" }}>
+                                  <input type="checkbox" checked={pristup} disabled={uvijek} onChange={(e) => postaviKarticu(m.key, k.key, "pristup", e.target.checked)} /> Pristup
                                 </label>
-                                <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: pristup && !pozForm.samoPregled ? "pointer" : "not-allowed", opacity: pristup && !pozForm.samoPregled ? 1 : 0.4 }}>
-                                  <input type="checkbox" checked={izmjene} disabled={!pristup || pozForm.samoPregled === true} onChange={(e) => postaviKarticu(m.key, k.key, "izmjene", e.target.checked)} /> Izmjene
+                                <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: pristup && !uvijek && !pozForm.samoPregled ? "pointer" : "not-allowed", opacity: pristup && !uvijek && !pozForm.samoPregled ? 1 : 0.4 }}>
+                                  <input type="checkbox" checked={izmjene} disabled={uvijek || !pristup || pozForm.samoPregled === true} onChange={(e) => postaviKarticu(m.key, k.key, "izmjene", e.target.checked)} /> Izmjene
                                 </label>
                               </div>
                               {ogranicivaGrupe && pristup && (

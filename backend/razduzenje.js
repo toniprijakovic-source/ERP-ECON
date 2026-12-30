@@ -56,6 +56,18 @@ function ocistiRedove(redovi) {
   });
 }
 
+// Direktor, glavni administrator, prokurist — i pozicija kojoj je u Pozicijama izričito uključena kartica Financije → Razduženje
+// materijala (po zadanom isključena; odluka vlasnika 30.12.2026.: računovodstvo radi mjesečno zatvaranje). Izmjene: nije "samo pregled"
+// i (za poziciju po kvačici) izmjene kartice nisu isključene. Isto koristi dokumenti-z.js (Excel zaključanog mjeseca na Z:).
+function smijeRazduzenje(pozicija, pozicijeNadzor = [], { izmjena = false } = {}) {
+  const nadzor = pozicijeNadzor.includes(pozicija?.id);
+  const d = pozicija?.karticeDozvole?.fakturiranje?.razduzenje;
+  const poKartici = (pozicija?.moduli || []).includes("fakturiranje") && d?.pristup === true;
+  if (!nadzor && !poKartici) return false;
+  if (!izmjena) return true;
+  return pozicija?.samoPregled !== true && (nadzor || d?.izmjene !== false);
+}
+
 function registrirajRazduzenje(app, d) {
   const { pool, autentikacija, ucitajPozicijuZaposlenika, ucitajKljuc, pozicijeNadzor = [] } = d;
 
@@ -78,9 +90,10 @@ function registrirajRazduzenje(app, d) {
       res.status(500).json({ error: "Greška na poslužitelju — pokušaj ponovno." });
     }
   };
-  const trazNadzor = async (req) => {
+  const trazNadzor = async (req, { izmjena = false } = {}) => {
     const pozicija = await ucitajPozicijuZaposlenika(req.zaposlenikId);
-    if (!pozicijeNadzor.includes(pozicija?.id)) throw greska(403, "Razduženje materijala vide samo direktor i glavni administrator.");
+    if (!smijeRazduzenje(pozicija, pozicijeNadzor)) throw greska(403, "Razduženje materijala vam nije dostupno (Pozicije → Financije → Razduženje materijala).");
+    if (izmjena && !smijeRazduzenje(pozicija, pozicijeNadzor, { izmjena: true })) throw greska(403, "Razduženje materijala možete samo pregledati.");
     const ja = ((await ucitajKljuc("zaposlenici")) || []).find((z) => z.id === req.zaposlenikId);
     return imeZaposlenika(ja);
   };
@@ -116,7 +129,7 @@ function registrirajRazduzenje(app, d) {
   // Početno stanje: { mjesec (prvi mjesec u ERP-u), stavke: [{ kod, naziv, iznos }], izvori: [nazivi datoteka], zanemareno } — samo dok nijedan
   // mjesec nije zaključan.
   app.put("/api/razduzenje/pocetno", autentikacija, obradi(async (req, res) => {
-    const ime = await trazNadzor(req);
+    const ime = await trazNadzor(req, { izmjena: true });
     const b = req.body || {};
     if (!MJESEC.test(String(b.mjesec || ""))) throw greska(400, "Neispravan prvi mjesec.");
     if ((await sviZapisi()).some((z) => z.zakljucano)) throw greska(409, "Neki je mjesec već zaključan — početno stanje se više ne mijenja.");
@@ -127,7 +140,7 @@ function registrirajRazduzenje(app, d) {
 
   // Ručne ispravke otvorenog mjeseca: { rucno: { "<RN>": { udio (0–100) ili null, dodatak } } }
   app.put("/api/razduzenje/mjesec/:mjesec", autentikacija, obradi(async (req, res) => {
-    const ime = await trazNadzor(req);
+    const ime = await trazNadzor(req, { izmjena: true });
     const m = String(req.params.mjesec || "");
     provjeriOtvoreni(await sviZapisi(), m);
     const podaci = { rucno: ocistiRucno(req.body?.rucno) };
@@ -137,7 +150,7 @@ function registrirajRazduzenje(app, d) {
 
   // Zaključavanje: { rucno, redovi, ukupno } — redovi kakve je korisnik pregledao (izračun u aplikaciji); poslije se ne mijenjaju.
   app.post("/api/razduzenje/mjesec/:mjesec/zakljuci", autentikacija, obradi(async (req, res) => {
-    const ime = await trazNadzor(req);
+    const ime = await trazNadzor(req, { izmjena: true });
     const m = String(req.params.mjesec || "");
     provjeriOtvoreni(await sviZapisi(), m);
     const redovi = ocistiRedove(req.body?.redovi);
@@ -149,7 +162,7 @@ function registrirajRazduzenje(app, d) {
 
   // Otključavanje samo zadnjeg zaključanog mjeseca (ispravak greške); ručne ispravke ostaju.
   app.post("/api/razduzenje/mjesec/:mjesec/otkljucaj", autentikacija, obradi(async (req, res) => {
-    const ime = await trazNadzor(req);
+    const ime = await trazNadzor(req, { izmjena: true });
     const m = String(req.params.mjesec || "");
     if (!MJESEC.test(m)) throw greska(400, "Neispravan mjesec.");
     const zapisi = await sviZapisi();
@@ -163,4 +176,4 @@ function registrirajRazduzenje(app, d) {
   return { pripremi };
 }
 
-module.exports = { registrirajRazduzenje, fakturiranoPoKodu, ocistiRucno, ocistiRedove };
+module.exports = { smijeRazduzenje, registrirajRazduzenje, fakturiranoPoKodu, ocistiRucno, ocistiRedove };

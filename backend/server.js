@@ -188,6 +188,9 @@ const KARTICE_MODULA = {
     // fakturiranje lista idu rutama /api/izvoz/* (fakture-izvoz.js, ovlast = ova kartica); ovdje podaci za izračun i ispis (otpremnice, CMR,
     // narudžbe, kupci s Zahlungszielom, postavke tvrtke, zaposlenici za "Durch"). Piše samo e-adresu kupca za XRechnung (xrechnungPostavke).
     izvoz: { citanje: ["projekti", "kupci", "otpremnice", "cmr", "narudzbe", "podlogeZaFakturu", "postavkeTvrtke", "zaposlenici", "xrechnungPostavke"], pisanje: ["xrechnungPostavke"] },
+    // Razduženje materijala (zadano isključeno, ZADANO_ISKLJUCENE): izračun u pregledniku treba izdatnice, materijale, troškove računa
+    // (narudzbenice) i nedovršenu proizvodnju; zapis mjeseca ide rutama /api/razduzenje (backend/razduzenje.js).
+    razduzenje: { citanje: ["projekti", "izdatnice", "materijali", "narudzbenice", "nedovrsenaProizvodnja", "otpremnice", "narudzbe"], pisanje: [] },
     nedovrsena: { citanje: ["nedovrsenaProizvodnja", "projekti", "radniNalozi", "satiPoNalogu", "izdatnice", "materijali", "otpremnice", "narudzbe", "kupci", "dobavljaci", "narudzbeTransporta", "narudzbenice"], pisanje: ["nedovrsenaProizvodnja"] },
     analiza: { citanje: ["projekti", "radniNalozi", "ponude", "izdatnice", "materijali", "kupci", "cjenikRada", "katalogProfila", "kvaliteteMaterijala", "narudzbenice"], pisanje: [] },
     // Produktivnost (kg/h): po projektima masa ÷ sati upisani na naloge, po mjesecima isporučena masa ÷ sati
@@ -288,8 +291,11 @@ const IZMJENE_ZADANO_SAMO = { proizvodnja: { obavijesti: ["voditelj proizvodnje"
 
 // Dozvola za jednu karticu jednog modula — po zadanom TRUE (naslijeđeno od dodjele modula),
 // osim ako je admin za tu točno tu poziciju/modul/karticu eksplicitno postavio false (ili kartica ima IZMJENE_ZADANO_SAMO).
+// Kartice koje se vide samo uz izričito uključenu kvačicu (isto kao zadano: false u App.jsx KARTICE_MODULA).
+const ZADANO_ISKLJUCENE = { fakturiranje: ["razduzenje"] };
 function dozvolaZaKarticu(pozicija, modulKey, karticaKey) {
   const eksplicitno = pozicija?.karticeDozvole?.[modulKey]?.[karticaKey];
+  if (ZADANO_ISKLJUCENE[modulKey]?.includes(karticaKey) && eksplicitno?.pristup !== true) return { pristup: false, izmjene: false };
   const samo = IZMJENE_ZADANO_SAMO[modulKey]?.[karticaKey];
   const zadanoIzmjene = !samo || samo.includes(String(pozicija?.naziv || "").trim().toLowerCase());
   return { pristup: eksplicitno?.pristup !== false, izmjene: pozicija?.samoPregled === true ? false : eksplicitno?.izmjene === undefined ? zadanoIzmjene : eksplicitno.izmjene !== false };
