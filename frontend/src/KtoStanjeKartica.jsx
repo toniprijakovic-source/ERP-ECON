@@ -3,7 +3,7 @@
 // projekcija prihoda iz planiranih isporuka). RBA i Deutsche Bank odvojeno; prijašnje godine iz Excela (uvoz) ili izvoda.
 // Vidi samo popis pristupa kartice Banka, uz šifru Banke (omotač RacuniSaSifromBanke u App.jsx).
 import React, { useEffect, useMemo, useState } from "react";
-import { KTO_POCETAK, projekcijaPrihoda, izracunKto, ZADANO_UKLJUCI, redoviZaExcel, dodajMjesece, NAZIV_PONAVLJANJA, NAZIV_KATEGORIJE } from "./ktoStanje.js";
+import { KTO_POCETAK, projekcijaPrihoda, izracunKto, stanjeBanke, ZADANO_UKLJUCI, redoviZaExcel, dodajMjesece, NAZIV_PONAVLJANJA, NAZIV_KATEGORIJE } from "./ktoStanje.js";
 import { napraviXlsx } from "./xlsxStil.js";
 
 const novac = (n, valuta = "EUR") => new Intl.NumberFormat("hr-HR", { style: "currency", currency: valuta, maximumFractionDigits: 2 }).format(Number(n) || 0);
@@ -40,6 +40,31 @@ function Prozor({ naslov, onClose, children, podnozje, sirina = 560 }) {
     </div>
   );
 }
+// Stanje računa na vrhu (kao kartica Banka): klik odabire račun; upozorenja izvoda i mosta te razlika prema zadnjem izvodu.
+const dana = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? "dan" : "dana"}`;
+function BankaVrh({ sazetak, racun, onOdaberi }) {
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10, marginBottom: 12 }}>
+      {sazetak.racuni.map((r) => {
+        const upozorenja = [...r.upozorenja, ...(Math.abs(r.razlika) > 0.01 ? [`Stanje ovdje nije jednako završnom stanju zadnjeg izvoda (${novac(r.zadnji?.zavrsno)}), razlika ${novac(r.razlika)} — provjerite izvode na kartici Banka – izvodi.`] : [])];
+        return (
+          <button type="button" key={r.kljuc} className="card" onClick={() => onOdaberi(r.kljuc)} aria-pressed={r.kljuc === racun}
+            style={{ padding: "10px 14px", textAlign: "left", cursor: "pointer", font: "inherit", color: "inherit", width: "100%", display: "flex", flexDirection: "column", justifyContent: "flex-start", outline: r.kljuc === racun ? "2px solid var(--accent, #e0a800)" : "none" }}>
+            <div style={{ fontSize: 12, color: "var(--ink-soft)", fontWeight: 600 }}>{r.naziv} — na računu</div>
+            <div className="f-mono" style={{ fontSize: 19, fontWeight: 700, color: r.stanje < 0 ? CRVENA : "var(--ink)" }}>{novac(r.stanje)}</div>
+            <div style={{ fontSize: 11.5, color: "var(--ink-faint)" }}>
+              {r.zadnji ? `zadnji izvod ${dat(r.zadnji.datum)}${r.zadnji.broj ? ` (br. ${r.zadnji.broj})` : ""}${r.danaOdZadnjeg > 0 ? `, prije ${dana(r.danaOdZadnjeg)}` : ""}` : "nema izvoda"}
+              {r.donosIzracunat ? " · donos izračunat (izvod bez početnog stanja)" : ""}
+            </div>
+            {upozorenja.map((u) => <div key={u} style={{ marginTop: 5, fontSize: 11.5, color: CRVENA }}>⚠ {u}</div>)}
+          </button>
+        );
+      })}
+      {sazetak.racuni.length > 1 && <Kartica naslov="Ukupno na računima" vrijednost={novac(sazetak.ukupno)} pod={sazetak.racuni.map((r) => r.naziv).join(" + ")} />}
+    </div>
+  );
+}
+
 const Polje = ({ label, children }) => <label style={{ display: "block", marginBottom: 10 }}><span className="label" style={{ display: "block", fontSize: 12, marginBottom: 3 }}>{label}</span>{children}</label>;
 
 // Boja retka plana (kao Excel: ružičasto = očekivani priljev po računu, crno = odljev, crveno = sporno; zeleno = projekcija iz isporuka).
@@ -150,6 +175,7 @@ export function KtoStanjeTab({ api, db, showToast, mozeMijenjati, preuzmiDatotek
 
   const racunStanje = podaci?.racuni?.find((r) => r.kljuc === racun) || null;
   const izracun = useMemo(() => izracunKto({ podaci, racun, projekcija, ukljuci, danas, doDatuma }), [podaci, racun, ukljuci, doDatuma, danas, projekcija]);
+  const banka = useMemo(() => stanjeBanke({ podaci, danas }), [podaci, danas]);
 
   const spremiPlan = async (st) => {
     try { await api("PUT", "/api/kto/plan", st); showToast("Stavka plana spremljena."); setForma(null); ucitaj(); } catch (e) { showToast(e.message); }
@@ -225,6 +251,7 @@ export function KtoStanjeTab({ api, db, showToast, mozeMijenjati, preuzmiDatotek
 
   return (
     <div>
+      {banka && <BankaVrh sazetak={banka} racun={racun} onOdaberi={(k) => { setRacun(k); setGodina("tekuce"); }} />}
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
         {[["rba", "RBA"], ["db", "Deutsche Bank"]].map(([k, n]) => <button key={k} className={`btn btn-sm ${racun === k ? "btn-primary" : "btn-ghost"}`} onClick={() => { setRacun(k); setGodina("tekuce"); }}>{n}</button>)}
         <select className="select" style={{ width: "auto" }} value={godina} onChange={(e) => setGodina(e.target.value === "tekuce" ? "tekuce" : Number(e.target.value))}>
@@ -261,7 +288,6 @@ export function KtoStanjeTab({ api, db, showToast, mozeMijenjati, preuzmiDatotek
         })()
       ) : (<>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 10, marginBottom: 12 }}>
-          <Kartica naslov={`Stanje ${naziv} (na računu)`} vrijednost={novac(izracun.stvarno.stanje)} pod={zadnji ? `zadnji izvod ${dat(zadnji.datum)}${zadnji.broj ? ` (br. ${zadnji.broj})` : ""}${zadnji.uskladjeno === false ? " — izvod se ne slaže!" : ""}${racunStanje?.donos?.izracunato ? " · donos izračunat (izvod bez početnog stanja)" : ""}` : "nema izvoda"} boja={izracun.stvarno.stanje < 0 ? CRVENA : undefined} />
           <Kartica naslov={`Stanje ${dat(doDatuma)} (plan)`} vrijednost={novac0(plan.kraj)} boja={plan.kraj < 0 ? CRVENA : undefined} pod={`za ${mjeseci} mj.${racun === "rba" && ukljuci.projekcija ? ", s projekcijom" : ""}`} />
           <Kartica naslov="Najniže stanje u planu" vrijednost={novac0(plan.najnize.saldo)} boja={plan.najnize.saldo < 0 ? CRVENA : undefined} pod={dat(plan.najnize.datum)} />
           <Kartica naslov="Dospjelo, neplaćeno (s PDV-om)" vrijednost={novac0(plan.dospjelo.priljevi + plan.dospjelo.odljevi)} pod={`kupci ${novac0(plan.dospjelo.priljevi)} · dobavljači ${novac0(plan.dospjelo.odljevi)} — u stanju danas`} />

@@ -13,7 +13,7 @@ import { napraviPdfPonudeLasera, PRIJEVODI_PONUDE_LASERA } from "./pdfPonudeLase
 import { statistikaIsporuka, statistikaGodine, tezinaOtpremnice as tezinaOtpremniceLogika, tezinaStavkeOtpremnice, isporucenoPoStavkama } from "./statistikaIsporuka";
 import { satiPoRadnicimaIOperacijama, projektiSaSatima } from "./satiPoProjektu";
 import { sazetakRacuna, oznakaStavke, brojDatoteka } from "./bankovniIzvodi";
-import { NaplataRacunaTab, UlazniRacuniKnjigaTab } from "./RacuniKartice";
+import { NaplataRacunaTab, UlazniRacuniKnjigaTab, PoreznaNaplataTab, KontrolaKnjizenjaTab } from "./RacuniKartice";
 import { KtoStanjeTab } from "./KtoStanjeKartica";
 import { projekcijaPrihoda, sazetakNovca } from "./ktoStanje";
 import { OpremaTab, OdrzavanjeTab } from "./StrojeviAlatKartice";
@@ -2568,7 +2568,7 @@ const dozvoljeneKarticeModula = (pozicija, modulKey) => (KARTICE_MODULA[modulKey
 
 // ---- Financije u skupinama ----
 // Skupine kartica Financija (redom): svakodnevno fakturiranje, novac (samo popis pristupa Novca (Banka) + šifra Banke), mjesečno
-// zatvaranje knjiga, izvještaji. Kartice Novca nisu kartice pozicije: poslužitelj kaže smije li osoba (/api/izvodi/smijem,
+// zatvaranje knjiga, izvještaji. Kartice Novca (i Porezna / Kontrola knjiženja u zatvaranju) nisu kartice pozicije: poslužitelj kaže smije li osoba (/api/izvodi/smijem,
 // /api/racuni/smijem) i sam to provjerava.
 const GRUPE_FINANCIJA = [
   { key: "start", naziv: "Start" }, { key: "fakturiranje", naziv: "Fakturiranje" }, { key: "novac", naziv: "Novac" }, { key: "zatvaranje", naziv: "Mjesečno zatvaranje" }, { key: "izvjestaji", naziv: "Izvještaji" },
@@ -2578,6 +2578,9 @@ const KARTICE_NOVCA = [
   { key: "racuninaplata", naziv: "Kupci – potraživanja", grupa: "novac", uvjet: "racuni" },
   { key: "racuniulazni", naziv: "Dobavljači – obveze", grupa: "novac", uvjet: "racuni" },
   { key: "banka", naziv: "Banka – izvodi", grupa: "novac", uvjet: "banka" },
+  // mjesečno zatvaranje iz istih podataka (izvodi, specifikacija, knjiga ulaznih) — isti pristup kao Kupci / Dobavljači
+  { key: "porezna", naziv: "Porezna – naplata domaćih računa", grupa: "zatvaranje", uvjet: "racuni" },
+  { key: "kontrola", naziv: "Kontrola knjiženja", grupa: "zatvaranje", uvjet: "racuni" },
 ];
 // Smije li prijavljena osoba vidjeti kartice Novca — jedan upit po prijavi (ključ = token), dijele ga bočna traka i stranica Financija.
 let vidljivostNovca = { token: null, obecanje: null, vrijednost: null };
@@ -20810,6 +20813,36 @@ function FakturiranoPoMjesecimaTab({ db }) {
   );
 }
 
+// Filtar popisa po godini, kupcu i tekstu (Podloge za fakturu, Izrađeni Rechnungi). Zadano sve godine (kao prije filtra — na prijelazu
+// godine prošlogodišnji retci ne nestaju sami); izbor se pamti dok je kartica otvorena. datum / kupacId / tekst = funkcije retka.
+function useFiltarPopisa(redovi, kupciSvi, { datum, kupacId, tekst }) {
+  const [godina, setGodina] = useState("");
+  const [kupac, setKupac] = useState("");
+  const [trazi, setTrazi] = useState("");
+  const godine = [...new Set(redovi.map((r) => String(datum(r) || "").slice(0, 4)).filter((g) => /^\d{4}$/.test(g)))].sort().reverse();
+  const g = godina;
+  const ids = new Set(redovi.map(kupacId).filter(Boolean));
+  const kupci = (kupciSvi || []).filter((k) => ids.has(k.id)).sort((a, b) => String(a.naziv || "").localeCompare(String(b.naziv || ""), "hr"));
+  const q = trazi.trim().toLowerCase();
+  const filtrirano = redovi.filter((r) => (!g || String(datum(r) || "").startsWith(g)) && (!kupac || kupacId(r) === kupac) && (!q || String(tekst(r) || "").toLowerCase().includes(q)));
+  return { godine, godina: g, setGodina, kupac, setKupac, trazi, setTrazi, kupci, filtrirano, ukupno: redovi.length };
+}
+// prikazano: koliko je redaka stvarno u tablici (kad se prikazuje samo dio filtriranih)
+function FiltarPopisa({ f, placeholder, prikazano = f.filtrirano.length }) {
+  return (
+    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", margin: "8px 0" }}>
+      <select className="select" style={{ width: "auto" }} value={f.godina} onChange={(e) => f.setGodina(e.target.value)} aria-label="Godina">
+        <option value="">Sve godine</option>{f.godine.map((g) => <option key={g} value={g}>{g}.</option>)}
+      </select>
+      <select className="select" style={{ width: "auto", maxWidth: 280 }} value={f.kupac} onChange={(e) => f.setKupac(e.target.value)} aria-label="Kupac">
+        <option value="">Svi kupci</option>{f.kupci.map((k) => <option key={k.id} value={k.id}>{k.naziv}</option>)}
+      </select>
+      <input className="input" style={{ maxWidth: 240 }} placeholder={placeholder} value={f.trazi} onChange={(e) => f.setTrazi(e.target.value)} />
+      <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>Prikazano {prikazano} od {f.ukupno}{prikazano < f.filtrirano.length ? ` (filtru odgovara ${f.filtrirano.length})` : ""}</span>
+    </div>
+  );
+}
+
 function PodlogeZaFakturuTab({ db, update, showToast, mozeMijenjati = true, mozeFakture = false, onNapraviFakturu }) {
   const [formOpen, setFormOpen] = useState(false); // false | { projektId }
   const [printPodloga, setPrintPodloga] = useState(null);
@@ -20817,6 +20850,9 @@ function PodlogeZaFakturuTab({ db, update, showToast, mozeMijenjati = true, moze
   const [avansOpen, setAvansOpen] = useState(false);
   const projektiAvansa = [...new Set(db.podlogeZaFakturu.filter(jeAvans).map((p) => p.projektId))];
   const projektInfo = (id) => db.projekti.find((p) => p.id === id);
+  const filtar = useFiltarPopisa([...db.podlogeZaFakturu].sort((a, b) => b.datum.localeCompare(a.datum)), db.kupci, {
+    datum: (p) => p.datum, kupacId: (p) => kupacIdPodloge(db, p), tekst: (p) => `${p.broj} ${projektInfo(p.projektId)?.sifra || ""} ${projektInfo(p.projektId)?.naziv || ""}`,
+  });
 
   return (
     <div>
@@ -20840,16 +20876,18 @@ function PodlogeZaFakturuTab({ db, update, showToast, mozeMijenjati = true, moze
           </table>
         </div>
       )}
-      {db.podlogeZaFakturu.length === 0 ? <EmptyState text="Nema izrađenih podloga za fakturu." /> : (
+      {db.podlogeZaFakturu.length === 0 ? <EmptyState text="Nema izrađenih podloga za fakturu." /> : (<>
+        <FiltarPopisa f={filtar} placeholder="Traži broj ili projekt" />
+        {!filtar.filtrirano.length ? <EmptyState text="Nijedna podloga ne odgovara filtru." /> : (
         <table className="erp-table">
           <thead><tr><th>Broj</th><th>Projekt</th><th>Datum</th><th>Za platiti (bez PDV-a)</th>{mozeFakture && <th>Faktura</th>}<th></th></tr></thead>
           <tbody>
-            {[...db.podlogeZaFakturu].sort((a, b) => b.datum.localeCompare(a.datum)).map((p) => {
+            {filtar.filtrirano.map((p) => {
               const faktura = fakturaZaPodlogu(db, p.id);
               return (
                 <tr key={p.id}>
                   <td className="f-mono">{p.broj}{jeAvans(p) && <span className="badge badge-warning" style={{ marginLeft: 6 }}>avans</span>}</td>
-                  <td>{projektInfo(p.projektId)?.sifra || "—"}</td>
+                  <td>{projektInfo(p.projektId)?.sifra || "—"} <span style={{ color: "var(--ink-soft)", fontSize: 12 }}>{projektInfo(p.projektId)?.naziv || ""}</span></td>
                   <td>{fmtDate(p.datum)}</td>
                   <td className="f-mono">{fmtCurDec(p.zaPlatiti)}</td>
                   {mozeFakture && <td><FakturaPodloge faktura={faktura} /></td>}
@@ -20863,7 +20901,8 @@ function PodlogeZaFakturuTab({ db, update, showToast, mozeMijenjati = true, moze
             })}
           </tbody>
         </table>
-      )}
+        )}
+      </>)}
       {formOpen && <PodlogaZaFakturuFormModal db={db} update={update} showToast={showToast} pocetniProjektId={formOpen.projektId} onClose={() => setFormOpen(false)} />}
       {avansOpen && <AvansPodlogaModal db={db} update={update} showToast={showToast} onClose={(nova) => { setAvansOpen(false); if (nova) setPrintPodloga(nova); }} />}
       {printPodloga && <PodlogaZaFakturuPrikaz db={db} podloga={printPodloga} onClose={() => setPrintPodloga(null)} />}
@@ -24985,6 +25024,13 @@ function FaktureIzvozTab({ db, update, showToast, mozeMijenjati, mojId }) {
   useEffect(() => { if (!radi && !otvoren) return undefined; const t = setInterval(ucitaj, 5000); return () => clearInterval(t); }, [radi, !!otvoren]);
 
   const racuni = pregled?.racuni || [];
+  const [sviRacuni, setSviRacuni] = useState(false);
+  const filtarRacuna = useFiltarPopisa(racuni, db.kupci, {
+    // kupac kao u Podlogama: kod Rechnunga iz podloge kupac narudžbe ima prednost pred kupcem projekta
+    datum: (r) => r.datum, kupacId: (r) => { const pd = r.vrsta === "podloga" ? (db.podlogeZaFakturu || []).find((x) => x.id === r.izvorId) : null; return pd ? kupacIdPodloge(db, pd) : db.projekti.find((p) => p.id === r.projektId)?.kupacId || ""; },
+    tekst: (r) => { const p = db.projekti.find((x) => x.id === r.projektId); return `${r.broj} ${p?.sifra || ""} ${p?.naziv || ""} ${r.podaci?.naslov || ""}`; },
+  });
+  const prikazaniRacuni = sviRacuni ? filtarRacuna.filtrirano : filtarRacuna.filtrirano.slice(0, 100);
   const kandidatiIzvoza = useMemo(() => (pregled ? kandidatiFaktureIzvoz({ obracuni: pregled.obracuni, projekti: db.projekti, kupci: db.kupci, podloge: db.podlogeZaFakturu, narudzbe: db.narudzbe, racuniIzvoza: racuni, sStarijima }) : []), [pregled, db.projekti, db.kupci, db.podlogeZaFakturu, db.narudzbe, sStarijima]);
   const zadnjiZadatak = (filtar) => (pregled?.zadaci || []).filter(filtar).sort((a, b) => String(b.kreirano).localeCompare(String(a.kreirano)))[0] || null;
   const projektPoId = (id) => db.projekti.find((p) => p.id === id);
@@ -25054,10 +25100,12 @@ function FaktureIzvozTab({ db, update, showToast, mozeMijenjati, mojId }) {
         <strong>Izrađeni Rechnungi ({racuni.length})</strong>
         {!racuni.length ? <EmptyState text="Još nema Rechnunga izrađenih u ERP-u." /> : (
           <div style={{ overflowX: "auto", marginTop: 8 }}>
+            <FiltarPopisa f={filtarRacuna} placeholder="Traži broj ili projekt" prikazano={prikazaniRacuni.length} />
+            {!filtarRacuna.filtrirano.length && <EmptyState text="Nijedan Rechnung ne odgovara filtru." />}
             <table className="erp-table" style={{ width: "100%" }}>
               <thead><tr><th>Račun</th><th>Projekt</th><th>Datum</th><th style={{ textAlign: "right" }}>Iznos</th><th>Rechnung na Z:</th><th>XRechnung</th><th></th></tr></thead>
               <tbody>
-                {racuni.slice(0, 80).map((r) => {
+                {prikazaniRacuni.map((r) => {
                   const p = projektPoId(r.projektId);
                   const zr = zadnjiZadatak((z) => z.vrsta === "izvoz-rechnung" && z.izvozId === r.id);
                   const zx = zadnjiZadatak((z) => z.vrsta === "xrechnung" && z.racunBroj === r.broj && z.projektId === r.projektId);
@@ -25088,6 +25136,7 @@ function FaktureIzvozTab({ db, update, showToast, mozeMijenjati, mojId }) {
                 })}
               </tbody>
             </table>
+            {filtarRacuna.filtrirano.length > prikazaniRacuni.length && <Btn size="sm" variant="ghost" style={{ marginTop: 8 }} onClick={() => setSviRacuni(true)}>Prikazano {prikazaniRacuni.length} od {filtarRacuna.filtrirano.length} — prikaži sve</Btn>}
           </div>
         )}
       </div>
@@ -26333,7 +26382,7 @@ function BankaTab({ showToast, mozeMijenjati }) {
       <div className="card" style={{ padding: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <div style={{ fontSize: 12.5 }}>
-            <strong>Novac (Kto stanje, Kupci – potraživanja, Dobavljači – obveze, Banka – izvodi) vide: </strong>
+            <strong>Novac (Kto stanje, Kupci – potraživanja, Dobavljači – obveze, Banka – izvodi) te Porezna i Kontrola knjiženja vide: </strong>
             {podaci.pristup.zadano ? "samo glavni administrator (zadano)" : podaci.pristup.osobe.map((o) => o.ime).join(", ")}
             {!podaci.pristup.zadano && podaci.pristup.tko && <span style={{ color: "var(--ink-faint)", fontSize: 11.5 }}> — zadnju izmjenu: {podaci.pristup.tko}, {fmtDate(podaci.pristup.vrijeme)}</span>}
           </div>
@@ -26546,8 +26595,10 @@ function FakturiranjePage({ modul = "fakturiranje", db, update, patchProjekt, sh
       {tab === "banka" && vidiBanku && <BankaTab showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} />}
       {/* Kto stanje: isti pristup kao Banka (popis + šifra Banke), odluka vlasnika 30.12.2026. */}
       {tab === "ktostanje" && vidiBanku && <RacuniSaSifromBanke>{(api) => <KtoStanjeTab api={api} db={db} showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} preuzmiDatoteku={preuzmiDatoteku} />}</RacuniSaSifromBanke>}
-      {tab === "racuninaplata" && vidiRacune && <RacuniSaSifromBanke>{(api) => <NaplataRacunaTab api={api} showToast={showToast} mozeMijenjati={mojaPozicija?.samoPregled !== true} preuzmiDatoteku={preuzmiDatoteku} />}</RacuniSaSifromBanke>}
-      {tab === "racuniulazni" && vidiRacune && <RacuniSaSifromBanke>{(api) => <UlazniRacuniKnjigaTab api={api} />}</RacuniSaSifromBanke>}
+      {tab === "racuninaplata" && vidiRacune && <RacuniSaSifromBanke>{(api) => <NaplataRacunaTab api={api} otvoriKarticu={setTab} />}</RacuniSaSifromBanke>}
+      {tab === "racuniulazni" && vidiRacune && <RacuniSaSifromBanke>{(api) => <UlazniRacuniKnjigaTab api={api} otvoriKarticu={setTab} />}</RacuniSaSifromBanke>}
+      {tab === "porezna" && vidiRacune && <RacuniSaSifromBanke>{(api) => <PoreznaNaplataTab api={api} showToast={showToast} preuzmiDatoteku={preuzmiDatoteku} />}</RacuniSaSifromBanke>}
+      {tab === "kontrola" && vidiRacune && <RacuniSaSifromBanke>{(api) => <KontrolaKnjizenjaTab api={api} />}</RacuniSaSifromBanke>}
       {tab === "izvoz" && <FaktureIzvozTab db={db} update={update} showToast={showToast} mozeMijenjati={mozeIzvoz} mojId={mojId} />}
       {tab === "nedovrsena" && <NedovrsenaProizvodnjaView db={db} update={update} showToast={showToast} mozeMijenjati={mozeNedovrsenu} mojId={mojId} />}
       {tab === "produktivnost" && <ProduktivnostView db={db} patchProjekt={patchProjekt} showToast={showToast} mozeMijenjati={mozeProduktivnost} />}

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { razvijPlan, projekcijaPrihoda, stvarniPromet, slozenPlan, dodajMjesece, redoviZaExcel, sazetakNovca, izracunKto } from "./ktoStanje.js";
+import { razvijPlan, projekcijaPrihoda, stvarniPromet, slozenPlan, dodajMjesece, redoviZaExcel, sazetakNovca, izracunKto, stanjeBanke } from "./ktoStanje.js";
 import { napraviXlsx } from "./xlsxStil.js";
 
 // Izmišljeni podaci.
@@ -157,4 +157,44 @@ test("sažetak novca za Start: stanje, najniže u 90 dana, kupci dospjelo, dobav
   // 900 + 300 (kupac danas) − 50 (dospjelo danas) = 1150; 14.1. − 700 = 450
   assert.deepEqual(rba.najnize, { saldo: 450, datum: "2027-01-14" });
   assert.equal(izracunKto({ podaci, racun: "xx", danas, doDatuma: "2027-04-10" }), null);
+});
+
+test("stanje banke na vrhu Kto stanja: stanje, upozorenja izvoda i razlika prema zadnjem izvodu", () => {
+  const sada = Date.parse("2027-01-10T10:00:00Z");
+  const most = { vrijeme: "2027-01-10T09:58:00Z", dostupno: true };
+  const podaci = {
+    racuni: [
+      { kljuc: "rba", naziv: "RBA", donos: { datum: "2027-01-01", iznos: 1000 }, stavke: [{ datum: "2027-01-08", iznos: -100 }], zadnji: { datum: "2027-01-08", zavrsno: 900, broj: "3" } },
+      // nedostaje izvod: stavke daju 400, a zadnji izvod kaže 450
+      { kljuc: "db", naziv: "Deutsche Bank", donos: { datum: "2027-01-01", iznos: 500, izracunato: true }, stavke: [{ datum: "2027-01-02", iznos: -100 }], zadnji: { datum: "2027-01-02", zavrsno: 450, broj: "7" } },
+    ],
+    banka: {
+      rba: { izvodi: [{ datumDo: "2027-01-05", pocetno: 1000, zavrsno: 1000 }, { datumDo: "2027-01-08", pocetno: 1000, zavrsno: 900 }], most },
+      db: { izvodi: [{ datumDo: "2027-01-02", pocetno: 500, zavrsno: 450, uskladjeno: false }], most: null },
+    },
+  };
+  const s = stanjeBanke({ podaci, danas, sada });
+  const [rba, db] = s.racuni;
+  assert.equal(s.ukupno, 1300);
+  assert.equal(rba.stanje, 900);
+  assert.equal(rba.razlika, 0);
+  assert.equal(rba.danaOdZadnjeg, 2);
+  assert.deepEqual(rba.upozorenja, []);
+  assert.equal(db.razlika, -50);
+  assert.equal(db.donosIzracunat, true);
+  assert.ok(db.upozorenja.some((u) => u.includes("ne slaže")));
+  assert.ok(db.upozorenja.some((u) => u.includes("Zadnji izvod je od prije 8 dana")));
+  assert.ok(db.upozorenja.some((u) => u.includes("Most se za ovaj račun još nije javio")));
+  // stariji odgovor poslužitelja bez "banka": bez upozorenja, stanje i razlika i dalje
+  const bez = stanjeBanke({ podaci: { racuni: podaci.racuni }, danas, sada });
+  assert.deepEqual(bez.racuni[0].upozorenja, []);
+  assert.equal(bez.racuni[1].razlika, -50);
+  assert.equal(bez.racuni[1].danaOdZadnjeg, 8);
+  const neslaze = stanjeBanke({ podaci: { racuni: [{ ...podaci.racuni[1], zadnji: { ...podaci.racuni[1].zadnji, uskladjeno: false } }] }, danas, sada });
+  assert.ok(neslaze.racuni[0].upozorenja[0].includes("ne slaže"));
+  // nema izvoda u prozoru Banke (stariji od 400 dana): sažetak iz zadnjeg izvoda — upozorenje o starom izvodu, ne "nema izvoda"
+  const star = stanjeBanke({ podaci: { racuni: [podaci.racuni[1]], banka: { db: { izvodi: [], most } } }, danas, sada });
+  assert.ok(star.racuni[0].upozorenja.some((u) => u.includes("prije 8 dana")));
+  assert.ok(!star.racuni[0].upozorenja.some((u) => u.includes("nema nijednog")));
+  assert.equal(stanjeBanke({ podaci: null, danas }), null);
 });

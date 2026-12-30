@@ -72,6 +72,7 @@ function registrirajKtoStanje(app, d) {
       racuniKnjige.ucitajNaplatu(), racuniKnjige.ucitajUlazne(), sviIzvodi(), pool.query(SQL.plan).then((r) => r.rows), citajKorekcije(),
       pool.query(SQL.povijestSazetak).then((r) => r.rows),
     ]);
+    const banka = await izvodi.racuniIzvoda({ samoStanja: true, ucitani: izv });
     const pr = poRacunu(izv);
     const racuni = ["rba", "db"].map((racun) => {
       const st = K.stanjeRacuna(pr[racun], K.KTO_POCETAK);
@@ -93,6 +94,8 @@ function registrirajKtoStanje(app, d) {
       // godine prije početka za koje postoje izvodi (povijest računa bez Excela, npr. Deutsche Bank)
       godineIzvoda: Object.fromEntries(["rba", "db"].map((r) => [r, [...new Set(pr[r].map((x) => Number(String(x.podaci?.datumDo || "").slice(0, 4))).filter((g) => g && g < Number(K.KTO_POCETAK.slice(0, 4))))].sort()])),
       izvori: { specifikacija: naplata.specifikacija, knjiga: ulazni.knjiga },
+      // stanja izvoda i most po računu, kao kartica Banka (upozorenja na vrhu Kto stanja)
+      banka: Object.fromEntries(banka.map((r) => [r.kljuc, { izvodi: r.izvodi, most: r.most }])),
     });
   }));
 

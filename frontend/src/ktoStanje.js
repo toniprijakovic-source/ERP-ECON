@@ -12,6 +12,7 @@ import { faktorNachlassa } from "./nachlassNarudzbe.js";
 import { stanjeAvansaProjekta } from "./avansi.js";
 import { fakturiraSeOtpremnica, fakturiranjeOtpremnice, nadjiStavkuNarudzbe } from "./podlogeZaFakturu.js";
 import { jeStranaDrzava } from "./statistikaIsporuka.js";
+import { sazetakRacuna, danaIzmedju } from "./bankovniIzvodi.js";
 
 export const KTO_POCETAK = "2027-01-01";
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -287,6 +288,27 @@ export function izracunKto({ podaci, racun, projekcija, ukljuci = ZADANO_UKLJUCI
   const p = slozenPlan({ stavke: sveStavke, korekcije: podaci.korekcije || {}, stanje: stvarno.stanje, danas, doDatuma, ukljuciStaro: ukljuci.staro });
   const iskljucene = sveStavke.filter((s) => podaci.korekcije?.[s.kljuc]?.status === "iskljuceno");
   return { stvarno, plan: p, iskljucene };
+}
+
+// Vrh Kto stanja: po računu stanje (stvarni promet s izvoda), zadnji izvod, upozorenja kao na kartici Banka (podaci.banka: stanja izvoda
+// i most) i razlika prema završnom stanju zadnjeg izvoda (≠ 0 kad izvod nedostaje ili se ne slaže). sada: za testove.
+export function stanjeBanke({ podaci, danas, sada }) {
+  if (!podaci) return null;
+  const racuni = (podaci.racuni || []).map((r) => {
+    const b = podaci.banka?.[r.kljuc];
+    // zadnji izvod je izvan prozora kartice Banka (400 dana): sažetak iz njega, da kartica ne kaže "nema izvoda" uz datum zadnjeg izvoda
+    const zadnjiKaoIzvod = r.zadnji ? [{ datumDo: r.zadnji.datum, broj: r.zadnji.broj, zavrsno: r.zadnji.zavrsno, uskladjeno: r.zadnji.uskladjeno }] : [];
+    const s = b ? sazetakRacuna({ izvodi: b.izvodi?.length ? b.izvodi : zadnjiKaoIzvod, most: b.most || null }, danas, sada) : null;
+    const stanje = stvarniPromet(r).stanje;
+    const izvod = r.zadnji?.zavrsno;
+    // stariji odgovor poslužitelja (bez "banka"): barem upozorenje da se zadnji izvod ne slaže
+    const upozorenja = s ? s.upozorenja : r.zadnji?.uskladjeno === false ? ["Zadnji izvod se ne slaže (početno + stavke ≠ završno)."] : [];
+    return {
+      kljuc: r.kljuc, naziv: r.naziv, stanje, zadnji: r.zadnji || null, danaOdZadnjeg: s ? s.danaOdZadnjeg : r.zadnji ? danaIzmedju(r.zadnji.datum, danas) : null, upozorenja,
+      razlika: izvod == null ? 0 : r2(stanje - izvod), donosIzracunat: !!r.donos?.izracunato,
+    };
+  });
+  return { racuni, ukupno: r2(racuni.reduce((a, r) => a + r.stanje, 0)) };
 }
 
 // Sažetak Novca za karticu Start: po računu stanje (zadnji izvod) i najniže stanje u idućih "dana" dana; kupci i dobavljači iz

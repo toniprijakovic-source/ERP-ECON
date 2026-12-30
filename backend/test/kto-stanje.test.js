@@ -164,6 +164,11 @@ const h = async (metoda, ruta, tijelo, zaglavlja = {}) => {
   const otv = r.j?.otvoreno || [];
   provjeri("otvoreno: 3 rate osiguranja (prva neplaćena), plaća 12/2026; Limar plaćen 4.1. nije u planu", otv.filter((x) => x.rnBr === "OS-1").length === 3 && otv.some((x) => x.vrsta === "placa" && x.datum === "2027-01-15") && !otv.some((x) => x.rnBr === "15/1/1"), JSON.stringify(otv));
   provjeri("kupci dospjelo kao Kupci – potraživanja (bez izlaznih: 0)", r.j?.kupciDospjelo?.iznos === 0 && r.j?.kupciDospjelo?.kupaca === 0, JSON.stringify(r.j?.kupciDospjelo));
+  // izvodi zadnjih 400 dana (kao kartica Banka) — očekivano iz istih izmišljenih izvoda, da test ne ovisi o današnjem datumu
+  const od400 = new Date(Date.now() - 400 * 864e5).toISOString().slice(0, 10);
+  const ocek = (rc) => izvodi.filter((x) => x.racun === rc && x.podaci.datumDo >= od400).map((x) => x.podaci.datumDo).sort();
+  const bRba = r.j?.banka?.rba?.izvodi || [], bDb = r.j?.banka?.db?.izvodi || [];
+  provjeri("banka: stanja izvoda po računu redom (zadnjih 400 dana), bez stavki", JSON.stringify(bRba.map((x) => x.datumDo)) === JSON.stringify(ocek("rba")) && JSON.stringify(bDb.map((x) => x.datumDo)) === JSON.stringify(ocek("db")) && (!bRba.length || bRba[bRba.length - 1].zavrsno === 1450) && bRba.every((x) => !("stavke" in x)) && "most" in (r.j?.banka?.rba || {}), JSON.stringify(r.j?.banka));
   provjeri("povijest: RBA 2026 (2 retka)", JSON.stringify(r.j?.povijest) === '[{"racun":"rba","godina":2026,"redaka":2}]', JSON.stringify(r.j?.povijest));
 
   console.log("\n— API: plan i ispravci");

@@ -394,20 +394,30 @@ function registrirajIzvode(app, d) {
     res.json({ ok: true, ...izdajToken(req.zaposlenikId) });
   }));
 
+  // Računi s izvodima zadnjih DANA_UNATRAG dana (redom po datumu) i stanjem mosta. samoStanja: bez stavki i datoteke — samo stanja izvoda
+  // (Kto stanje iz toga računa ista upozorenja kao kartica Banka: star izvod, izvod se ne slaže, nedostaje izvod, most). ucitani: retci
+  // { racun, podaci } koje je pozivatelj već pročitao (Kto stanje) — tada se izvodi ne čitaju ponovno, samo stanje mosta.
+  const racuniIzvoda = async ({ samoStanja = false, ucitani = null } = {}) => {
+    const od = new Date(Date.now() - DANA_UNATRAG * 86400000).toISOString().slice(0, 10);
+    const [redovi, postavke] = await Promise.all([
+      ucitani ? ucitani.filter((x) => (x.podaci?.datumDo || "") >= od) : pool.query(SQL.popis, [od]).then((r) => r.rows),
+      pool.query(SQL.postavke).then((r) => r.rows),
+    ]);
+    const mostStanje = Object.fromEntries(postavke.filter((p) => String(p.kljuc).startsWith("most:")).map((p) => [p.kljuc.slice(5), p.vrijednost]));
+    return Object.entries(RACUNI).map(([kljuc, r]) => {
+      const izvodi = redovi.filter((x) => x.racun === kljuc).map((x) => (samoStanja
+        ? { datumDo: x.podaci.datumDo, broj: x.podaci.broj, pocetno: x.podaci.pocetno ?? null, zavrsno: x.podaci.zavrsno ?? null, raspolozivo: x.podaci.raspolozivo ?? null, uskladjeno: x.podaci.uskladjeno, razlika: x.podaci.razlika ?? null, iban: x.podaci.iban }
+        : { id: x.id, ...x.podaci, izvor: x.izvor_kljuc, primljeno: x.primljeno }));
+      izvodi.sort((a, b) => (a.datumDo || "").localeCompare(b.datumDo || "") || (Number(a.broj) || 0) - (Number(b.broj) || 0));
+      return { kljuc, naziv: r.naziv, drzava: r.drzava, iban: izvodi.map((i) => i.iban).filter(Boolean).pop() || "", izvodi, most: mostStanje[kljuc] || null };
+    });
+  };
+
   app.get("/api/izvodi", autentikacija, obradi(async (req, res) => {
     await trazPristup(req);
     trazOtkljucano(req);
     await zakljucajPopis(req);
-    const od = new Date(Date.now() - DANA_UNATRAG * 86400000).toISOString().slice(0, 10);
-    const [redovi, postavke, zaposlenici, pristup] = await Promise.all([
-      pool.query(SQL.popis, [od]).then((r) => r.rows), pool.query(SQL.postavke).then((r) => r.rows), ucitajKljuc("zaposlenici"), citajPristup(),
-    ]);
-    const mostStanje = Object.fromEntries(postavke.filter((p) => String(p.kljuc).startsWith("most:")).map((p) => [p.kljuc.slice(5), p.vrijednost]));
-    const racuni = Object.entries(RACUNI).map(([kljuc, r]) => {
-      const izvodi = redovi.filter((x) => x.racun === kljuc).map((x) => ({ id: x.id, ...x.podaci, izvor: x.izvor_kljuc, primljeno: x.primljeno }));
-      izvodi.sort((a, b) => (a.datumDo || "").localeCompare(b.datumDo || "") || (Number(a.broj) || 0) - (Number(b.broj) || 0));
-      return { kljuc, naziv: r.naziv, drzava: r.drzava, iban: izvodi.map((i) => i.iban).filter(Boolean).pop() || "", izvodi, most: mostStanje[kljuc] || null };
-    });
+    const [racuni, zaposlenici, pristup] = await Promise.all([racuniIzvoda(), ucitajKljuc("zaposlenici"), citajPristup()]);
     const zap = zaposlenici || [];
     const ime = (id) => imeZaposlenika(zap.find((z) => z.id === id)) || id;
     res.json({
@@ -498,7 +508,7 @@ function registrirajIzvode(app, d) {
     }));
   }
 
-  return { pripremi, trazOtkljucano, smije };
+  return { pripremi, trazOtkljucano, smije, racuniIzvoda };
 }
 
 module.exports = { registrirajIzvode, procitajCamt, procitajDbPdf, pripremiIzvod, jePlacaTekst, imenaZaposlenika, RACUNI };
