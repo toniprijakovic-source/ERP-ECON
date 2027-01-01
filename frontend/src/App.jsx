@@ -15030,7 +15030,7 @@ function StavkaPozicijeRedak({ stavka: s, katalog, grupe, kvalitete, onAzuriraj,
   );
 }
 
-function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], kvalitete = [], satnicaMontaza = 0, calc, azurirajOtpadLima, azurirajDuljinuSipke, materijaliSkladiste, narudzbenice, napomenaNjemacki, setNapomenaNjemacki, poznateOperacije = [] }) {
+function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], kvalitete = [], satnicaMontaza = 0, calc, azurirajOtpadLima, azurirajDuljinuSipke, materijaliSkladiste, narudzbenice, napomenaNjemacki, setNapomenaNjemacki, napomenaEngleski, setNapomenaEngleski, poznateOperacije = [] }) {
   const [otvorene, setOtvorene] = useState(() => Object.fromEntries(pozicije.map((p) => [p.id, true])));
   const toggle = (id) => setOtvorene((o) => ({ ...o, [id]: !o[id] }));
   const grupe = katalogPoTipu(katalog);
@@ -15514,6 +15514,12 @@ function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], 
         <div style={{ marginTop: 16 }}>
           <label className="label">Uvjeti za njemačku ponudu (prikazuje se samo kad je odabran njemački jezik ispisa)</label>
           <textarea className="textarea f-mono" rows={12} style={{ fontSize: 11.5 }} value={napomenaNjemacki || ""} onChange={(e) => setNapomenaNjemacki(e.target.value)} />
+          {setNapomenaEngleski && (
+            <>
+              <label className="label" style={{ marginTop: 12 }}>Uvjeti za englesku ponudu (prikazuje se samo kad je odabran engleski jezik ispisa)</label>
+              <textarea className="textarea f-mono" rows={8} style={{ fontSize: 11.5 }} placeholder="npr. Material: S235 / Surface treatment: … / Delivery: DAP … / Payment: …" value={napomenaEngleski || ""} onChange={(e) => setNapomenaEngleski(e.target.value)} />
+            </>
+          )}
         </div>
       )}
     </div>
@@ -18035,7 +18041,30 @@ const PRIJEVODI_PONUDE = {
     upisano: "Das Unternehmen ist eingetragen beim", mbs: "MBS", uprava: "Geschäftsführung",
     napomenaPorez: "Preis versteht sich ausschließlich gesetzliche Mehrwertsteuer",
   },
+  en: {
+    ponuda: "QUOTATION", broj: "No.", narucitelj: "Customer:", oib: "VAT ID", oibTvrtke: "OIB",
+    datumPonude: "Date of quotation:", vrijediDo: "Valid until:", predmet: "Subject:",
+    tehnickiOpis: "Technical description", poz: "Item", naziv: "Description", kom: "Qty",
+    jedCijena: "Unit price", ukupnaCijena: "Total price",
+    osnovica: "Net amount:", pdv: "VAT", ukupno: "TOTAL (net):", napomena: "Note:", zbrojStavki: "Subtotal:", popust: "Discount",
+    uvjeti: "Payment terms and delivery time will be agreed in the contract / purchase order upon acceptance of this quotation.",
+    postovanje: "Kind regards,",
+    upisano: "Court register:", mbs: "MBS", uprava: "Management",
+    napomenaPorez: "All prices are net, excluding VAT.",
+    mobil: "Mobile", emailOznaka: "E-mail",
+  },
 };
+// Jezici ispisa ponude (gumbi u obrascu, pregledu za ispis i e-mailu kupcu). Strani jezik (de, en) = iznosi bez PDV-a + uvodni pozdrav.
+const JEZICI_PONUDE = [{ key: "hr", naziv: "Hrvatski" }, { key: "de", naziv: "Deutsch" }, { key: "en", naziv: "English" }];
+const pozdravPonude = (ponuda, jezik) => (jezik === "en"
+  ? (ponuda.kontaktOsoba ? `Dear ${ponuda.kontaktOsobaTitula === "frau" ? "Ms" : "Mr"} ${ponuda.kontaktOsoba},` : "Dear Sir or Madam,")
+  : `${ponuda.kontaktOsobaTitula === "frau" ? "Sehr geehrte Frau" : "Sehr geehrter Herr"} ${ponuda.kontaktOsoba || "___"},`);
+const UVOD_PONUDE = {
+  de: ["vielen Dank auf Ihre Anfrage.", "Aufgrund Ihrer Anfrage hiermit unsere Angebot für die Material, Herstellung und Lieferung zwar wie folgt:"],
+  en: ["Thank you for your inquiry.", "Based on your request, we are pleased to submit our quotation for the material, manufacturing and delivery as follows:"],
+};
+// Uvjeti koji se ispisuju samo uz strani jezik: njemački (Rekapitulacija → "Uvjeti za njemačku ponudu") ili engleski.
+const uvjetiJezika = (ponuda, jezik) => (jezik === "de" ? ponuda.napomenaNjemacki || "" : jezik === "en" ? ponuda.napomenaEngleski || "" : "");
 
 // Standardni uvjeti za njemačku varijantu ponude — automatski se upiše u novu ponudu, ostaje
 // slobodno uredljiv (Rekapitulacija → "Uvjeti za njemačku ponudu") jer se razlikuje od posla do posla.
@@ -18079,7 +18108,8 @@ const racunajPrikazPonude = (ponuda, db) => {
 // naIspis(jezik) = uz ispis spremi PDF i na Z: (izdana ponuda koja još nema zapis na Z:).
 function PonudaPrintModal({ ponuda, kupac, db, onClose, onSpremiNaZ, stanjeZ, naIspis }) {
   const [jezik, setJezik] = useState(() => jezikPdfPonude(ponuda));
-  const L = PRIJEVODI_PONUDE[jezik];
+  const L = PRIJEVODI_PONUDE[jezik] || PRIJEVODI_PONUDE.hr;
+  const strani = jezik !== "hr";
   const t = db.postavkeTvrtke || {};
   const izradio = db.zaposlenici.find((z) => z.id === ponuda.izradioId);
   const { pdvStopa, cijenePozicija, zbrojStavki, postotakPopusta, iznosPopusta, osnovica, pdvIznos, ukupno } = racunajPrikazPonude(ponuda, db);
@@ -18089,8 +18119,7 @@ function PonudaPrintModal({ ponuda, kupac, db, onClose, onSpremiNaZ, stanjeZ, na
     <Modal wide title={`Pregled za ispis — Ponuda ${ponuda.broj}`} onClose={onClose} footer={<><StanjeZ stanje={stanjeZ} /><Btn onClick={onClose}>Zatvori</Btn>{onSpremiNaZ && !ponudaNijePoslana(ponuda) && <Btn icon={Upload} onClick={() => onSpremiNaZ(jezik)} title="PDF ponude (isti kao u e-mailu kupcu) u mapu ponuda HR/INO na Z:. Postojeća datoteka se ne prepisuje.">Spremi na Z:</Btn>}<Btn variant="primary" icon={Save} onClick={() => { ispisPdf(ponuda.broj); if (naIspis && !ponudaNijePoslana(ponuda)) naIspis(jezik); }}>Ispis / Spremi kao PDF</Btn></>}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
         <span style={{ fontSize: 12, color: "var(--ink-soft)" }}>Jezik ponude:</span>
-        <Btn size="sm" variant={jezik === "hr" ? "primary" : "ghost"} onClick={() => setJezik("hr")}>Hrvatski</Btn>
-        <Btn size="sm" variant={jezik === "de" ? "primary" : "ghost"} onClick={() => setJezik("de")}>Deutsch</Btn>
+        {JEZICI_PONUDE.map((j) => <Btn key={j.key} size="sm" variant={jezik === j.key ? "primary" : "ghost"} onClick={() => setJezik(j.key)}>{j.naziv}</Btn>)}
       </div>
       <div className="print-doc" style={{ background: "#fff", color: "#111", fontFamily: "Arial, Helvetica, sans-serif" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 18 }}>
@@ -18123,11 +18152,11 @@ function PonudaPrintModal({ ponuda, kupac, db, onClose, onSpremiNaZ, stanjeZ, na
           </table>
         </div>
 
-        {jezik === "de" && (
+        {strani && (
           <div style={{ fontSize: 11, marginBottom: 16 }}>
-            <div>{ponuda.kontaktOsobaTitula === "frau" ? "Sehr geehrte Frau" : "Sehr geehrter Herr"} {ponuda.kontaktOsoba || "___"},</div>
-            <div style={{ marginTop: 8 }}>vielen Dank auf Ihre Anfrage.</div>
-            <div>Aufgrund Ihrer Anfrage hiermit unsere Angebot für die Material, Herstellung und Lieferung zwar wie folgt:</div>
+            <div>{pozdravPonude(ponuda, jezik)}</div>
+            <div style={{ marginTop: 8 }}>{UVOD_PONUDE[jezik][0]}</div>
+            {UVOD_PONUDE[jezik].slice(1).map((r) => <div key={r}>{r}</div>)}
           </div>
         )}
 
@@ -18151,7 +18180,7 @@ function PonudaPrintModal({ ponuda, kupac, db, onClose, onSpremiNaZ, stanjeZ, na
           </>
         )}
 
-        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: jezik === "de" ? 6 : 20 }}>
+        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: strani ? 6 : 20 }}>
           <table style={{ borderCollapse: "collapse", fontSize: 12, minWidth: 240 }}>
             <tbody>
               {imaPopust && (
@@ -18160,7 +18189,7 @@ function PonudaPrintModal({ ponuda, kupac, db, onClose, onSpremiNaZ, stanjeZ, na
                   <tr><td style={{ padding: "3px 14px 3px 0", color: "#555" }}>{L.popust} ({tekstPostotka(postotakPopusta)}%):</td><td style={{ textAlign: "right", fontWeight: 600 }}>−{fmtCurDec(iznosPopusta)}</td></tr>
                 </>
               )}
-              {jezik === "de" ? (
+              {strani ? (
                 <tr style={imaPopust ? { borderTop: "1px solid #333" } : undefined}><td style={{ padding: "3px 14px 0 0", fontWeight: 700 }}>{L.ukupno}</td><td style={{ textAlign: "right", fontWeight: 700, fontSize: 14 }}>{fmtCurDec(osnovica)}</td></tr>
               ) : (
                 <>
@@ -18172,10 +18201,10 @@ function PonudaPrintModal({ ponuda, kupac, db, onClose, onSpremiNaZ, stanjeZ, na
             </tbody>
           </table>
         </div>
-        {jezik === "de" && <div style={{ fontSize: 10, color: "#555", textAlign: "right", marginBottom: 20 }}>{L.napomenaPorez}</div>}
+        {strani && <div style={{ fontSize: 10, color: "#555", textAlign: "right", marginBottom: 20 }}>{L.napomenaPorez}</div>}
 
-        {jezik === "de" && ponuda.napomenaNjemacki && (
-          <div style={{ fontSize: 10.5, marginBottom: 20, whiteSpace: "pre-line" }}>{ponuda.napomenaNjemacki}</div>
+        {strani && uvjetiJezika(ponuda, jezik) && (
+          <div style={{ fontSize: 10.5, marginBottom: 20, whiteSpace: "pre-line" }}>{uvjetiJezika(ponuda, jezik)}</div>
         )}
 
         {ponuda.napomena && <div style={{ fontSize: 11, marginBottom: 16 }}><strong>{L.napomena}</strong><div style={{ marginTop: 2, whiteSpace: "pre-line" }}>{ponuda.napomena}</div></div>}
@@ -18188,15 +18217,15 @@ function PonudaPrintModal({ ponuda, kupac, db, onClose, onSpremiNaZ, stanjeZ, na
             {izradio && (
               <>
                 <div>{izradio.prezime} {izradio.ime}</div>
-                {izradio.telefon && <div>Mobil: {izradio.telefon}</div>}
-                {izradio.email && <div>e-Mail: {izradio.email}</div>}
+                {izradio.telefon && <div>{L.mobil || "Mobil"}: {izradio.telefon}</div>}
+                {izradio.email && <div>{L.emailOznaka || "e-Mail"}: {izradio.email}</div>}
               </>
             )}
           </div>
         </div>
 
         <div className="doc-footer" style={{ borderTop: "1px solid #999", paddingTop: 8, fontSize: 8.5, color: "#333", lineHeight: 1.5 }}>
-          <strong>{L.oib}</strong>: {t.oib} | <strong>MB</strong>: {t.mb} | <strong>VAT-ID:</strong> {t.vatId} | <strong>IBAN:</strong> {t.iban} | <strong>SWIFT:</strong> {t.swift} | {L.upisano} {t.sud}, <strong>{L.mbs}:</strong> {t.mbs} | <strong>{L.uprava}:</strong> {t.uprava}
+          <strong>{L.oibTvrtke || L.oib}</strong>: {t.oib} | <strong>MB</strong>: {t.mb} | <strong>VAT-ID:</strong> {t.vatId} | <strong>IBAN:</strong> {t.iban} | <strong>SWIFT:</strong> {t.swift} | {L.upisano} {t.sud}, <strong>{L.mbs}:</strong> {t.mbs} | <strong>{L.uprava}:</strong> {t.uprava}
         </div>
       </div>
     </Modal>
@@ -18218,7 +18247,7 @@ async function napraviPdfPonudeErp(ponuda, db, { laser = false, jezik = "hr" } =
     osnovicaTekst: fmtCurDec(osnovica), pdvTekst: fmtCurDec(pdvIznos), ukupnoTekst: fmtCurDec(ukupno), pdvStopa, jezik: PRIJEVODI_PONUDE[jezik] ? jezik : "hr", L,
     popust: postotakPopusta > 0 ? { zbrojTekst: fmtCurDec(zbrojStavki), iznosTekst: fmtCurDec(iznosPopusta), postotakTekst: tekstPostotka(postotakPopusta) } : null,
     datumTekst: fmtDate(ponuda.datum), vrijediDoTekst: fmtDate(addDays(ponuda.datum, 30)),
-    pozdrav: `${ponuda.kontaktOsobaTitula === "frau" ? "Sehr geehrte Frau" : "Sehr geehrter Herr"} ${ponuda.kontaktOsoba || "___"},`,
+    pozdrav: pozdravPonude(ponuda, jezik), uvod: UVOD_PONUDE[jezik], uvjetiStranog: uvjetiJezika(ponuda, jezik),
   });
 }
 
@@ -18230,10 +18259,11 @@ function SlanjePonudeModal({ ponuda, kupac, db, update, showToast, posiljatelj, 
   const [jezik, setJezik] = useState(zadaniJezik);
   const [adresa, setAdresa] = useState(ponuda.emailKupca || kupac?.email || "");
   const pozdravDe = ponuda.kontaktOsoba ? `${ponuda.kontaktOsobaTitula === "frau" ? "Sehr geehrte Frau" : "Sehr geehrter Herr"} ${ponuda.kontaktOsoba},` : "Sehr geehrte Damen und Herren,";
-  const naslovZa = (j) => `${j === "de" ? "Angebot" : "Ponuda"} - ${ponuda.broj}`;
+  const naslovZa = (j) => `${j === "de" ? "Angebot" : j === "en" ? "Quotation" : "Ponuda"} - ${ponuda.broj}`;
   const tekstZa = (j) => {
     const potpis = potpisEmail(posiljatelj, db.postavkeTvrtke);
     if (j === "de") return `${pozdravDe}\n\nvielen Dank für Ihr Interesse an einer Zusammenarbeit.\n\nIm Anhang sende ich Ihnen ${laser ? "unser Angebot für das Laserschneiden" : "unser Angebot für die Arbeiten"} gemäß Ihrer Anfrage.\n\nBitte bestätigen Sie mir kurz den Erhalt des Angebots und teilen Sie mir mit, wann wir mit Ihrer Rückmeldung rechnen dürfen.\n\n${potpis}`;
+    if (j === "en") return `${pozdravPonude({ ...ponuda, kontaktOsoba: ponuda.kontaktOsoba || "" }, "en")}\n\nthank you for your interest in working with us.\n\nPlease find attached ${laser ? "our quotation for laser cutting" : "our quotation for the works"} according to your request.\n\nI would appreciate a short confirmation of receipt and an indication of when we can expect your feedback.\n\n${potpis}`;
     return `Poštovani,\n\nzahvaljujemo na interesu za suradnju.\n\nU privitku Vam šaljem ${laser ? "našu ponudu za uslugu laserskog rezanja" : "našu ponudu za radove"} prema Vašem upitu.\n\nMolim Vas da mi kratko potvrdite primitak ponude i javite kada možemo očekivati Vaš odgovor.\n\n${potpis}`;
   };
   const [naslov, setNaslov] = useState(naslovZa(zadaniJezik));
@@ -18269,6 +18299,7 @@ function SlanjePonudeModal({ ponuda, kupac, db, update, showToast, posiljatelj, 
         <Field label="Jezik PDF-a i poruke">
           <div style={{ display: "flex", gap: 6 }}>
             <Btn size="sm" variant={jezik === "de" ? "primary" : "ghost"} onClick={() => promijeniJezik("de")}>Deutsch</Btn>
+            {!laser && <Btn size="sm" variant={jezik === "en" ? "primary" : "ghost"} onClick={() => promijeniJezik("en")}>English</Btn>}
             <Btn size="sm" variant={jezik === "hr" ? "primary" : "ghost"} onClick={() => promijeniJezik("hr")}>Hrvatski</Btn>
           </div>
         </Field>
@@ -19848,10 +19879,15 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
               <Field label="Status"><select className="select" value={ponForm.status} onChange={(e) => setPonForm({ ...ponForm, status: e.target.value })}>{STATUSI_PONUDE.map((s) => <option key={s}>{s}</option>)}</select></Field>
               {ponForm.status === "Odbijena" && <RazlogOdbijanjaPolje form={ponForm} setForm={setPonForm} />}
-              <Field label="HR ili INO (mapa na Z:, jezik PDF-a)">
+              <Field label="HR ili INO (mapa na Z:, zadani jezik PDF-a)">
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                   {TRZISTA.map((t) => <Btn key={t} size="sm" variant={ponForm.trziste === t ? "primary" : "ghost"} onClick={() => setPonForm({ ...ponForm, trziste: t })}>{t}</Btn>)}
                   {!TRZISTA.includes(ponForm.trziste) && <span style={{ fontSize: 11, color: "var(--rust)" }}>odaberi prije slanja</span>}
+                </div>
+              </Field>
+              <Field label="Jezik PDF-a ponude">
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  {JEZICI_PONUDE.map((j) => <Btn key={j.key} size="sm" variant={jezikPdfPonude(ponForm) === j.key ? "primary" : "ghost"} onClick={() => setPonForm({ ...ponForm, jezikPdf: j.key })}>{j.naziv}</Btn>)}
                 </div>
               </Field>
               <Field label="Izradio (potpis na ponudi)">
@@ -19860,7 +19896,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
                   {izborZaposlenika(db).filter((z) => z.status === "Aktivan" && !otisaoPrije(z, danasMjesno())).sort((a, b) => (a.prezime + a.ime).localeCompare(b.prezime + b.ime, "hr")).map((z) => <option key={z.id} value={z.id}>{z.prezime} {z.ime}</option>)}
                 </select>
               </Field>
-              <Field label="Kontakt osoba (pozdrav u njem. ponudi)">
+              <Field label="Kontakt osoba (pozdrav u stranoj ponudi)">
                 <div style={{ display: "flex", gap: 6 }}>
                   <select className="select" style={{ width: 85, flexShrink: 0 }} value={ponForm.kontaktOsobaTitula || "herr"} onChange={(e) => setPonForm({ ...ponForm, kontaktOsobaTitula: e.target.value })}>
                     <option value="herr">Herr</option>
@@ -19884,6 +19920,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
                 azurirajOtpadLima={azurirajOtpadLima} azurirajDuljinuSipke={azurirajDuljinuSipke}
                 materijaliSkladiste={db.materijali} narudzbenice={db.narudzbenice}
                 napomenaNjemacki={ponForm.napomenaNjemacki} setNapomenaNjemacki={(v) => setPonForm({ ...ponForm, napomenaNjemacki: v })}
+                napomenaEngleski={ponForm.napomenaEngleski} setNapomenaEngleski={(v) => setPonForm({ ...ponForm, napomenaEngleski: v })}
                 poznateOperacije={poznateOperacije} />
             </div>
 

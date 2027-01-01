@@ -23,6 +23,8 @@ test("jezik PDF-a: e-mail kupcu > INO njemački / HR hrvatski; laser hrvatski", 
   assert.equal(jezikPdfPonude({ trziste: "INO", jezikPdf: "hr" }), "hr");
   assert.equal(jezikPdfPonude({}, true), "hr");
   assert.equal(jezikPdfPonude({ jezikPdf: "de" }, true), "de");
+  assert.equal(jezikPdfPonude({ trziste: "INO", jezikPdf: "en" }), "en");
+  assert.equal(jezikPdfPonude({ trziste: "INO", jezikPdf: "fr" }), "de");
 });
 
 test("kada se sprema: ponuda pri prijelazu u Poslana, narudžbenica pri izlasku iz Nacrta", () => {

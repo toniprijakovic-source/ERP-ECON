@@ -16,9 +16,10 @@ export function zadanoTrziste(ponuda, kupac, ponude = []) {
   return prethodna ? prethodna.trziste : "";
 }
 
-// Jezik PDF-a ponude za Z:: jezik u kojem je pripremljen e-mail kupcu, inače INO = njemački, HR = hrvatski; laser zadano hrvatski.
+// Jezik PDF-a ponude za Z:: jezik odabran na ponudi ili u e-mailu kupcu (hr, de, en), inače INO = njemački, HR = hrvatski; laser zadano hrvatski.
+export const JEZICI_PDF_PONUDE = ["hr", "de", "en"];
 export function jezikPdfPonude(ponuda, laser = false) {
-  if (ponuda?.jezikPdf === "de" || ponuda?.jezikPdf === "hr") return ponuda.jezikPdf;
+  if (JEZICI_PDF_PONUDE.includes(ponuda?.jezikPdf)) return ponuda.jezikPdf;
   if (laser) return "hr";
   return ponuda?.trziste === "INO" ? "de" : "hr";
 }

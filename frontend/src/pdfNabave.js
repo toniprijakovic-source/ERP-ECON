@@ -107,13 +107,16 @@ export async function napraviPdfDokumentaNabave({ tip = "Upit", broj, datum, izr
   return buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
 }
 
-// PDF ponude kupcu (vektorski tekst) — isti sadržaj kao ispis ponude u aplikaciji (hrvatski ili njemački), za privitak e-pošte.
+// PDF ponude kupcu (vektorski tekst) — isti sadržaj kao ispis ponude u aplikaciji (hrvatski, njemački ili engleski), za privitak e-pošte.
 // L = prijevodi (PRIJEVODI_PONUDE), brojevi su već formatirani u aplikaciji da PDF i ispis uvijek pokazuju isto.
-export async function napraviPdfPonude({ ponuda, kupac, tvrtka, izradio, redci, osnovicaTekst, pdvTekst, ukupnoTekst, pdvStopa, jezik, L, datumTekst, vrijediDoTekst, pozdrav, popust }) {
+// Strani jezik (de, en): iznosi bez PDV-a, uvodni pozdrav (pozdrav + uvod) i uvjeti za taj jezik (uvjetiStranog).
+export async function napraviPdfPonude({ ponuda, kupac, tvrtka, izradio, redci, osnovicaTekst, pdvTekst, ukupnoTekst, pdvStopa, jezik, L, datumTekst, vrijediDoTekst, pozdrav, popust, uvod, uvjetiStranog }) {
   const pdfMake = await ucitajPdfMake();
   const t = tvrtka || {};
   const siva = "#555";
-  const de = jezik === "de";
+  const de = jezik === "de" || jezik === "en"; // strani jezik: neto iznosi
+  const uvodRedci = uvod || ["vielen Dank auf Ihre Anfrage.", "Aufgrund Ihrer Anfrage hiermit unsere Angebot für die Material, Herstellung und Lieferung zwar wie folgt:"];
+  const uvjetiTekst = uvjetiStranog !== undefined ? uvjetiStranog : (jezik === "de" ? ponuda.napomenaNjemacki : "");
   const podnozje = () => ({
     margin: [36, 0, 36, 16],
     stack: [
@@ -121,7 +124,7 @@ export async function napraviPdfPonude({ ponuda, kupac, tvrtka, izradio, redci, 
       {
         margin: [0, 4, 0, 0], fontSize: 7, color: "#333", lineHeight: 1.25,
         text: [
-          { text: `${L.oib}: `, bold: true }, `${t.oib || ""} | `, { text: "MB: ", bold: true }, `${t.mb || ""} | `, { text: "VAT-ID: ", bold: true }, `${t.vatId || ""} | `,
+          { text: `${L.oibTvrtke || L.oib}: `, bold: true }, `${t.oib || ""} | `, { text: "MB: ", bold: true }, `${t.mb || ""} | `, { text: "VAT-ID: ", bold: true }, `${t.vatId || ""} | `,
           { text: "IBAN: ", bold: true }, `${t.iban || ""} | `, { text: "SWIFT: ", bold: true }, `${t.swift || ""} | ${L.upisano} ${t.sud || ""}, `, { text: `${L.mbs}: `, bold: true }, `${t.mbs || ""} | `, { text: `${L.uprava}: `, bold: true }, `${t.uprava || ""}`,
         ],
       },
@@ -178,7 +181,7 @@ export async function napraviPdfPonude({ ponuda, kupac, tvrtka, izradio, redci, 
       },
       ...(de ? [{
         margin: [0, 0, 0, 14], fontSize: 9.5,
-        stack: [pozdrav, { text: "vielen Dank auf Ihre Anfrage.", margin: [0, 8, 0, 0] }, "Aufgrund Ihrer Anfrage hiermit unsere Angebot für die Material, Herstellung und Lieferung zwar wie folgt:"],
+        stack: [pozdrav, { text: uvodRedci[0], margin: [0, 8, 0, 0] }, ...uvodRedci.slice(1)],
       }] : []),
       ...(redoviTablice.length ? [
         { text: L.tehnickiOpis, bold: true, margin: [0, 0, 0, 5] },
@@ -190,15 +193,15 @@ export async function napraviPdfPonude({ ponuda, kupac, tvrtka, izradio, redci, 
       ] : []),
       { columns: [{ width: "*", text: "" }, { width: 250, table: { widths: ["*", "auto"], body: zbrojevi }, layout: "noBorders" }], margin: [0, 0, 0, de ? 4 : 18], unbreakable: true },
       ...(de ? [{ text: L.napomenaPorez, alignment: "right", color: siva, fontSize: 8.5, margin: [0, 0, 0, 16] }] : []),
-      ...(de && ponuda.napomenaNjemacki ? [{ text: ponuda.napomenaNjemacki, fontSize: 9, margin: [0, 0, 0, 16] }] : []),
+      ...(de && uvjetiTekst ? [{ text: uvjetiTekst, fontSize: 9, margin: [0, 0, 0, 16] }] : []),
       ...(ponuda.napomena ? [{ text: [{ text: `${L.napomena} `, bold: true }, ponuda.napomena], fontSize: 9.5, margin: [0, 0, 0, 14] }] : []),
       {
         unbreakable: true, fontSize: 9.5,
         stack: [
-          ...(de ? [] : [{ text: L.uvjeti }]),
-          { text: L.postovanje, margin: [0, de ? 0 : 10, 0, 0] },
+          ...(jezik === "de" ? [] : [{ text: L.uvjeti }]),
+          { text: L.postovanje, margin: [0, jezik === "de" ? 0 : 10, 0, 0] },
           { text: t.naziv || "", bold: true, margin: [0, 6, 0, 0] },
-          ...(izradio ? [`${izradio.prezime || ""} ${izradio.ime || ""}`.trim(), ...(izradio.telefon ? [`Mobil: ${izradio.telefon}`] : []), ...(izradio.email ? [`e-Mail: ${izradio.email}`] : [])] : []),
+          ...(izradio ? [`${izradio.prezime || ""} ${izradio.ime || ""}`.trim(), ...(izradio.telefon ? [`${L.mobil || "Mobil"}: ${izradio.telefon}`] : []), ...(izradio.email ? [`${L.emailOznaka || "e-Mail"}: ${izradio.email}`] : [])] : []),
         ],
       },
     ],
