@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { nadjiMapuProjekta, nadjiMapeRacuna, nadjiRacune, korijeniProjekata } from "../lib/mapa.js";
+import { nadjiMapuProjekta, nadjiMapeRacuna, nadjiRacune, korijeniProjekata, korijeniPoKalendaru } from "../lib/mapa.js";
 
 const mapa = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const postavke = JSON.parse(fs.readFileSync(path.join(mapa, "postavke.json"), "utf8"));
@@ -71,6 +71,38 @@ try {
   zapisi("ECON_2027/Econ_2027_Projekti/RN 813-1_A/x.txt", "x");
   zapisi("ECON_2027/Econ_2027_Projekti/RN 813-1_B/x.txt", "x");
   try { nadjiMapuProjekta(sijecanj, "RN 813-1", ""); provjeri(false, "Dvije mape iste šifre: trebalo je odbiti"); } catch (e) { provjeri(/postoji više mapa/.test(e.message), "Dvije mape iste šifre u jednoj godini: i dalje greška"); }
+
+  // Korijeni prate kalendar: most pokrenut 30.12.2026. mora 1.1.2027. sam prijeći na 2027, 2026, 2025 (bez restarta).
+  let sada = new Date(2026, 11, 30, 7, 23);
+  const promjene = [];
+  const kal = korijeniPoKalendaru(undefined, { sat: () => sada, naPromjenu: (g, k) => promjene.push([g, k[0].replace(/\\/g, "/")]) });
+  provjeri(kal.korijen()[0].replace(/\\/g, "/") === "Z:/ECON_2026/ECON_2026/Econ_2026_Projekti" && !promjene.length, "Pokretanje 30.12.2026.: prvi korijen 2026, bez obavijesti o promjeni");
+  const isti = kal.korijen();
+  sada = new Date(2026, 11, 31, 23, 59);
+  provjeri(kal.korijen() === isti, "Ista godina: popis se ne slaže iznova");
+  sada = new Date(2027, 0, 1, 0, 0, 5);
+  provjeri(kal.korijen().map((k) => k.replace(/\\/g, "/")).join("|") === "Z:/ECON_2027/ECON_2027/Econ_2027_Projekti|Z:/ECON_2026/ECON_2026/Econ_2026_Projekti|Z:/ECON_2025/ECON_2025/Econ_2025_Projekti", "1.1.2027. bez restarta: 2027, 2026, 2025");
+  provjeri(promjene.length === 1 && promjene[0][0] === 2027 && promjene[0][1] === "Z:/ECON_2027/ECON_2027/Econ_2027_Projekti", "Promjena godine javljena jednom (za zapisnik)");
+  provjeri(kal.sigurni().some((k) => k.replace(/\\/g, "/") === "Z:/ECON_2028/ECON_2028/Econ_2028_Projekti") && kal.sigurni().some((k) => k.includes("ECON_2024")), "Sigurni korijeni 2027.: od 2028. unatrag, stariji ostaju dopušteni");
+  kal.korijen();
+  provjeri(promjene.length === 1, "Ponovni poziv iste godine ne javlja ponovno");
+
+  // Skupne mape po vrsti posla ("RN 60 B&O" drži "RN 60-105_…"): nalaze se po šifri, i kad je projekt premješten u 2027.
+  zapisi("ECON_2026/Econ_2026_Projekti/RN 860 B&O/RN 860-105_Regal/x.txt", "x");
+  zapisi("ECON_2026/Econ_2026_Projekti/RN 860 B&O/Arhiva/RN 860-101_Stari/x.txt", "x");
+  zapisi("ECON_2026/Econ_2026_Projekti/RN 860-109_Uteg/x.txt", "x");
+  provjeri(nadjiMapuProjekta(sijecanj, "RN 860-105", "") === path.join(k26, "RN 860 B&O", "RN 860-105_Regal"), "Projekt u skupnoj mapi 'RN 860 B&O' nađen po šifri");
+  provjeri(nadjiMapuProjekta(sijecanj, "RN 860-101", "") === path.join(k26, "RN 860 B&O", "Arhiva", "RN 860-101_Stari"), "Projekt u Arhivi skupne mape nađen");
+  provjeri(nadjiMapuProjekta(sijecanj, "RN 860-109", "") === path.join(k26, "RN 860-109_Uteg"), "Projekt izravno u korijenu iste vrste i dalje nađen (skupna mapa ga ne zbunjuje)");
+  try { nadjiMapuProjekta(sijecanj, "RN 860-1", ""); provjeri(false, "RN 860-1 ne smije pogoditi RN 860-105"); } catch (e) { provjeri(e.kod === "nema", "RN 860-1 ne pogađa RN 860-105 u skupnoj mapi"); }
+  const stara = path.join(k26, "RN 860 B&O", "RN 860-105_Regal");
+  zapisi("ECON_2027/Econ_2027_Projekti/RN 860 B&O/.keep", "");
+  fs.renameSync(stara, path.join(k27, "RN 860 B&O", "RN 860-105_Regal"));
+  provjeri(nadjiMapuProjekta(sijecanj, "RN 860-105", stara) === path.join(k27, "RN 860 B&O", "RN 860-105_Regal"), "Premješten u 2027.: upisana mapa 2026. ne postoji → nađen u skupnoj mapi 2027.");
+  fs.renameSync(path.join(k26, "RN 810-1_Iz 2026"), path.join(k27, "RN 810-1_Iz 2026"));
+  provjeri(nadjiMapuProjekta(sijecanj, "RN 810-1", path.join(k26, "RN 810-1_Iz 2026")) === path.join(k27, "RN 810-1_Iz 2026"), "Premješten u 2027.: upisana putanja 2026. zastarjela → nađen u 2027.");
+  zapisi("ECON_2027/Econ_2027_Projekti/RN 40-04_Usluge radione/57-AC-Kupac/x.txt", "x");
+  provjeri(nadjiMapuProjekta(sijecanj, "RN 40-04-57", "") === path.join(k27, "RN 40-04_Usluge radione", "57-AC-Kupac"), "Usluga 40-04 u zbirnoj mapi 2027. i dalje po starom pravilu");
 } finally {
   fs.rmSync(korijen, { recursive: true, force: true });
 }

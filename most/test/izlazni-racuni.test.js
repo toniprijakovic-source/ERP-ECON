@@ -10,7 +10,8 @@ let neuspjeh = 0;
 const provjeri = (uvjet, opis) => { console.log(`${uvjet ? "OK " : "NE!"} ${opis}`); if (!uvjet) neuspjeh++; };
 const baza = fs.mkdtempSync(path.join(os.tmpdir(), "econ-izlazni-"));
 
-const xmlIzlaznog = ({ broj = "241/1/15", datum = "2026-11-30", napomena = "RN 170-900", iznos = "1000.00" } = {}) => `<?xml version="1.0" encoding="UTF-8"?>
+const GOD = new Date().getFullYear(); // datumi računa prate tekuću godinu (postavka "od" u testu je 1.1. tekuće godine)
+const xmlIzlaznog = ({ broj = "241/1/15", datum = `${GOD}-11-30`, napomena = "RN 170-900", iznos = "1000.00" } = {}) => `<?xml version="1.0" encoding="UTF-8"?>
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
   <cbc:ID>${broj}</cbc:ID><cbc:IssueDate>${datum}</cbc:IssueDate><cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode>
   <cbc:Note>${napomena}</cbc:Note><cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>
@@ -30,7 +31,7 @@ const pisi = (rel, sadrzaj) => { const f = path.join(baza, rel); fs.mkdirSync(pa
 try {
   // ---------- Čitanje ----------
   const r = procitajIzlazniRacun(xmlIzlaznog());
-  provjeri(r.broj === "241/1/15" && r.datum === "2026-11-30" && r.vrsta === "racun", "osnovni podaci");
+  provjeri(r.broj === "241/1/15" && r.datum === `${GOD}-11-30` && r.vrsta === "racun", "osnovni podaci");
   provjeri(r.kupac.oib === "12345678903" && r.kupac.naziv === "Izmišljeni kupac d.o.o.", "kupac (druga strana), ne prodavatelj");
   provjeri(r.napomene.length === 1 && r.napomene[0] === "RN 170-900", "napomene ZAGLAVLJA (bez napomene stavke i uvjeta plaćanja)");
   provjeri(r.iznosi.neto === 1000 && r.stavke.length === 1 && r.stavke[0].kolicina === 2 && r.stavke[0].jm === "kom", "iznosi i stavke");
@@ -38,11 +39,11 @@ try {
 
   // ---------- Preuzimanje ----------
   const god = new Date().getFullYear();
-  pisi(`${god}/Dokumenti_IFA/IFB/000241/1_26-241-1-15.xml`, xmlIzlaznog());
+  pisi(`${god}/Dokumenti_IFA/IFB/000241/1_26-241-1-15.xml`, xmlIzlaznog({ datum: `${god}-11-30` }));
   pisi(`${god}/Dokumenti_IFA/IFB/000241/.racun.pdf`, "%PDF-1.3 izmišljeno");
-  pisi(`${god}/Dokumenti_IFA/IFZ/000099/1_26-99-1-16.xml`, xmlIzlaznog({ broj: "99/1/16", napomena: "RN 140-900" }));
+  pisi(`${god}/Dokumenti_IFA/IFZ/000099/1_26-99-1-16.xml`, xmlIzlaznog({ broj: "99/1/16", napomena: "RN 140-900", datum: `${god}-11-30` }));
   pisi(`${god}/Dokumenti_IFA/IFZ/000100/1_26-100-1-16.xml`, "<Invoice><cbc:ID>neispravan"); // pokvaren XML
-  pisi(`${god}/Dokumenti_IFA/IFB/000242/1_26-242-1-15.xml`, xmlIzlaznog({ broj: "242/1/15", datum: "2025-12-31" })); // prije početka
+  pisi(`${god}/Dokumenti_IFA/IFB/000242/1_26-242-1-15.xml`, xmlIzlaznog({ broj: "242/1/15", datum: `${god - 1}-12-31` })); // prije početka
   pisi(`${god}/Dokumenti_IFA/IFB/000243/neka.pdf`, "%PDF-1.3"); // još bez XML-a
   pisi(`${god}/Dokumenti_IFA/IFM/000001/1_26-1-1-17.xml`, xmlIzlaznog({ broj: "1/1/17" })); // IFM se ne gleda
   pisi(`${god}/Dokumenti_IFA/TMP_UID_IFB_0101/x.xml`, xmlIzlaznog({ broj: "tmp" }));

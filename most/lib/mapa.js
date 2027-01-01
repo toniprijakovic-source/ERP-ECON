@@ -21,6 +21,32 @@ export function korijeniProjekata(postavka, sada = new Date()) {
   return [...new Set(rezultat)];
 }
 
+// Korijeni koji prate kalendar: most radi danima i tjednima bez restarta, pa se popis godina ne smije izračunati samo pri pokretanju
+// (1.1.2027. most pokrenut 30.12.2026. i dalje je tražio 2026, 2025, 2024 i nove projekte otvarao u 2026.). korijen() i sigurni()
+// provjere godinu pri svakom pozivu; kad se promijeni, popis se složi iznova i javi se naPromjenu(godina, korijeni).
+export function korijeniPoKalendaru(postavka, { sat = () => new Date(), naPromjenu = () => {} } = {}) {
+  let godina = null, korijeni = [], sigurni = [];
+  const osvjezi = () => {
+    const sada = sat();
+    const g = sada.getFullYear();
+    if (g === godina) return;
+    const prva = godina === null;
+    godina = g;
+    korijeni = korijeniProjekata(postavka, sada);
+    sigurni = sviKorijeniProjekata(postavka, sada);
+    if (!prva) naPromjenu(g, korijeni);
+  };
+  return {
+    korijen: () => { osvjezi(); return korijeni; },
+    sigurni: () => { osvjezi(); return sigurni; },
+  };
+}
+
+// Skupne mape po vrsti posla: npr. "RN 60 B&O" u korijenu godine drži projekte "RN 60-105_…", "RN 60-106_…". Ime skupne mape je
+// "RN <vrsta>" pa razmak ili _ (ne crtica, da se ne zamijeni s projektom "RN 60-109_…"). Usluge radione (RN 40-04) imaju svoje pravilo.
+const vrstaSifre = (sifra) => { const m = String(sifra).trim().match(/^rn\s*(\d+)-\d/i); return m ? m[1] : null; };
+const skupnaZaVrstu = (vrsta) => new RegExp(`^rn\\s*${vrsta}[ _](?!\\d)`, "i");
+
 // Usluge radione (RN 40-04-NN) nemaju vlastitu mapu u korijenu: svaki posao je podmapa "NN-Kupac-opis" zbirne mape "RN 40-04_Usluge radione".
 export const SIFRA_USLUGE = /^rn\s*40-04-0*(\d+)\s*$/i;
 export const ZBIRNA_USLUGE = /^rn 40-04(?:[_ ]|$)/i;
@@ -89,6 +115,16 @@ function trazi(korijen, sifra) {
         for (const dir of [path.join(k, z.name), path.join(k, z.name, NAZIV_ARHIVE)]) {
           const posao = jedna(dir, podmape(dir).filter((d) => d.name !== NAZIV_ARHIVE && brojUsluge(d.name) === Number(usluga[1])), `u mapi ${path.relative(k, dir)} `);
           if (posao) return posao;
+        }
+      }
+    }
+    const vrsta = usluga ? null : vrstaSifre(sifra);
+    if (vrsta) {
+      const reSkupne = skupnaZaVrstu(vrsta);
+      for (const s of mape.filter((d) => reSkupne.test(d.name) && !re.test(d.name))) {
+        for (const dir of [path.join(k, s.name), path.join(k, s.name, NAZIV_ARHIVE)]) {
+          const uSkupnoj = jedna(dir, podmape(dir).filter((d) => re.test(d.name)), `u mapi ${path.relative(k, dir)} `);
+          if (uSkupnoj) return uSkupnoj;
         }
       }
     }

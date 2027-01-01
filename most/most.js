@@ -8,7 +8,7 @@ import { Greska } from "./lib/pretvori.js";
 import { obradi } from "./lib/obradi.js";
 import { citajKumulativ, spremiKumulativ } from "./lib/kumulativ-zadaci.js";
 import { popisXRechnunga, obrisiXRechnung } from "./lib/xrechnung-popis.js";
-import { korijeniProjekata, sviKorijeniProjekata } from "./lib/mapa.js";
+import { korijeniPoKalendaru } from "./lib/mapa.js";
 import { obradiUtovar, obradiMontazu } from "./lib/utovar.js";
 import { obradiNesukladnosti } from "./lib/nesukladnosti.js";
 import { procitajMapiranja, osigurajPogone, opisPogona } from "./lib/pogoni.js";
@@ -41,10 +41,14 @@ const nadjiJavu = () => {
   const jdk = fs.existsSync(dir) ? fs.readdirSync(dir).find((d) => fs.existsSync(path.join(dir, d, "bin", "java.exe"))) : null;
   return jdk ? path.join(dir, jdk, "bin", "java.exe") : "java";
 };
+// Korijeni projekata prate kalendar (vidi lib/mapa.js korijeniPoKalendaru): nakon 1.1. most sam prelazi na novu godinu bez restarta.
+const kalendarKorijena = korijeniPoKalendaru(process.env.KORIJEN_PROJEKTI, {
+  naPromjenu: (g, k) => log(`Nova godina ${g}: korijeni projekata su sada ${k.join(" ; ")}`),
+});
 const okolina = {
-  korijen: korijeniProjekata(process.env.KORIJEN_PROJEKTI), // popis korijena: tekuća godina i dvije prethodne (vidi lib/mapa.js)
+  get korijen() { return kalendarKorijena.korijen(); }, // popis korijena: tekuća godina i dvije prethodne (vidi lib/mapa.js)
   // Dokumenti iz ERP-a u mapi projekta (lib/dokumenti-z.js) smiju se pisati samo unutar korijena projekata (sve godine od 2020.).
-  korijeniSigurni: sviKorijeniProjekata(process.env.KORIJEN_PROJEKTI),
+  get korijeniSigurni() { return kalendarKorijena.sigurni(); },
   probno: process.env.MOST_PROBNO === "1",
   probnoIzlaz: path.join(mapaMosta, "proba-izlaz"),
   primjeri: path.join(mapaMosta, "primjeri"),
