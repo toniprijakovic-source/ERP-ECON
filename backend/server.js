@@ -98,7 +98,7 @@ const DOZVOLJENI_KLJUCEVI = [
   "postavkePlaca", "praznici", "kvaliteteMaterijala", "ponudeLasera", "doplaciPlaca",
   "satiPoNalogu", "izdatnice", "cmr", "slobodniZadaci", "planProizvodnje", "nedovrsenaProizvodnja", "rezervacije", "maticnaKnjiga", "upitiTransporta", "narudzbeTransporta", "godisnjiOdmor", "xrechnungPostavke",
   "kadrovskiPodaci", "radnaMjesta", "uputnice", "pregledi", "zastitaPostavke", "prijedlozi", "statistikaIsporuka", "potrosniMaterijal", "potrosniPostavke",
-  "korekcijeSati", "cjenikLasera", "obavijestiRadnogVremena",
+  "korekcijeSati", "cjenikLasera", "obavijestiRadnogVremena", "parametriLasera",
 ];
 
 // Svaki modul (isti "moduli" popis kao u pozicijeZaposlenika) dijeli se na kartice — iste
@@ -164,9 +164,10 @@ const KARTICE_MODULA = {
     potvrde: { citanje: ["narudzbe", "projekti", "kupci", "zaposlenici", "postavkeTvrtke"], pisanje: ["narudzbe"] },
   },
   ponude: {
-    ponude: { citanje: ["cjenikRada", "katalogProfila", "materijali", "ponude", "kupci", "kvaliteteMaterijala", "narudzbenice"], pisanje: ["ponude", "cjenikRada", "materijali", "projekti", "radniNalozi"] },
+    // Parametri lasera (parametriLasera): brzina i probijanje po debljini + priprema lima/šipke — zajednički za obične ponude i ponude za laser.
+    ponude: { citanje: ["cjenikRada", "katalogProfila", "materijali", "ponude", "kupci", "kvaliteteMaterijala", "narudzbenice", "parametriLasera"], pisanje: ["ponude", "cjenikRada", "materijali", "projekti", "radniNalozi", "parametriLasera"] },
     // Cjenik rada za laser (cjenikLasera) je zaseban i neovisan o cjeniku običnih ponuda (cjenikRada): nova ponuda za laser preuzima satnice iz njega.
-    laser: { citanje: ["ponudeLasera", "kupci", "kvaliteteMaterijala", "postavkeTvrtke", "cjenikLasera"], pisanje: ["ponudeLasera", "cjenikLasera"] },
+    laser: { citanje: ["ponudeLasera", "kupci", "kvaliteteMaterijala", "postavkeTvrtke", "cjenikLasera", "parametriLasera"], pisanje: ["ponudeLasera", "cjenikLasera", "parametriLasera"] },
   },
   otpremnice: {
     otpremnice: { citanje: ["otpremnice", "projekti", "kupci", "narudzbe", "podlogeZaFakturu"], pisanje: ["otpremnice"] },
@@ -272,7 +273,7 @@ const filtrirajPrijedloge = (prijedlozi, pozicija, zaposlenikId) => (Array.isArr
 const UVIJEK_CITLJIVO = ["zaposlenici", "pozicijeZaposlenika", "postavkeTvrtke", "prijedlozi"];
 
 // Ključevi čija je vrijednost objekt (ne niz) — koristi se za ispravan "prazan" placeholder.
-const OBJEKT_KLJUCEVI = new Set(["cjenikRada", "cjenikLasera", "postavkeTvrtke", "normativi", "postavkePlaca", "planProizvodnje", "nedovrsenaProizvodnja", "godisnjiOdmor", "xrechnungPostavke", "zastitaPostavke", "statistikaIsporuka", "potrosniPostavke"]);
+const OBJEKT_KLJUCEVI = new Set(["cjenikRada", "cjenikLasera", "parametriLasera", "postavkeTvrtke", "normativi", "postavkePlaca", "planProizvodnje", "nedovrsenaProizvodnja", "godisnjiOdmor", "xrechnungPostavke", "zastitaPostavke", "statistikaIsporuka", "potrosniPostavke"]);
 // Popisi koji se spremaju SAMO ciljano (PUT /api/<ključ>/patch): zastarjeli preglednik ne smije cijelim popisom prepisati uputnice (brojevi, snimke
 // izdanih uputnica) ni osobne podatke radnika. Ostalo (zastitaPostavke) se sprema kao cijeli objekt.
 // Potrošni materijal (artikli i odgovorna osoba): stanje mijenjaju samo rute /api/potrosni/* i kiosk, nikad cijeli popis iz preglednika (vidi potrosni-rute.js).
@@ -2015,6 +2016,33 @@ function provjeriCjenikLasera(c) {
   return null;
 }
 
+// Parametri lasera: { plocasti: { redovi, pripremaMinPoPloci, plocaDuzinaMM, plocaSirinaMM }, cijevni: { redovi, pripremaMinPoSipki, duljinaSipkeMM } };
+// redak = { grupa (tekst), debljinaMM, brzinaMmS, probijanjeS } — brojevi ≥ 0, najviše 300 redaka po laseru, samo poznata polja.
+const POLJA_PARAMETARA_LASERA = { plocasti: ["redovi", "pripremaMinPoPloci", "plocaDuzinaMM", "plocaSirinaMM"], cijevni: ["redovi", "pripremaMinPoSipki", "duljinaSipkeMM"] };
+const POLJA_RETKA_LASERA = ["grupa", "debljinaMM", "brzinaMmS", "probijanjeS"];
+function provjeriParametreLasera(p) {
+  const jeObjekt = (o) => o && typeof o === "object" && !Array.isArray(o);
+  const jeBroj = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  if (!jeObjekt(p)) return "Neispravni parametri lasera.";
+  for (const k of Object.keys(p)) if (!Object.prototype.hasOwnProperty.call(POLJA_PARAMETARA_LASERA, k)) return `Nepoznat laser: ${k}.`;
+  for (const [laser, polja] of Object.entries(POLJA_PARAMETARA_LASERA)) {
+    const l = p[laser];
+    if (l === undefined) continue;
+    if (!jeObjekt(l)) return "Neispravni parametri lasera.";
+    for (const k of Object.keys(l)) if (!polja.includes(k)) return `Nepoznato polje parametara lasera: ${k}.`;
+    for (const k of polja) if (k !== "redovi" && l[k] !== undefined && !jeBroj(l[k])) return "Priprema i dimenzije moraju biti brojevi veći ili jednaki 0.";
+    if (l.redovi === undefined) continue;
+    if (!Array.isArray(l.redovi) || l.redovi.length > 300) return "Tablica parametara lasera nije ispravna (najviše 300 redaka).";
+    for (const r of l.redovi) {
+      if (!jeObjekt(r)) return "Neispravan redak parametara lasera.";
+      for (const k of Object.keys(r)) if (!POLJA_RETKA_LASERA.includes(k)) return `Nepoznato polje retka: ${k}.`;
+      if (typeof r.grupa !== "string" || r.grupa.length > 80) return "Grupa kvalitete mora biti tekst (najviše 80 znakova).";
+      for (const k of ["debljinaMM", "brzinaMmS", "probijanjeS"]) if (!jeBroj(r[k])) return "Debljina, brzina i probijanje moraju biti brojevi veći ili jednaki 0.";
+    }
+  }
+  return null;
+}
+
 function provjeriNormativ(n) {
   if (!n || typeof n !== "object" || !Array.isArray(n.grupe) || n.grupe.length === 0) return "Neispravan normativ.";
   for (const g of n.grupe) {
@@ -2114,6 +2142,10 @@ app.put("/api/data/:key", autentikacija, async (req, res, next) => {
   }
   if (req.params.key === "cjenikLasera") {
     const greska = provjeriCjenikLasera(req.body);
+    if (greska) return res.status(400).json({ error: greska });
+  }
+  if (req.params.key === "parametriLasera") {
+    const greska = provjeriParametreLasera(req.body);
     if (greska) return res.status(400).json({ error: greska });
   }
   // Ponude, narudžbe kupaca, podloge, kapaciteti, katalog i dodaci na plaću iz preglednika sa starom verzijom aplikacije (cijeli popis): zapisi koji su na poslužitelju,

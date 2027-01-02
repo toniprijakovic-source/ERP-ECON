@@ -23,6 +23,8 @@ import { trosakKooperanataPoProjektima } from "./kooperantiTrosak";
 import { razlikaProgramaRezanja } from "./programiRezanjaPatch";
 import { cjenikZaPonudu, prilagodjeneSatnice, postotakPopustaPonude, primijeniPopust, tekstPostotka } from "./ponudaCijena";
 import { VRSTE_CIJENE_MATERIJALA, kljucCijeneMaterijala, zadanaCijenaMaterijala, cijenaNakonPromjene, faktorOtpada, postotakOtpada, prijedlogOtpadaPoTipu, prijedlogOtpadaStavke, primijeniOtpadNaPozicije, brojStavkiSOdstupanjemOtpada, stavkeMaseBezCijene, prijedloziOstalihStavki, dopuniOstaluStavku } from "./kalkulacijaMaterijala";
+import { LASERI, prazniParametriLasera, normalizirajParametre, debljinaIzKataloga, ravniKrajevi, imaLaserPodatke, laserStavke, laserStavkeMin, laserMinPozicije, pozicijaSLaserom, vrijemeStavkeLasera, laserRucnoZa, ukupnoZaPripremu, debljinaIzImenaDatoteke } from "./laserVrijeme";
+import { analizirajDxf } from "./dxfRez";
 import { prefiksGodine, sljedeciBroj, sljedeciBrojUpita, jePocetnaLaserPonuda } from "./brojeviDokumenata";
 import { praznikaZaDodati, praznikaIzvanZakona, imaPraznikeGodine } from "./praznici";
 import { STATUSI_PROJEKTA, projektDovrsen, projektAktivan, projektPrimaDokumente, prijelazStatusa } from "./statusProjekta";
@@ -1844,6 +1846,8 @@ const faktorGustoce = (kvaliteta, kljuc) => {
   return entry ? Number(entry.gustoca) / GUSTOCA_CELIKA : 1;
 };
 const grupaKvalitete = (k) => k.grupa || "Ostalo";
+// Grupa kvalitete (npr. "Konstrukcijski čelik") za id kvalitete sa stavke — za zadane cijene i parametre lasera.
+const grupaKvaliteteId = (kvalitete, id) => { const kv = (kvalitete && kvalitete.length ? kvalitete : ZADANE_KVALITETE_MATERIJALA).find((x) => x.id === (id || "celik")); return kv ? grupaKvalitete(kv) : "Ostalo"; };
 const kvalitetePoGrupama = (kvalitete) => {
   const lista = kvalitete && kvalitete.length ? kvalitete : ZADANE_KVALITETE_MATERIJALA;
   return [...GRUPE_KVALITETE, "Ostalo"].map((grupa) => ({ grupa, stavke: lista.filter((k) => grupaKvalitete(k) === grupa) })).filter((g) => g.stavke.length);
@@ -1899,7 +1903,7 @@ const generirajRfidKod = (ime, prezime, postojeciKodovi) => {
 };
 
 // Namjerno nema ključeva Zaštite na radu (osobni i zdravstveni podaci) ni prijedloga — ne idu u ručni izvoz; pokrivaju ih sigurnosne kopije poslužitelja.
-const STORAGE_KEYS = ["kupci", "dobavljaci", "materijali", "projekti", "narudzbenice", "ponude", "radniNalozi", "fakture", "cjenikRada", "katalogProfila", "pozicijeZaposlenika", "zaposlenici", "standardniZadaci", "programiRezanja", "kapacitetiDana", "postavkeTvrtke", "upitiNabave", "radniCentri", "evidencijaRada", "narudzbe", "otpremnice", "podlogeZaFakturu", "normativi", "postavkePlaca", "praznici", "kvaliteteMaterijala", "ponudeLasera", "doplaciPlaca", "satiPoNalogu", "izdatnice", "cmr", "slobodniZadaci", "planProizvodnje", "nedovrsenaProizvodnja", "rezervacije", "maticnaKnjiga", "upitiTransporta", "narudzbeTransporta", "godisnjiOdmor", "cjenikLasera"];
+const STORAGE_KEYS = ["kupci", "dobavljaci", "materijali", "projekti", "narudzbenice", "ponude", "radniNalozi", "fakture", "cjenikRada", "katalogProfila", "pozicijeZaposlenika", "zaposlenici", "standardniZadaci", "programiRezanja", "kapacitetiDana", "postavkeTvrtke", "upitiNabave", "radniCentri", "evidencijaRada", "narudzbe", "otpremnice", "podlogeZaFakturu", "normativi", "postavkePlaca", "praznici", "kvaliteteMaterijala", "ponudeLasera", "doplaciPlaca", "satiPoNalogu", "izdatnice", "cmr", "slobodniZadaci", "planProizvodnje", "nedovrsenaProizvodnja", "rezervacije", "maticnaKnjiga", "upitiTransporta", "narudzbeTransporta", "godisnjiOdmor", "cjenikLasera", "parametriLasera"];
 
 /* ============================== SMALL UI PRIMITIVES ============================== */
 const Btn = ({ variant = "ghost", size, icon: Icon, children, className = "", ...rest }) => (
@@ -14956,7 +14960,10 @@ function ProizvodnjaPage({ db, update, patchProjekt, showToast, mojaPozicija, mo
 // Pozicija (npr. "P1 — nosač") sastoji se od više stavki materijala (profili i/ili limovi) — svaka
 // stavka ima svoj način unosa mase, a limovi (kataloške stavke s jedinicom kg/m²) unose se preko
 // širine i dužine (mm) iz kojih se površina i masa računaju automatski.
-function StavkaPozicijeRedak({ stavka: s, katalog, grupe, kvalitete, onAzuriraj, onObrisi, prijedlogOtpada = null }) {
+function StavkaPozicijeRedak({ stavka: s, katalog, grupe, kvalitete, onAzuriraj, onObrisi, prijedlogOtpada = null, laserCtx = null }) {
+  // Laser: lim (kg/m²) → laser za limove, profil (kg/m) → laser za profile. Rez i probijanja po komadu (ručno, iz DXF-a ili ravni krajevi cijevi).
+  const laser = laserCtx ? laserStavke(s, katalog) : null;
+  const [laserOtvoren, setLaserOtvoren] = useState(() => imaLaserPodatke(s));
   const nacinMase = s.nacinMase || "rucno";
   const katEntry = katalog.find((k) => k.id === s.katalogId);
   const jeLim = katEntry?.jedinica === "kg/m2";
@@ -15040,11 +15047,36 @@ function StavkaPozicijeRedak({ stavka: s, katalog, grupe, kvalitete, onAzuriraj,
         <div className="input f-mono" style={{ background: "var(--surface)", color: "var(--ink-soft)" }}>{fmtCurDec(trosakStavkeMaterijala(s, katalog, kvalitete))}</div>
       </div>
       <button className="btn btn-icon btn-ghost" onClick={() => potvrdiBrisanje(onObrisi)}><Trash2 size={14} color="var(--rust)" /></button>
+      {laser && (() => {
+        const katE = katalog.find((k) => k.id === s.katalogId);
+        const debljinaKat = debljinaIzKataloga(katE);
+        const krajevi = laser === "cijevni" ? ravniKrajevi(katE) : null;
+        const opis = opisVremenaLasera(laserStavkeMin(s, laserCtx));
+        if (!laserOtvoren && !imaLaserPodatke(s)) return (
+          <div style={{ flexBasis: "100%" }}><button type="button" className="btn btn-ghost" style={{ fontSize: 11.5, padding: "2px 8px", color: "var(--ink-soft)" }} onClick={() => setLaserOtvoren(true)}>+ {laser === "plocasti" ? "Laser za limove" : "Laser za profile"}: rez i probijanja</button></div>
+        );
+        return (
+          <div style={{ flexBasis: "100%", display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", paddingLeft: 10, borderLeft: "2px solid var(--line-strong)" }}>
+            <div className="label" style={{ width: "100%", marginBottom: 0 }}>{laser === "plocasti" ? "Laser za limove" : "Laser za profile"} — za 1 komad</div>
+            <div style={{ width: 110 }}><label className="label">Rez (mm)</label><input className="input f-mono" type="number" min="0" step="any" aria-label="Duljina reza u mm po komadu" value={s.rezMm ?? ""} onChange={(e) => onAzuriraj({ rezMm: e.target.value })} /></div>
+            <div style={{ width: 90 }}><label className="label">Probijanja</label><input className="input f-mono" type="number" min="0" step="1" aria-label="Broj probijanja po komadu" value={s.probijanja ?? ""} onChange={(e) => onAzuriraj({ probijanja: e.target.value })} /></div>
+            <div style={{ width: 100 }}><label className="label">Debljina (mm)</label><input className="input f-mono" type="number" min="0" step="any" aria-label="Debljina za laser u mm" placeholder={debljinaKat ? String(debljinaKat).replace(".", ",") : "upiši"} value={s.debljinaLaserMM ?? ""} onChange={(e) => onAzuriraj({ debljinaLaserMM: e.target.value })} /></div>
+            {laser === "plocasti" && <DxfGumb onRezultat={(r) => onAzuriraj({ rezMm: r.rezMm, probijanja: r.probijanja, dxf: zapisDxf(r), ...(Number(s.sirinaMM) > 0 && Number(s.duzinaMM) > 0 ? {} : { sirinaMM: Math.round(r.sirinaMM), duzinaMM: Math.round(r.duzinaMM) }) })} />}
+            {krajevi && <Btn size="sm" variant="ghost" title="Dva reza po vanjskom opsegu cijevi i dva probijanja" onClick={() => onAzuriraj({ ...krajevi, dxf: null })}>Ravni krajevi</Btn>}
+            {opis && <div style={{ fontSize: 12, alignSelf: "center", color: opis.greska ? "var(--rust)" : opis.upozorenje ? "var(--warning)" : "var(--ink-soft)" }}>{opis.tekst}</div>}
+            {s.dxf?.datoteka && <div style={{ width: "100%", fontSize: 11, color: "var(--ink-faint)" }}>DXF: {s.dxf.datoteka}{s.dxf.upozorenja?.length ? ` — ${s.dxf.upozorenja.join("; ")}` : ""}</div>}
+          </div>
+        );
+      })()}
     </div>
   );
 }
 
-function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], kvalitete = [], satnicaMontaza = 0, calc, azurirajOtpadLima, azurirajDuljinuSipke, materijaliSkladiste, narudzbenice, napomenaNjemacki, setNapomenaNjemacki, napomenaEngleski, setNapomenaEngleski, poznateOperacije = [], zadanaCijenaZa = () => null, prijedloziOstalih = null }) {
+function PozicijeEditor({ pozicije = [], setPozicije: setPozicijeVanjski, laserCtx = null, cjenikRada, katalog = [], kvalitete = [], satnicaMontaza = 0, calc, azurirajOtpadLima, azurirajDuljinuSipke, materijaliSkladiste, narudzbenice, napomenaNjemacki, setNapomenaNjemacki, napomenaEngleski, setNapomenaEngleski, poznateOperacije = [], zadanaCijenaZa = () => null, prijedloziOstalih = null }) {
+  // Svaka promjena pozicija upisuje izračunate minute lasera (rez + priprema) u operacije laserLimovi/laserProfili — osim kad je na poziciji odabran ručni unos
+  // ili kad nekoj stavci nedostaju debljina ili parametri. Pozicije bez podataka za laser ostaju nepromijenjene.
+  // Preračunavaju se samo pozicije koje su se promijenile (nova referenca), da izmjena jedne pozicije ne mijenja cijenu drugih.
+  const setPozicije = (rows) => setPozicijeVanjski(laserCtx ? rows.map((p) => (pozicije.includes(p) ? p : pozicijaSLaserom(p, laserCtx))) : rows);
   // Prijedlog otpada (%) po kataloškom tipu iz kartice Materijal — nudi se na svakoj stavci i jednim gumbom za sve.
   const prijedlogOtpada = calc ? prijedlogOtpadaPoTipu(calc.potrebanMaterijal) : {};
   const brojOdstupanjaOtpada = brojStavkiSOdstupanjemOtpada(pozicije, prijedlogOtpada);
@@ -15213,6 +15245,7 @@ function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], 
       {aktivnaPozicija && (() => {
         const p = aktivnaPozicija;
         const masaJedEfektivna = masaPozicije(p, katalog, kvalitete);
+        const laserIzr = laserCtx ? laserMinPozicije(p, laserCtx) : {};
         return (
           <div key={p.id} className="card" style={{ padding: 12, marginBottom: 10, background: "var(--surface-alt)" }}>
             <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
@@ -15228,7 +15261,7 @@ function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], 
               <div className="label" style={{ marginBottom: 2 }}>Stavke materijala (profili / limovi) u jednoj stavci</div>
               {(p.stavke || []).map((s) => (
                 <StavkaPozicijeRedak
-                  key={s.id} stavka={s} katalog={katalog} grupe={grupe} kvalitete={kvalitete} prijedlogOtpada={prijedlogOtpadaStavke(s, prijedlogOtpada)}
+                  key={s.id} stavka={s} katalog={katalog} grupe={grupe} kvalitete={kvalitete} prijedlogOtpada={prijedlogOtpadaStavke(s, prijedlogOtpada)} laserCtx={minPoKomadu(p) ? laserCtx : null}
                   onAzuriraj={(patch) => updateStavka(p.id, s.id, patch)}
                   onObrisi={() => removeStavka(p.id, s.id)}
                 />
@@ -15246,17 +15279,28 @@ function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], 
                 {minPoKomadu(p) ? (
                   <>
                     <div className="label" style={{ marginBottom: 8 }}>Predviđeni rad po operaciji — minute za 1 komad</div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 440 }}>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 600 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 11, fontWeight: 600, color: "var(--ink-faint)", textTransform: "uppercase", letterSpacing: "0.03em" }}>
                         <span style={{ flex: 1 }}>Operacija</span><span style={{ width: 100 }}>min / kom</span><span style={{ width: 110, textAlign: "right" }}>ukupno ({fmtSatiPonude(p.kolicina)} kom)</span>
                       </div>
-                      {OPERACIJE.map((o) => (
+                      {OPERACIJE.map((o) => {
+                        // Laser s podacima o rezu: minute se računaju same (polje zaključano); kvačica "iz reza" isključuje izračun za ovu poziciju.
+                        const izrOp = laserIzr[o.key];
+                        const automatski = !!izrOp && !laserRucnoZa(p, o.key) && izrOp.nedostaje === 0;
+                        return (
                         <div key={o.key} style={{ display: "flex", alignItems: "center", gap: 10 }}>
                           <label style={{ fontSize: 12, color: "var(--ink-soft)", flex: 1 }}>{o.label}</label>
-                          <input className="input f-mono" style={{ width: 100 }} type="number" min="0" step="1" aria-label={`${o.label} — minuta po komadu`} value={p.operacijeMin?.[o.key] ?? 0} onChange={(e) => updateOpMin(p.id, o.key, e.target.value)} />
+                          <input className="input f-mono" style={{ width: 100, ...(automatski ? { background: "var(--surface)", color: "var(--ink-soft)" } : {}) }} type="number" min="0" step="any" disabled={automatski} title={automatski ? "Izračunato iz reza, probijanja i pripreme lima — za ručni unos maknite kvačicu „iz reza”" : undefined} aria-label={`${o.label} — minuta po komadu`} value={p.operacijeMin?.[o.key] ?? 0} onChange={(e) => updateOpMin(p.id, o.key, e.target.value)} />
                           <span className="f-mono" style={{ width: 110, textAlign: "right", fontSize: 12.5, color: satiOperacijePozicije(p, o.key) > 0 ? "var(--ink)" : "var(--ink-faint)" }}>= {fmtSatiPonude(satiOperacijePozicije(p, o.key))} h</span>
+                          <span style={{ width: 120, fontSize: 11 }}>{izrOp ? (
+                            <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: izrOp.nedostaje > 0 && !laserRucnoZa(p, o.key) ? "var(--rust)" : "var(--ink-soft)" }} title={izrOp.nedostaje > 0 ? `${izrOp.nedostaje} stavki bez reza, debljine ili parametara — minute se ne računaju dok ih ne dopunite` : laserRucnoZa(p, o.key) ? `Izračunato iz reza: ${fmtMinLasera(izrOp.min)} min/kom — kvačicom zamijenite ručno upisane minute` : `Izračunato: ${fmtMinLasera(izrOp.min)} min/kom`}>
+                              <input type="checkbox" checked={!laserRucnoZa(p, o.key)} onChange={(e) => updatePoz(p.id, { laserRucno: { ...(p.laserRucno || {}), [o.key]: !e.target.checked } })} />
+                              {izrOp.nedostaje > 0 && !laserRucnoZa(p, o.key) ? "iz reza — nepotpuno" : "iz reza"}
+                            </label>
+                          ) : null}</span>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </>
                 ) : (
@@ -15601,6 +15645,106 @@ function CjenikLaseraModal({ cjenikLasera, onSave, onClose }) {
           </Field>
         ))}
       </div>
+    </Modal>
+  );
+}
+
+// Čitanje DXF crteža (jedan ili više) u pregledniku — datoteka se nigdje ne šalje. onRezultat dobiva rezultat analizirajDxf
+// (duljina reza, probijanja, obris…) uz ime datoteke; s "vise" niz rezultata. Greška (npr. binarni DXF) piše se uz gumb.
+function DxfGumb({ onRezultat, vise = false, label = "Učitaj DXF", title = "Duljina reza, broj probijanja i obris iz DXF crteža" }) {
+  const ref = useRef(null);
+  const [greska, setGreska] = useState("");
+  const citaj = async (datoteke) => {
+    setGreska("");
+    const rezultati = [];
+    const greske = [];
+    for (const f of datoteke) {
+      if (f.size > 20 * 1024 * 1024) { greske.push(`${f.name}: datoteka je veća od 20 MB`); continue; }
+      try { rezultati.push({ ...analizirajDxf(await f.text()), datoteka: f.name }); } catch (e) { greske.push(`${f.name}: ${e.message}`); }
+    }
+    if (greske.length) setGreska(greske.join(" · "));
+    if (rezultati.length) onRezultat(vise ? rezultati : rezultati[0]);
+  };
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+      <input ref={ref} type="file" accept=".dxf,.DXF" multiple={vise} style={{ display: "none" }} aria-label={label} onChange={(e) => { const fl = [...(e.target.files || [])]; e.target.value = ""; if (fl.length) citaj(fl); }} />
+      <Btn size="sm" variant="ghost" icon={Upload} title={title} onClick={() => ref.current?.click()}>{label}</Btn>
+      {greska && <span style={{ fontSize: 11, color: "var(--rust)" }}>{greska}</span>}
+    </span>
+  );
+}
+// Kratki zapis DXF-a na stavci (ime datoteke i upozorenja) — da se kasnije vidi odakle su rez i probijanja.
+const zapisDxf = (r) => ({ datoteka: String(r.datoteka || "").slice(0, 120), rezMm: r.rezMm, probijanja: r.probijanja, upozorenja: (r.upozorenja || []).slice(0, 3).map((u) => String(u).slice(0, 200)) });
+const fmtMinLasera = (n) => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString("hr-HR", { maximumFractionDigits: 2 });
+// Opis izračuna vremena lasera za prikaz uz stavku (ili razlog zašto se ne računa).
+const opisVremenaLasera = (x, minNaziv = "min/kom") => {
+  if (!x) return null;
+  if (x.razlog === "debljina") return { tekst: "Upišite debljinu za laser.", greska: true };
+  if (x.razlog === "parametri") return { tekst: "Nema parametara lasera za ovaj materijal — upišite ih (gumb „Parametri lasera”).", greska: true };
+  const dodaci = [x.par?.izvanRaspona ? "debljina je izvan tablice parametara" : null, x.par?.zamjenskaGrupa ? "koriste se parametri konstrukcijskog čelika" : null].filter(Boolean);
+  return { tekst: `= ${fmtMinLasera(x.min)} ${minNaziv}${x.rezMin != null ? ` (rez ${fmtMinLasera(x.rezMin)} + priprema ${fmtMinLasera(x.pripremaMin)})` : ""}${dodaci.length ? " · " + dodaci.join(", ") : ""}`, greska: false, upozorenje: dodaci.length > 0 };
+};
+
+// Parametri lasera (ključ parametriLasera): po laseru tablica grupa kvalitete + debljina → brzina (mm/s) i probijanje (s),
+// priprema lima (min po ploči, format ploče) odnosno šipke (min po šipki, dužina šipke). Zajednički za obične ponude i ponude za laser.
+function ParametriLaseraModal({ parametri, onSave, onClose }) {
+  const [form, setForm] = useState(() => normalizirajParametre(parametri));
+  const grupe = [...GRUPE_KVALITETE, "Ostalo"];
+  const postavi = (laser, patch) => setForm((f) => ({ ...f, [laser]: { ...f[laser], ...patch } }));
+  const postaviRedak = (laser, i, patch) => setForm((f) => ({ ...f, [laser]: { ...f[laser], redovi: f[laser].redovi.map((r, j) => (j === i ? { ...r, ...patch } : r)) } }));
+  const dodajRedak = (laser) => setForm((f) => { const zadnji = f[laser].redovi[f[laser].redovi.length - 1]; return { ...f, [laser]: { ...f[laser], redovi: [...f[laser].redovi, { grupa: zadnji?.grupa || grupe[0], debljinaMM: "", brzinaMmS: "", probijanjeS: "" }] } }; });
+  const obrisiRedak = (laser, i) => setForm((f) => ({ ...f, [laser]: { ...f[laser], redovi: f[laser].redovi.filter((_, j) => j !== i) } }));
+  const br = (v) => Math.max(0, Number(String(v ?? "").replace(",", ".")) || 0);
+  const spremi = () => {
+    const cisto = {};
+    LASERI.forEach(({ key }) => {
+      const l = form[key];
+      const redovi = l.redovi.map((r) => ({ grupa: String(r.grupa || grupe[0]).slice(0, 80), debljinaMM: br(r.debljinaMM), brzinaMmS: br(r.brzinaMmS), probijanjeS: br(r.probijanjeS) }))
+        .filter((r) => r.debljinaMM > 0 || r.brzinaMmS > 0 || r.probijanjeS > 0)
+        .sort((a, b) => a.grupa.localeCompare(b.grupa, "hr") || a.debljinaMM - b.debljinaMM);
+      cisto[key] = key === "plocasti"
+        ? { redovi, pripremaMinPoPloci: br(l.pripremaMinPoPloci), plocaDuzinaMM: br(l.plocaDuzinaMM), plocaSirinaMM: br(l.plocaSirinaMM) }
+        : { redovi, pripremaMinPoSipki: br(l.pripremaMinPoSipki), duljinaSipkeMM: br(l.duljinaSipkeMM) };
+    });
+    onSave(cisto);
+  };
+  const broj = (laser, polje, label, w = 120) => (
+    <div style={{ width: w }}><label className="label">{label}</label><input className="input f-mono" type="number" min="0" step="any" value={form[laser][polje]} onChange={(e) => postavi(laser, { [polje]: e.target.value })} /></div>
+  );
+  return (
+    <Modal wide title="Parametri lasera" onClose={onClose} footer={<><Btn onClick={onClose}>Odustani</Btn><Btn variant="primary" icon={Save} onClick={spremi}>Spremi parametre</Btn></>}>
+      <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>Vrijeme rezanja = duljina reza ÷ brzina + broj probijanja × vrijeme probijanja. Između dvije debljine vrijednosti se računaju razmjerno. Materijal bez vlastitih redaka koristi retke konstrukcijskog čelika. Priprema lima (šipke) dijeli se na dijelove prema udjelu ploče (šipke) koji zauzimaju. Vrijedi za obične ponude i za ponude za laser; spremljene ponude se ne mijenjaju dok ih ne uredite.</p>
+      {LASERI.map(({ key, label }) => (
+        <div key={key} className="card" style={{ padding: 12, marginBottom: 12, background: "var(--surface-alt)" }}>
+          <div style={{ fontWeight: 700, marginBottom: 8 }}>{label}</div>
+          <table className="erp-table" style={{ marginBottom: 8 }}>
+            <thead><tr><th>Grupa kvalitete</th><th style={{ width: 110 }}>Debljina (mm)</th><th style={{ width: 120 }}>Brzina (mm/s)</th><th style={{ width: 130 }}>Probijanje (s)</th><th style={{ width: 36 }}></th></tr></thead>
+            <tbody>
+              {form[key].redovi.length === 0 && <tr><td colSpan={5} style={{ textAlign: "center", color: "var(--ink-faint)", padding: 12 }}>Nema redaka — bez njih se vrijeme ne računa.</td></tr>}
+              {form[key].redovi.map((r, i) => (
+                <tr key={i}>
+                  <td><select className="select" value={r.grupa} aria-label="Grupa kvalitete" onChange={(e) => postaviRedak(key, i, { grupa: e.target.value })}>{grupe.map((g) => <option key={g} value={g}>{g}</option>)}</select></td>
+                  <td><input className="input f-mono" type="number" min="0" step="any" aria-label="Debljina (mm)" value={r.debljinaMM} onChange={(e) => postaviRedak(key, i, { debljinaMM: e.target.value })} /></td>
+                  <td><input className="input f-mono" type="number" min="0" step="any" aria-label="Brzina (mm/s)" value={r.brzinaMmS} onChange={(e) => postaviRedak(key, i, { brzinaMmS: e.target.value })} /></td>
+                  <td><input className="input f-mono" type="number" min="0" step="any" aria-label="Probijanje (s)" value={r.probijanjeS} onChange={(e) => postaviRedak(key, i, { probijanjeS: e.target.value })} /></td>
+                  <td><button className="btn btn-icon btn-ghost" aria-label="Obriši redak" onClick={() => obrisiRedak(key, i)}><X size={14} /></button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <Btn size="sm" variant="ghost" icon={Plus} onClick={() => dodajRedak(key)}>Dodaj debljinu</Btn>
+          <div style={{ display: "flex", gap: 10, alignItems: "flex-end", marginTop: 10, flexWrap: "wrap" }}>
+            {key === "plocasti" ? (<>
+              {broj(key, "pripremaMinPoPloci", "Priprema lima (min/ploči)", 170)}
+              {broj(key, "plocaDuzinaMM", "Ploča — dužina (mm)", 150)}
+              {broj(key, "plocaSirinaMM", "Ploča — širina (mm)", 150)}
+            </>) : (<>
+              {broj(key, "pripremaMinPoSipki", "Priprema šipke (min/šipki)", 180)}
+              {broj(key, "duljinaSipkeMM", "Dužina šipke (mm)", 150)}
+            </>)}
+          </div>
+        </div>
+      ))}
     </Modal>
   );
 }
@@ -18401,11 +18545,15 @@ function FormatLaseraRedak({ format: f, tipLasera, kvalitete, onAzuriraj, onObri
 // masi po m', isti princip kao profili na skladištu). Jedna stavka može sadržavati više formata
 // (npr. više različitih limova/profila) koji dijele isti opis i isto vrijeme rezanja/pripreme —
 // masa/trošak materijala zbrajaju se preko svih formata, a masa/trošak stavke prikazuju uživo.
-function LaserStavkaRedak({ stavka: s, kvalitete, onAzuriraj, onObrisi }) {
+function LaserStavkaRedak({ stavka: s, kvalitete, onAzuriraj, onObrisi, laserCtx = null }) {
+  // Vrijeme iz dijela: broj dijelova × (rez po dijelu ÷ brzina + probijanja × s) i priprema cijelih ploča/šipki iz formata (vidi vrijemeStavkeLasera).
+  const vr = laserCtx ? vrijemeStavkeLasera(s, laserCtx) : null;
+  const automatski = !!vr && vr.rezanjeMin != null && !s.vrijemeRucno;
   const izracun = izracunStavkeLasera(s, s._cjenik, kvalitete);
   const formati = izracun.formati;
   const promijeniTip = (noviTip) => onAzuriraj({ tipLasera: noviTip, formati: [prazanFormatLasera(noviTip)] });
-  const azurirajFormat = (fid, patch) => onAzuriraj({ formati: (s.formati || []).map((f) => (f.id === fid ? { ...f, ...patch } : f)) });
+  // Format iz DXF-a je obris jednog dijela: komadi formata i broj dijelova su isti broj.
+  const azurirajFormat = (fid, patch) => onAzuriraj({ formati: (s.formati || []).map((f) => (f.id === fid ? { ...f, ...patch } : f)), ...(s.formatIzDxf && (s.formati || []).length === 1 && "komada" in patch ? { brojDijelova: patch.komada } : {}) });
   const obrisiFormat = (fid) => onAzuriraj({ formati: (s.formati || []).filter((f) => f.id !== fid) });
   const dodajFormat = () => onAzuriraj({ formati: [...(s.formati || []), prazanFormatLasera(s.tipLasera)] });
 
@@ -18435,13 +18583,22 @@ function LaserStavkaRedak({ stavka: s, kvalitete, onAzuriraj, onObrisi }) {
       </div>
 
       <div style={{ display: "flex", gap: 8, alignItems: "flex-end", marginTop: 10, paddingTop: 10, borderTop: "1px dashed var(--line-strong)" }}>
-        <div style={{ width: 90 }}><label className="label">Rezanje (min)</label><input className="input f-mono" type="number" min="0" value={s.rezanjeMin} onChange={(e) => onAzuriraj({ rezanjeMin: e.target.value })} /></div>
-        <div style={{ width: 90 }}><label className="label">Priprema (min)</label><input className="input f-mono" type="number" min="0" value={s.pripremaMin} onChange={(e) => onAzuriraj({ pripremaMin: e.target.value })} /></div>
+        <div style={{ width: 80 }}><label className="label">Dijelova</label><input className="input f-mono" type="number" min="1" step="1" aria-label="Broj izrezanih dijelova" value={s.brojDijelova ?? ""} placeholder="1" onChange={(e) => onAzuriraj({ brojDijelova: e.target.value, ...(s.formatIzDxf && (s.formati || []).length === 1 ? { formati: [{ ...s.formati[0], komada: e.target.value }] } : {}) })} /></div>
+        <div style={{ width: 105 }}><label className="label">Rez/dio (mm)</label><input className="input f-mono" type="number" min="0" step="any" aria-label="Duljina reza po dijelu u mm" value={s.rezMm ?? ""} onChange={(e) => onAzuriraj({ rezMm: e.target.value })} /></div>
+        <div style={{ width: 95 }}><label className="label">Probij./dio</label><input className="input f-mono" type="number" min="0" step="1" aria-label="Broj probijanja po dijelu" value={s.probijanja ?? ""} onChange={(e) => onAzuriraj({ probijanja: e.target.value })} /></div>
+        {s.tipLasera === "cijevni" && <div style={{ width: 95 }}><label className="label">Stijenka (mm)</label><input className="input f-mono" type="number" min="0" step="any" aria-label="Debljina stijenke za parametre rezanja" placeholder="upiši" value={s.debljinaMM ?? ""} onChange={(e) => onAzuriraj({ debljinaMM: e.target.value })} /></div>}
+        {s.tipLasera !== "cijevni" && <DxfGumb label="DXF" onRezultat={(r) => onAzuriraj({ rezMm: r.rezMm, probijanja: r.probijanja, dxf: zapisDxf(r) })} />}
+        <div style={{ width: 90 }}><label className="label">Rezanje (min)</label><input className="input f-mono" type="number" min="0" step="any" disabled={automatski} style={automatski ? { background: "var(--surface)", color: "var(--ink-soft)" } : undefined} value={s.rezanjeMin} onChange={(e) => onAzuriraj({ rezanjeMin: e.target.value })} /></div>
+        <div style={{ width: 90 }}><label className="label">Priprema (min)</label><input className="input f-mono" type="number" min="0" step="any" disabled={automatski && vr.pripremaMin != null} style={automatski && vr.pripremaMin != null ? { background: "var(--surface)", color: "var(--ink-soft)" } : undefined} value={s.pripremaMin} onChange={(e) => onAzuriraj({ pripremaMin: e.target.value })} /></div>
+        {vr && vr.rezanjeMin != null && <label style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4, color: "var(--ink-soft)", alignSelf: "center" }} title="Rezanje i priprema iz reza, probijanja i parametara lasera"><input type="checkbox" checked={!s.vrijemeRucno} onChange={(e) => onAzuriraj({ vrijemeRucno: !e.target.checked })} />iz reza</label>}
         <div style={{ marginLeft: "auto", textAlign: "right" }}>
           <label className="label">Masa / Trošak stavke</label>
           <div className="f-mono" style={{ fontWeight: 700, fontSize: 14 }}>{izracun.masaKg.toFixed(1)} kg · {fmtCurDec(izracun.ukupno)}</div>
         </div>
       </div>
+      {vr && (vr.razlog || vr.par?.izvanRaspona || vr.par?.zamjenskaGrupa) && <div style={{ fontSize: 11.5, marginTop: 4, color: vr.razlog ? "var(--rust)" : "var(--warning)" }}>{vr.razlog === "debljina" ? (vr.laser === "cijevni" ? "Upišite debljinu stijenke za parametre rezanja." : "Upišite debljinu lima u formatu (određuje i masu i parametre rezanja).") : vr.razlog === "parametri" ? "Nema parametara lasera za ovaj materijal — upišite ih (gumb „Parametri lasera”)." : [vr.par.izvanRaspona ? "Debljina je izvan tablice parametara" : null, vr.par.zamjenskaGrupa ? "koriste se parametri konstrukcijskog čelika" : null].filter(Boolean).join(", ") + "."}</div>}
+      {vr?.bezBrojaDijelova && <div style={{ fontSize: 11.5, marginTop: 2, color: "var(--warning)" }}>Upišite broj dijelova — rezanje se računa za {s.brojDijelova || 1} dio, a formati imaju više komada.</div>}
+      {s.dxf?.datoteka && <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 2 }}>DXF: {s.dxf.datoteka}{s.dxf.upozorenja?.length ? ` — ${s.dxf.upozorenja.join("; ")}` : ""}</div>}
     </div>
   );
 }
@@ -18450,8 +18607,24 @@ function PonudaLaseraModal({ form, setForm, db, onSave, onClose, onRevizija }) {
   const calc = izracunPonudeLasera(form, db.kvaliteteMaterijala);
   const prijedloziOstalih = useMemo(() => prijedloziOstalihStavki([...(db.ponude || []), ...(db.ponudeLasera || [])]), [db.ponude, db.ponudeLasera]);
   const prazanRed = () => ({ id: uid("lst"), opis: "", tipLasera: "plocasti", rezanjeMin: 0, pripremaMin: 0, formati: [prazanFormatLasera("plocasti")] });
-  const azurirajStavku = (id, patch) => setForm({ ...form, stavke: form.stavke.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
-  const obrisiStavku = (id) => setForm({ ...form, stavke: form.stavke.filter((s) => s.id !== id) });
+  // Stavka s podacima o dijelu (rez, probijanja) dobiva rezanje i pripremu iz parametara lasera, osim kad je odabran ručni unos.
+  const laserCtx = { parametri: db.parametriLasera, grupaZa: (id) => grupaKvaliteteId(db.kvaliteteMaterijala, id) };
+  // Priprema se dijeli na sve stavke koje se računaju iz reza (cijele ploče za cijelu ponudu), pa se kod svake izmjene preračunavaju sve takve stavke.
+  const sVremenom = (s, ukupno) => {
+    if (s.vrijemeRucno) return s;
+    const v = vrijemeStavkeLasera(s, { ...laserCtx, ukupno });
+    if (!v || v.rezanjeMin == null) return s;
+    return { ...s, rezanjeMin: v.rezanjeMin, ...(v.pripremaMin != null ? { pripremaMin: v.pripremaMin } : {}) };
+  };
+  const saVremenom = (stavke) => { const ukupno = ukupnoZaPripremu(stavke); return stavke.map((s) => sVremenom(s, ukupno)); };
+  const azurirajStavku = (id, patch) => setForm({ ...form, stavke: saVremenom(form.stavke.map((s) => (s.id === id ? { ...s, ...patch } : s))) });
+  // Uvoz više DXF crteža: svaki crtež postaje stavka (opis = ime datoteke, format = obris dijela). Debljina se čita iz imena ("… 5mm"), inače ostaje prazna.
+  // formatIzDxf: format je obris jednog dijela, pa promjena broja dijelova mijenja i komade formata (masa, priprema ploča).
+  const uveziDxf = (rezultati) => setForm({ ...form, stavke: saVremenom([...form.stavke, ...rezultati.map((r) => {
+    const ime = String(r.datoteka || "").replace(/\.dxf$/i, "").slice(0, 120);
+    return { ...prazanRed(), opis: ime, brojDijelova: 1, formatIzDxf: true, rezMm: r.rezMm, probijanja: r.probijanja, dxf: zapisDxf(r), formati: [{ ...prazanFormatLasera("plocasti"), duzinaMM: Math.round(r.duzinaMM), sirinaMM: Math.round(r.sirinaMM), debljinaMM: debljinaIzImenaDatoteke(r.datoteka) }] };
+  })]) });
+  const obrisiStavku = (id) => setForm({ ...form, stavke: saVremenom(form.stavke.filter((s) => s.id !== id)) });
   const azurirajCjenik = (patch) => setForm({ ...form, cjenik: { ...prazniCjenikLasera(), ...form.cjenik, ...patch } });
   // Savijanje: više redaka s opisom (stara ponuda s jednim zapisom čita se kao jedan redak — vidi savijanjaPonude).
   const redciSavijanja = savijanjaPonude(form);
@@ -18539,9 +18712,12 @@ function PonudaLaseraModal({ form, setForm, db, onSave, onClose, onRevizija }) {
           <div className="label" style={{ marginBottom: 4 }}>Stavke rezanja</div>
           {form.stavke.length === 0 && <div style={{ textAlign: "center", color: "var(--ink-faint)", padding: "14px 0", fontSize: 13 }}>Nema stavki. Dodaj stavku rezanja.</div>}
           {form.stavke.map((s) => (
-            <LaserStavkaRedak key={s.id} stavka={{ ...s, _cjenik: calc.cjenik }} kvalitete={db.kvaliteteMaterijala} onAzuriraj={(patch) => azurirajStavku(s.id, patch)} onObrisi={() => obrisiStavku(s.id)} />
+            <LaserStavkaRedak key={s.id} stavka={{ ...s, _cjenik: calc.cjenik }} kvalitete={db.kvaliteteMaterijala} laserCtx={{ ...laserCtx, ukupno: ukupnoZaPripremu(form.stavke) }} onAzuriraj={(patch) => azurirajStavku(s.id, patch)} onObrisi={() => obrisiStavku(s.id)} />
           ))}
-          <Btn variant="ghost" size="sm" icon={Plus} onClick={() => setForm({ ...form, stavke: [...form.stavke, prazanRed()] })} style={{ marginBottom: 16 }}>Dodaj stavku rezanja</Btn>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 16, flexWrap: "wrap" }}>
+            <Btn variant="ghost" size="sm" icon={Plus} onClick={() => setForm({ ...form, stavke: [...form.stavke, prazanRed()] })}>Dodaj stavku rezanja</Btn>
+            <DxfGumb vise label="Uvezi DXF crteže" title="Svaki DXF postaje stavka rezanja s duljinom reza, probijanjima i obrisom dijela" onRezultat={uveziDxf} />
+          </div>
 
           <div className="label" style={{ marginBottom: 4 }}>Savijanje (opcionalno) — svaki redak ima svoj opis; opis se ispisuje na ponudi</div>
           <div className="card" style={{ padding: 14, background: "var(--surface-alt)", marginBottom: 16 }}>
@@ -19242,6 +19418,8 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   // Ostale stavke (transport, statika…) iz svih ponuda sa zadnjom cijenom — padajući popis u stavkama ponude i ponude za laser.
   const prijedloziOstalih = useMemo(() => prijedloziOstalihStavki([...(db.ponude || []), ...(db.ponudeLasera || [])]), [db.ponude, db.ponudeLasera]);
   // Zadana cijena (€/kg) stavke materijala iz Cjenika rada: po grupi kvalitete i vrsti (lim = katalog kg/m², komadni artikl bez zadane).
+  // Izračun minuta lasera u pozicijama ponude: katalog (debljina), grupa kvalitete i parametri lasera.
+  const laserCtxPonude = { katalog: db.katalogProfila || [], grupaZa: (id) => grupaKvaliteteId(db.kvaliteteMaterijala, id), parametri: db.parametriLasera };
   const zadanaCijenaStavke = (s) => {
     const k = s?.nacinMase === "katalog" ? (db.katalogProfila || []).find((x) => x.id === s.katalogId) : null;
     if (k?.jedinica === "kg/kom") return null;
@@ -19305,6 +19483,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   const [ponForm, setPonForm] = useState(emptyPon());
   const [cjenikOpen, setCjenikOpen] = useState(false);
   const [cjenikLaseraOpen, setCjenikLaseraOpen] = useState(false);
+  const [parametriLaseraOpen, setParametriLaseraOpen] = useState(false);
   const [zadaciOpen, setZadaciOpen] = useState(false);
   const [detalj, setDetalj] = useState(null);
   // Klik na zadatak na nadzornoj ploči otvara detalje baš tog projekta (a ne samo popis projekata).
@@ -19551,6 +19730,11 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     setCjenikOpen(false);
     showToast("Cjenik rada ažuriran.");
   };
+  const saveParametriLasera = (novi) => {
+    update("parametriLasera", novi);
+    setParametriLaseraOpen(false);
+    showToast("Parametri lasera spremljeni.");
+  };
   const saveCjenikLasera = (novi) => {
     const cisto = Object.fromEntries(POLJA_CJENIKA_LASERA.map(({ key }) => [key, Math.max(0, Number(novi[key]) || 0)]));
     if (cisto.dodatakPct > 100) { showToast("Dodatak može biti najviše 100 %."); return; }
@@ -19768,9 +19952,15 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
           <div style={{ display: "flex", gap: 8 }}>
             <Btn variant="ghost" size="sm" icon={Printer} onClick={() => ispisiPonude(db.ponude, "Popis ponuda", false)}>Ispis / PDF</Btn>
             <Btn variant="ghost" size="sm" icon={Settings} onClick={() => setCjenikOpen(true)}>Cjenik rada</Btn>
+            {mozePonude && <Btn variant="ghost" size="sm" icon={Settings} onClick={() => setParametriLaseraOpen(true)}>Parametri lasera</Btn>}
           </div>
         )}
-        {tab === "laser" && mozeLaser && <Btn variant="ghost" size="sm" icon={Settings} onClick={() => setCjenikLaseraOpen(true)}>Cjenik rada</Btn>}
+        {tab === "laser" && mozeLaser && (
+          <div style={{ display: "flex", gap: 8 }}>
+            <Btn variant="ghost" size="sm" icon={Settings} onClick={() => setCjenikLaseraOpen(true)}>Cjenik rada</Btn>
+            <Btn variant="ghost" size="sm" icon={Settings} onClick={() => setParametriLaseraOpen(true)}>Parametri lasera</Btn>
+          </div>
+        )}
         {tab === "projekti" && (
           <div style={{ display: "flex", gap: 8 }}>
             <Btn variant="ghost" size="sm" icon={Printer} onClick={() => ispisiProjekte(projektiSortirani, "Popis projekata")}>Ispis / PDF</Btn>
@@ -19979,7 +20169,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
                 materijaliSkladiste={db.materijali} narudzbenice={db.narudzbenice}
                 napomenaNjemacki={ponForm.napomenaNjemacki} setNapomenaNjemacki={(v) => setPonForm({ ...ponForm, napomenaNjemacki: v })}
                 napomenaEngleski={ponForm.napomenaEngleski} setNapomenaEngleski={(v) => setPonForm({ ...ponForm, napomenaEngleski: v })}
-                poznateOperacije={poznateOperacije} zadanaCijenaZa={zadanaCijenaStavke} prijedloziOstalih={prijedloziOstalih} />
+                poznateOperacije={poznateOperacije} zadanaCijenaZa={zadanaCijenaStavke} prijedloziOstalih={prijedloziOstalih} laserCtx={laserCtxPonude} />
             </div>
 
             <Field label="Napomena"><textarea className="textarea" rows={2} value={ponForm.napomena} onChange={(e) => setPonForm({ ...ponForm, napomena: e.target.value })} /></Field>
@@ -20042,6 +20232,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
 
       {cjenikOpen && <CjenikRadaModal cjenikRada={db.cjenikRada} onSave={saveCjenik} onClose={() => setCjenikOpen(false)} />}
       {cjenikLaseraOpen && <CjenikLaseraModal cjenikLasera={db.cjenikLasera} onSave={saveCjenikLasera} onClose={() => setCjenikLaseraOpen(false)} />}
+      {parametriLaseraOpen && <ParametriLaseraModal parametri={db.parametriLasera} onSave={saveParametriLasera} onClose={() => setParametriLaseraOpen(false)} />}
       {zadaciOpen && <StandardniZadaciModal standardniZadaci={db.standardniZadaci} update={update} showToast={showToast} onClose={() => setZadaciOpen(false)} />}
       {detalj && <ProjektDetaljModal projekt={db.projekti.find((p) => p.id === detalj.id) || detalj} db={db} update={update} spremiNormativ={spremiNormativ} patchProjekt={patchProjekt} patchUpiti={patchUpiti} showToast={showToast} setPage={setPage} naPonudu={naPonudu} onClose={() => setDetalj(null)} mojId={mojId} otvoriKvalitetu={otvoriKvalitetu} spremiProjekt={spremiPodatkeProjekta} mozeUredjivati={mozeProjekti} vidiZaradu={NADZOR_POZICIJE.includes(mojaPozicija?.id)} />}
 
