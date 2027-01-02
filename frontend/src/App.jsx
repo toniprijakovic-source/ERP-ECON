@@ -22,6 +22,7 @@ import { provjeriPodjelu, napraviPodjelu, atestIsteSarze } from "./podjelaMaticn
 import { trosakKooperanataPoProjektima } from "./kooperantiTrosak";
 import { razlikaProgramaRezanja } from "./programiRezanjaPatch";
 import { cjenikZaPonudu, prilagodjeneSatnice, postotakPopustaPonude, primijeniPopust, tekstPostotka } from "./ponudaCijena";
+import { VRSTE_CIJENE_MATERIJALA, kljucCijeneMaterijala, zadanaCijenaMaterijala, cijenaNakonPromjene, faktorOtpada, postotakOtpada, prijedlogOtpadaPoTipu, prijedlogOtpadaStavke, primijeniOtpadNaPozicije, brojStavkiSOdstupanjemOtpada, stavkeMaseBezCijene, prijedloziOstalihStavki, dopuniOstaluStavku } from "./kalkulacijaMaterijala";
 import { prefiksGodine, sljedeciBroj, sljedeciBrojUpita, jePocetnaLaserPonuda } from "./brojeviDokumenata";
 import { praznikaZaDodati, praznikaIzvanZakona, imaPraznikeGodine } from "./praznici";
 import { STATUSI_PROJEKTA, projektDovrsen, projektAktivan, projektPrimaDokumente, prijelazStatusa } from "./statusProjekta";
@@ -1969,7 +1970,9 @@ const zadnjaCijenaIzNarudzbenice = (materijalId, narudzbenice) => {
 // (redak pamti broj upita u upitBroj), pa se novi materijal naknadno dodan na projekt lako uključi u novi upit.
 const izabranZaUpit = (r) => (r.izborUpita !== undefined ? !!r.izborUpita : !r.upitBroj);
 
-function LineItemsEditor({ mode, rows = [], setRows, materijali = [], katalog = [], narudzbenice = [], dozvoliKatalog = false, dozvoliRucno = dozvoliKatalog, projekti = null, kvalitete = [], izborUpita = false }) {
+function LineItemsEditor({ mode, rows = [], setRows, materijali = [], katalog = [], narudzbenice = [], dozvoliKatalog = false, dozvoliRucno = dozvoliKatalog, projekti = null, kvalitete = [], izborUpita = false, prijedloziOstalih = null }) {
+  // Ostale stavke (custom): opis se bira iz ranije korištenih (ponude), a cijena i JM se preuzimaju dok cijena nije upisana.
+  const idPopisaOstalih = useMemo(() => uid("ost-popis"), []);
   const addRow = () => setRows([...rows, mode === "materijal" ? { materijalId: "", nacinUnosa: "kolicina", kolicina: 1, duzinaM: 6, sirinaM: 1.25, komada: 1, cijenaPoJed: 0, kvaliteta: "" } : { opis: "", kolicina: 1, jm: "kom", cijenaJed: 0 }]);
   const removeRow = (i) => setRows(rows.filter((_, idx) => idx !== i));
   const update = (i, patch) => setRows(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
@@ -2207,7 +2210,7 @@ function LineItemsEditor({ mode, rows = [], setRows, materijali = [], katalog = 
           )}
           {rows.map((r, i) => (
             <tr key={i}>
-              <td style={{ minWidth: 180 }}><input className="input" value={r.opis} placeholder="Opis stavke / usluge" onChange={(e) => update(i, { opis: e.target.value })} /></td>
+              <td style={{ minWidth: 180 }}><input className="input" value={r.opis} placeholder="Opis stavke / usluge" list={prijedloziOstalih ? idPopisaOstalih : undefined} onChange={(e) => (prijedloziOstalih ? setRows(rows.map((x, idx) => (idx === i ? dopuniOstaluStavku(x, e.target.value, prijedloziOstalih) : x))) : update(i, { opis: e.target.value }))} /></td>
               <td><input className="input f-mono" type="number" min="0" value={r.kolicina} onChange={(e) => update(i, { kolicina: e.target.value })} /></td>
               <td><input className="input" value={r.jm} onChange={(e) => update(i, { jm: e.target.value })} /></td>
               <td><input className="input f-mono" type="number" min="0" step="0.01" value={r.cijenaJed} onChange={(e) => update(i, { cijenaJed: e.target.value })} /></td>
@@ -2217,6 +2220,7 @@ function LineItemsEditor({ mode, rows = [], setRows, materijali = [], katalog = 
           ))}
         </tbody>
       </table>
+      {prijedloziOstalih && <datalist id={idPopisaOstalih}>{prijedloziOstalih.map((x) => <option key={x.opis} value={x.opis}>{`${fmtCurDec(x.cijenaJed)} / ${x.jm}`}</option>)}</datalist>}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <Btn variant="ghost" size="sm" icon={Plus} onClick={addRow}>Dodaj stavku</Btn>
         <div className="f-mono" style={{ fontSize: 15, fontWeight: 700 }}>Ukupno: {fmtCurDec(total)}</div>
@@ -5222,7 +5226,8 @@ const masaPozicije = (p, katalog, kvalitete) => (p.stavke || []).reduce((sum, s)
 
 // Trošak materijala jedne stavke (profil/lim) — masa (po komadu) × broj komada × cijena po kg
 // koju korisnik upiše izravno na stavci, umjesto da cijenu naknadno traži u zasebnom popisu.
-const trosakStavkeMaterijala = (s, katalog, kvalitete) => masaStavkePozicije(s, katalog, kvalitete) * (Number(s.komada) || 1) * (Number(s.cijenaKg) || 0);
+// Dodatak za otpad (s.otpadPct, %) uvećava trošak materijala stavke; stare stavke bez polja ostaju iste (vidi kalkulacijaMaterijala.js).
+const trosakStavkeMaterijala = (s, katalog, kvalitete) => masaStavkePozicije(s, katalog, kvalitete) * (Number(s.komada) || 1) * (Number(s.cijenaKg) || 0) * faktorOtpada(s);
 // Trošak materijala iz kataloga (profili/limovi) za CIJELU poziciju (sve stavke × količina pozicije).
 const trosakMaterijalaIzKatalogaPozicije = (p, katalog, kvalitete) => (p.stavke || []).reduce((s, st) => s + trosakStavkeMaterijala(st, katalog, kvalitete), 0) * (Number(p.kolicina) || 1);
 
@@ -14951,12 +14956,14 @@ function ProizvodnjaPage({ db, update, patchProjekt, showToast, mojaPozicija, mo
 // Pozicija (npr. "P1 — nosač") sastoji se od više stavki materijala (profili i/ili limovi) — svaka
 // stavka ima svoj način unosa mase, a limovi (kataloške stavke s jedinicom kg/m²) unose se preko
 // širine i dužine (mm) iz kojih se površina i masa računaju automatski.
-function StavkaPozicijeRedak({ stavka: s, katalog, grupe, kvalitete, onAzuriraj, onObrisi }) {
+function StavkaPozicijeRedak({ stavka: s, katalog, grupe, kvalitete, onAzuriraj, onObrisi, prijedlogOtpada = null }) {
   const nacinMase = s.nacinMase || "rucno";
   const katEntry = katalog.find((k) => k.id === s.katalogId);
   const jeLim = katEntry?.jedinica === "kg/m2";
   const jeKomadni = katEntry?.jedinica === "kg/kom";
   const masaJedEfektivna = masaStavkePozicije(s, katalog, kvalitete);
+  const bezCijene = masaJedEfektivna > 0 && !((Number(s.cijenaKg) || 0) > 0);
+  const nudiOtpad = prijedlogOtpada != null && Math.abs(prijedlogOtpada - postotakOtpada(s)) > 0.05;
   return (
     <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", padding: "8px 0", borderBottom: "1px dashed var(--line)" }}>
       <div style={{ width: 130 }}>
@@ -15018,19 +15025,30 @@ function StavkaPozicijeRedak({ stavka: s, katalog, grupe, kvalitete, onAzuriraj,
         <div className="input f-mono" style={{ background: "var(--surface)", color: "var(--ink-soft)" }}>{masaJedEfektivna.toFixed(2)} kg</div>
       </div>
       <div style={{ width: 110 }}>
-        <label className="label">Cijena (€/kg)</label>
-        <input className="input f-mono" type="number" min="0" step="0.01" value={s.cijenaKg ?? 0} onChange={(e) => onAzuriraj({ cijenaKg: e.target.value })} />
+        <label className="label" style={bezCijene ? { color: "var(--rust)" } : undefined}>{bezCijene ? "Cijena — upiši!" : "Cijena (€/kg)"}</label>
+        <input className="input f-mono" type="number" min="0" step="0.01" value={s.cijenaKg ?? 0} title={bezCijene ? "Stavka ima masu, a nema cijenu — materijal se ne bi naplatio." : undefined} style={bezCijene ? { borderColor: "var(--rust)", background: "var(--danger-soft)" } : undefined} onChange={(e) => onAzuriraj({ cijenaKg: e.target.value })} />
+      </div>
+      <div style={{ width: nudiOtpad ? 150 : 80 }}>
+        <label className="label" title="Dodatak na cijenu materijala zbog otpada (ostaci šipki, otpad lima)">Otpad (%)</label>
+        <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+          <input className="input f-mono" style={{ width: 70 }} type="number" min="0" step="0.1" placeholder="0" aria-label="Dodatak za otpad u postocima" value={s.otpadPct ?? ""} onChange={(e) => onAzuriraj({ otpadPct: e.target.value })} />
+          {nudiOtpad && <button type="button" className="btn btn-ghost" style={{ fontSize: 11, padding: "2px 6px", color: "var(--info)", whiteSpace: "nowrap" }} title="Prijedlog iz kartice Materijal (šipke 6/12 m ili otpad lima) — klik ga upisuje" onClick={() => onAzuriraj({ otpadPct: prijedlogOtpada })}>→ {String(prijedlogOtpada).replace(".", ",")} %</button>}
+        </div>
       </div>
       <div style={{ width: 120 }}>
         <label className="label">Trošak</label>
-        <div className="input f-mono" style={{ background: "var(--surface)", color: "var(--ink-soft)" }}>{fmtCurDec(masaJedEfektivna * (Number(s.komada) || 1) * (Number(s.cijenaKg) || 0))}</div>
+        <div className="input f-mono" style={{ background: "var(--surface)", color: "var(--ink-soft)" }}>{fmtCurDec(trosakStavkeMaterijala(s, katalog, kvalitete))}</div>
       </div>
       <button className="btn btn-icon btn-ghost" onClick={() => potvrdiBrisanje(onObrisi)}><Trash2 size={14} color="var(--rust)" /></button>
     </div>
   );
 }
 
-function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], kvalitete = [], satnicaMontaza = 0, calc, azurirajOtpadLima, azurirajDuljinuSipke, materijaliSkladiste, narudzbenice, napomenaNjemacki, setNapomenaNjemacki, napomenaEngleski, setNapomenaEngleski, poznateOperacije = [] }) {
+function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], kvalitete = [], satnicaMontaza = 0, calc, azurirajOtpadLima, azurirajDuljinuSipke, materijaliSkladiste, narudzbenice, napomenaNjemacki, setNapomenaNjemacki, napomenaEngleski, setNapomenaEngleski, poznateOperacije = [], zadanaCijenaZa = () => null, prijedloziOstalih = null }) {
+  // Prijedlog otpada (%) po kataloškom tipu iz kartice Materijal — nudi se na svakoj stavci i jednim gumbom za sve.
+  const prijedlogOtpada = calc ? prijedlogOtpadaPoTipu(calc.potrebanMaterijal) : {};
+  const brojOdstupanjaOtpada = brojStavkiSOdstupanjemOtpada(pozicije, prijedlogOtpada);
+  const bezCijene = stavkeMaseBezCijene(pozicije, (s) => masaStavkePozicije(s, katalog, kvalitete));
   const [otvorene, setOtvorene] = useState(() => Object.fromEntries(pozicije.map((p) => [p.id, true])));
   const toggle = (id) => setOtvorene((o) => ({ ...o, [id]: !o[id] }));
   const grupe = katalogPoTipu(katalog);
@@ -15050,7 +15068,7 @@ function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], 
   };
   const STIL_STRELICE = { background: "none", border: "none", padding: "0 1px", cursor: "pointer", color: "var(--ink-soft)", display: "inline-flex", alignItems: "center" };
 
-  const praznaStavka = () => ({ id: uid("pst"), nacinMase: "rucno", masaJed: 0, komada: 1, katalogId: "", dimenzija: 0, sirinaMM: 0, duzinaMM: 0, kvaliteta: "celik", cijenaKg: 0 });
+  const praznaStavka = () => { const s = { id: uid("pst"), nacinMase: "rucno", masaJed: 0, komada: 1, katalogId: "", dimenzija: 0, sirinaMM: 0, duzinaMM: 0, kvaliteta: "celik", cijenaKg: 0 }; return { ...s, cijenaKg: zadanaCijenaZa(s) ?? 0 }; };
   const praznaAkzStavka = () => ({ id: uid("akz"), tip: AKZ_TIPOVI[0].key, cijenaKg: 0 });
   const addPoz = () => {
     const id = uid("poz");
@@ -15094,7 +15112,13 @@ function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], 
   const addStavka = (pozId) => updatePoz(pozId, { stavke: [...((pozicije.find((p) => p.id === pozId) || {}).stavke || []), praznaStavka()] });
   const updateStavka = (pozId, stavkaId, patch) => {
     const poz = pozicije.find((p) => p.id === pozId);
-    updatePoz(pozId, { stavke: (poz.stavke || []).map((s) => (s.id === stavkaId ? { ...s, ...patch } : s)) });
+    // Promjena profila/lima, kvalitete ili načina unosa: prazna ili zadana cijena prati zadanu cijenu iz Cjenika rada (ručno upisana ostaje).
+    const mijenjaVrstu = ["katalogId", "kvaliteta", "nacinMase"].some((k) => k in patch) && !("cijenaKg" in patch);
+    updatePoz(pozId, { stavke: (poz.stavke || []).map((s) => {
+      if (s.id !== stavkaId) return s;
+      const nova = { ...s, ...patch };
+      return mijenjaVrstu ? { ...nova, cijenaKg: cijenaNakonPromjene(s, nova, zadanaCijenaZa) } : nova;
+    }) });
   };
   const removeStavka = (pozId, stavkaId) => {
     const poz = pozicije.find((p) => p.id === pozId);
@@ -15179,6 +15203,11 @@ function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], 
       </div>
 
       <datalist id="dodatne-operacije-popis">{sveOperacije.map((o) => <option key={o.naziv} value={o.naziv} />)}</datalist>
+      {bezCijene.length > 0 && (
+        <div className="card" style={{ padding: "7px 12px", marginBottom: 10, background: "var(--danger-soft)", borderColor: "var(--danger-line)", fontSize: 12.5 }}>
+          <strong>Masa bez cijene:</strong> {bezCijene.length} {bezCijene.length === 1 ? "stavka materijala ima" : "stavki materijala ima"} masu, a cijena je 0 €/kg — materijal se ne bi naplatio ({[...new Set(bezCijene.map((x) => x.oznaka || "—"))].join(", ")}).
+        </div>
+      )}
       {pozicije.length === 0 && aktivnaKartica !== "materijal" && aktivnaKartica !== "rekap" && <div style={{ textAlign: "center", color: "var(--ink-faint)", padding: "16px 0", fontSize: 13 }}>Nema stavki. Dodajte prvu stavku konstrukcije.</div>}
 
       {aktivnaPozicija && (() => {
@@ -15199,7 +15228,7 @@ function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], 
               <div className="label" style={{ marginBottom: 2 }}>Stavke materijala (profili / limovi) u jednoj stavci</div>
               {(p.stavke || []).map((s) => (
                 <StavkaPozicijeRedak
-                  key={s.id} stavka={s} katalog={katalog} grupe={grupe} kvalitete={kvalitete}
+                  key={s.id} stavka={s} katalog={katalog} grupe={grupe} kvalitete={kvalitete} prijedlogOtpada={prijedlogOtpadaStavke(s, prijedlogOtpada)}
                   onAzuriraj={(patch) => updateStavka(p.id, s.id, patch)}
                   onObrisi={() => removeStavka(p.id, s.id)}
                 />
@@ -15335,7 +15364,7 @@ function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], 
 
             <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px dashed var(--line-strong)" }}>
               <div className="label" style={{ marginBottom: 2 }}>Ostalo (transport, projektiranje…) — za ovu stavku</div>
-              <LineItemsEditor mode="custom" rows={p.ostaleStavke || []} setRows={(rows) => updatePoz(p.id, { ostaleStavke: rows })} materijali={materijaliSkladiste} />
+              <LineItemsEditor mode="custom" rows={p.ostaleStavke || []} setRows={(rows) => updatePoz(p.id, { ostaleStavke: rows })} materijali={materijaliSkladiste} prijedloziOstalih={prijedloziOstalih} />
             </div>
 
             <div style={{ marginTop: 10, display: "flex", justifyContent: "flex-end", gap: 18, fontSize: 12.5, flexWrap: "wrap" }}>
@@ -15354,12 +15383,18 @@ function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], 
       {aktivnaKartica === "materijal" && calc && (
         <div>
           <label className="label" style={{ marginBottom: 6, display: "block" }}>Potreban sirovi materijal za cijeli projekt (zbrojeno za sve stavke) — cijena se upisuje na svakoj stavci</label>
+          {Object.keys(prijedlogOtpada).length > 0 && (
+            <div className="card" style={{ padding: "8px 12px", marginBottom: 10, background: brojOdstupanjaOtpada > 0 ? "var(--info-soft)" : "var(--surface-alt)", fontSize: 12.5, display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ flex: 1 }}>{brojOdstupanjaOtpada > 0 ? <>Dodatak za otpad (stupac „Otpad %”) razlikuje se od prijedloga na <strong>{brojOdstupanjaOtpada}</strong> {brojOdstupanjaOtpada === 1 ? "stavci" : "stavki"} materijala. Dodatak uvećava cijenu materijala stavke.</> : "Dodatak za otpad na svim kataloškim stavkama odgovara prijedlogu."}</span>
+              {brojOdstupanjaOtpada > 0 && <Btn size="sm" variant="primary" onClick={() => setPozicije(primijeniOtpadNaPozicije(pozicije, prijedlogOtpada))}>Primijeni prijedlog na sve stavke</Btn>}
+            </div>
+          )}
           {calc.potrebanMaterijal.profili.length === 0 && calc.potrebanMaterijal.limovi.length === 0 && (
             <div style={{ textAlign: "center", color: "var(--ink-faint)", padding: "16px 0", fontSize: 13 }}>Nema izračunatog materijala — dodaj stavke sa "Stavkama materijala iz kataloga".</div>
           )}
           {calc.potrebanMaterijal.profili.length > 0 && (
             <table className="erp-table" style={{ marginBottom: 10 }}>
-              <thead><tr><th>Profil</th><th style={{ width: 70 }}>Komada</th><th style={{ width: 90 }}>Potrebno (m)</th><th style={{ width: 230 }}>Dužina šipke</th><th style={{ width: 150 }}>Šipki</th><th style={{ width: 80 }}>Otpad (m)</th></tr></thead>
+              <thead><tr><th>Profil</th><th style={{ width: 70 }}>Komada</th><th style={{ width: 90 }}>Potrebno (m)</th><th style={{ width: 230 }}>Dužina šipke</th><th style={{ width: 150 }}>Šipki</th><th style={{ width: 80 }}>Otpad (m)</th><th style={{ width: 80 }}>Otpad %</th></tr></thead>
               <tbody>
                 {calc.potrebanMaterijal.profili.map((p) => {
                   const izbor = p.duljinaSipke;
@@ -15389,6 +15424,7 @@ function PozicijeEditor({ pozicije = [], setPozicije, cjenikRada, katalog = [], 
                         {p.predugiKomadi > 0 && <div style={{ fontSize: 11, color: "var(--rust)", fontFamily: "inherit" }}>{p.predugiKomadi} kom dulji od šipke</div>}
                       </td>
                       <td className="f-mono" style={{ color: "var(--ink-faint)" }}>{p.otpadM.toFixed(2)}</td>
+                      <td className="f-mono">{prijedlogOtpada[p.katalogId] != null ? `${String(prijedlogOtpada[p.katalogId]).replace(".", ",")} %` : "—"}</td>
                     </tr>
                   );
                 })}
@@ -15538,6 +15574,17 @@ function CjenikRadaModal({ cjenikRada, onSave, onClose }) {
           </Field>
         ))}
       </div>
+      <div className="label" style={{ marginTop: 16, marginBottom: 4 }}>Zadane cijene materijala (€/kg)</div>
+      <p style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 0, marginBottom: 8 }}>Nova stavka materijala u ponudi dobiva ovu cijenu prema kvaliteti i vrsti (profil ili lim). Cijena upisana na stavci ostaje. Prazno = bez zadane cijene.</p>
+      <table className="erp-table">
+        <thead><tr><th>Grupa kvalitete</th>{VRSTE_CIJENE_MATERIJALA.map((v) => <th key={v.key} style={{ width: 120 }}>{v.label}</th>)}</tr></thead>
+        <tbody>{[...GRUPE_KVALITETE, "Ostalo"].map((g) => (
+          <tr key={g}><td>{g}</td>{VRSTE_CIJENE_MATERIJALA.map((v) => {
+            const k = kljucCijeneMaterijala(g, v.key);
+            return <td key={v.key}><input className="input f-mono" type="number" min="0" step="0.01" aria-label={`${g} — ${v.label} (€/kg)`} value={form[k] === 0 ? "" : (form[k] ?? "")} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></td>;
+          })}</tr>
+        ))}</tbody>
+      </table>
     </Modal>
   );
 }
@@ -18401,6 +18448,7 @@ function LaserStavkaRedak({ stavka: s, kvalitete, onAzuriraj, onObrisi }) {
 
 function PonudaLaseraModal({ form, setForm, db, onSave, onClose, onRevizija }) {
   const calc = izracunPonudeLasera(form, db.kvaliteteMaterijala);
+  const prijedloziOstalih = useMemo(() => prijedloziOstalihStavki([...(db.ponude || []), ...(db.ponudeLasera || [])]), [db.ponude, db.ponudeLasera]);
   const prazanRed = () => ({ id: uid("lst"), opis: "", tipLasera: "plocasti", rezanjeMin: 0, pripremaMin: 0, formati: [prazanFormatLasera("plocasti")] });
   const azurirajStavku = (id, patch) => setForm({ ...form, stavke: form.stavke.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
   const obrisiStavku = (id) => setForm({ ...form, stavke: form.stavke.filter((s) => s.id !== id) });
@@ -18513,7 +18561,7 @@ function PonudaLaseraModal({ form, setForm, db, onSave, onClose, onRevizija }) {
             </div>
           </div>
 
-          <Field label="Ostale stavke (crtanje, transport…)"><LineItemsEditor mode="custom" rows={form.ostaleStavke} setRows={(rows) => setForm({ ...form, ostaleStavke: rows })} /></Field>
+          <Field label="Ostale stavke (crtanje, transport…)"><LineItemsEditor mode="custom" rows={form.ostaleStavke} setRows={(rows) => setForm({ ...form, ostaleStavke: rows })} prijedloziOstalih={prijedloziOstalih} /></Field>
           <Field label="Napomena"><textarea className="textarea" rows={2} value={form.napomena} onChange={(e) => setForm({ ...form, napomena: e.target.value })} /></Field>
         </>
       )}
@@ -19191,6 +19239,15 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
     })));
     return [...m.values()];
   }, [db.ponude]);
+  // Ostale stavke (transport, statika…) iz svih ponuda sa zadnjom cijenom — padajući popis u stavkama ponude i ponude za laser.
+  const prijedloziOstalih = useMemo(() => prijedloziOstalihStavki([...(db.ponude || []), ...(db.ponudeLasera || [])]), [db.ponude, db.ponudeLasera]);
+  // Zadana cijena (€/kg) stavke materijala iz Cjenika rada: po grupi kvalitete i vrsti (lim = katalog kg/m², komadni artikl bez zadane).
+  const zadanaCijenaStavke = (s) => {
+    const k = s?.nacinMase === "katalog" ? (db.katalogProfila || []).find((x) => x.id === s.katalogId) : null;
+    if (k?.jedinica === "kg/kom") return null;
+    const kv = ((db.kvaliteteMaterijala && db.kvaliteteMaterijala.length) ? db.kvaliteteMaterijala : ZADANE_KVALITETE_MATERIJALA).find((x) => x.id === (s?.kvaliteta || "celik"));
+    return zadanaCijenaMaterijala(db.cjenikRada, kv ? grupaKvalitete(kv) : "Ostalo", k?.jedinica === "kg/m2" ? "lim" : "profil");
+  };
   const [modal, setModal] = useState(null);
   const [del, setDel] = useState(null);
 
@@ -19863,7 +19920,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
                 <Btn size="sm" icon={HistoryIcon} onClick={() => napraviReviziju(ponForm)}>Napravi reviziju</Btn>
               </div>
             )}
-            <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: 12 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr", gap: 12 }}>
               <Field label="Naziv posla / konstrukcije"><input className="input" placeholder="npr. Nadstrešnica autobusnog kolodvora" value={ponForm.naziv} onChange={(e) => setPonForm({ ...ponForm, naziv: e.target.value })} /></Field>
               <Field label="Kupac">
                 <select
@@ -19875,6 +19932,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
                 >{db.kupci.map((k) => <option key={k.id} value={k.id}>{k.naziv}</option>)}</select>
               </Field>
               <Field label="Datum"><input className="input" type="date" value={ponForm.datum} onChange={(e) => setPonForm({ ...ponForm, datum: e.target.value })} /></Field>
+              <Field label="Upit primljen"><input className="input" type="date" title="Datum kad je stigao upit kupca — za praćenje koliko traje izrada ponude" value={ponForm.datumUpita || ""} onChange={(e) => setPonForm({ ...ponForm, datumUpita: e.target.value })} /></Field>
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
               <Field label="Status"><select className="select" value={ponForm.status} onChange={(e) => setPonForm({ ...ponForm, status: e.target.value })}>{STATUSI_PONUDE.map((s) => <option key={s}>{s}</option>)}</select></Field>
@@ -19921,7 +19979,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
                 materijaliSkladiste={db.materijali} narudzbenice={db.narudzbenice}
                 napomenaNjemacki={ponForm.napomenaNjemacki} setNapomenaNjemacki={(v) => setPonForm({ ...ponForm, napomenaNjemacki: v })}
                 napomenaEngleski={ponForm.napomenaEngleski} setNapomenaEngleski={(v) => setPonForm({ ...ponForm, napomenaEngleski: v })}
-                poznateOperacije={poznateOperacije} />
+                poznateOperacije={poznateOperacije} zadanaCijenaZa={zadanaCijenaStavke} prijedloziOstalih={prijedloziOstalih} />
             </div>
 
             <Field label="Napomena"><textarea className="textarea" rows={2} value={ponForm.napomena} onChange={(e) => setPonForm({ ...ponForm, napomena: e.target.value })} /></Field>
