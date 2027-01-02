@@ -25,6 +25,7 @@ import { cjenikZaPonudu, prilagodjeneSatnice, postotakPopustaPonude, primijeniPo
 import { VRSTE_CIJENE_MATERIJALA, kljucCijeneMaterijala, zadanaCijenaMaterijala, cijenaNakonPromjene, faktorOtpada, postotakOtpada, prijedlogOtpadaPoTipu, prijedlogOtpadaStavke, primijeniOtpadNaPozicije, brojStavkiSOdstupanjemOtpada, stavkeMaseBezCijene, prijedloziOstalihStavki, dopuniOstaluStavku } from "./kalkulacijaMaterijala";
 import { LASERI, prazniParametriLasera, normalizirajParametre, debljinaIzKataloga, ravniKrajevi, imaLaserPodatke, laserStavke, laserStavkeMin, laserMinPozicije, pozicijaSLaserom, vrijemeStavkeLasera, laserRucnoZa, ukupnoZaPripremu, debljinaIzImenaDatoteke } from "./laserVrijeme";
 import { analizirajDxf } from "./dxfRez";
+import { OBITELJI, BEZ_OBITELJI, MIN_UZORAK, LASER_PROCJENA, nazivObitelji, obiteljPozicije, izracunajNormeObitelji, prijedlogMinuta, usporedbaSPrijedlogom, primijeniPrijedlog, slicnePonude, kopijaPozicijeIzPonude, minuteZaKomad } from "./obiteljiProizvoda";
 import { prefiksGodine, sljedeciBroj, sljedeciBrojUpita, jePocetnaLaserPonuda } from "./brojeviDokumenata";
 import { praznikaZaDodati, praznikaIzvanZakona, imaPraznikeGodine } from "./praznici";
 import { STATUSI_PROJEKTA, projektDovrsen, projektAktivan, projektPrimaDokumente, prijelazStatusa } from "./statusProjekta";
@@ -15072,7 +15073,83 @@ function StavkaPozicijeRedak({ stavka: s, katalog, grupe, kvalitete, onAzuriraj,
   );
 }
 
-function PozicijeEditor({ pozicije = [], setPozicije: setPozicijeVanjski, laserCtx = null, cjenikRada, katalog = [], kvalitete = [], satnicaMontaza = 0, calc, azurirajOtpadLima, azurirajDuljinuSipke, materijaliSkladiste, narudzbenice, napomenaNjemacki, setNapomenaNjemacki, napomenaEngleski, setNapomenaEngleski, poznateOperacije = [], zadanaCijenaZa = () => null, prijedloziOstalih = null }) {
+// "Nađi sličnu ponudu": ranije ponude najsličnije ovoj (kupac, grupe proizvoda, masa, naziv) s cijenom i min/kg; stavku se može kopirati u ovu ponudu.
+function SlicnePonudeModal({ trenutna, db, onKopiraj, onClose }) {
+  const katalog = db.katalogProfila || [], kvalitete = db.kvaliteteMaterijala || [];
+  const masaFn = (p) => masaPozicije(p, katalog, kvalitete);
+  const opKljucevi = OPERACIJE.map((o) => o.key);
+  // Popis se računa jednom, kad se prozor otvori — kopiranje stavke mijenja ponudu, ali redoslijed ispod korisnika ostaje isti.
+  const [lista] = useState(() => slicnePonude(trenutna, db.ponude || [], masaFn).map((r) => {
+    const c = izracunPonude(r.ponuda, db.materijali || [], db.cjenikRada, katalog, kvalitete);
+    return { ...r, cijena: c.cijenaKonacna, minuta: c.ukupnoSati * 60 };
+  }));
+  const [otvorena, setOtvorena] = useState(null);
+  const fmtBroj = (x, d = 1) => (Number(x) || 0).toLocaleString("hr-HR", { maximumFractionDigits: d });
+  const kupacNaziv = (id) => (db.kupci || []).find((k) => k.id === id)?.naziv || "—";
+  return (
+    <Modal xwide title="Slične ranije ponude" onClose={onClose} footer={<Btn onClick={onClose}>Zatvori</Btn>}>
+      <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 10 }}>
+        Poredano po sličnosti: isti kupac, iste grupe proizvoda (balkon, ograda, konzola…), slična ukupna masa i zajedničke riječi u nazivima. Od svake ponude prikazuje se zadnja revizija.
+        Otvorite ponudu strelicom i kopirajte stavku u ovu ponudu — kopiraju se materijal, minute, AKZ i ostale stavke (cijene provjerite).
+      </div>
+      {lista.length === 0 && <div style={{ textAlign: "center", color: "var(--ink-faint)", padding: "16px 0", fontSize: 13 }}>Nema sličnih ponuda. Upišite kupca, naziv ponude ili naziv stavke pa pokušajte ponovno.</div>}
+      {lista.length > 0 && (
+        <table className="erp-table" style={{ width: "100%", fontSize: 12.5 }}>
+          <thead><tr><th></th><th>Ponuda</th><th>Datum</th><th>Kupac</th><th>Naziv</th><th>Status</th><th style={{ textAlign: "right" }}>Masa (kg)</th><th style={{ textAlign: "right" }}>Cijena</th><th style={{ textAlign: "right" }}>€/kg</th><th style={{ textAlign: "right" }}>min/kg</th></tr></thead>
+          <tbody>
+            {lista.map((r) => {
+              const otv = otvorena === r.ponuda.id;
+              return (
+                <React.Fragment key={r.ponuda.id}>
+                  <tr style={{ cursor: "pointer" }} onClick={() => setOtvorena(otv ? null : r.ponuda.id)}>
+                    <td>{otv ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</td>
+                    <td className="f-mono">{r.ponuda.broj}</td>
+                    <td className="f-mono">{r.ponuda.datum ? fmtDate(r.ponuda.datum) : "—"}</td>
+                    <td>{kupacNaziv(r.ponuda.kupacId)}</td>
+                    <td>{r.ponuda.naziv || "—"}<div style={{ fontSize: 11, color: "var(--ink-faint)" }}>{r.razlozi.join(" · ")}</div></td>
+                    <td>{r.ponuda.status || "—"}</td>
+                    <td className="f-mono" style={{ textAlign: "right" }}>{fmtBroj(r.masaKg, 0)}</td>
+                    <td className="f-mono" style={{ textAlign: "right" }}>{fmtCurDec(r.cijena)}</td>
+                    <td className="f-mono" style={{ textAlign: "right" }}>{r.masaKg > 0 ? fmtBroj(r.cijena / r.masaKg, 2) : "—"}</td>
+                    <td className="f-mono" style={{ textAlign: "right" }}>{r.masaKg > 0 && r.minuta > 0 ? fmtBroj(r.minuta / r.masaKg, 2) : "—"}</td>
+                  </tr>
+                  {otv && (
+                    <tr><td></td><td colSpan={9} style={{ background: "var(--surface-alt)" }}>
+                      <table className="erp-table" style={{ width: "100%", fontSize: 12 }}>
+                        <thead><tr><th>Oznaka</th><th>Stavka</th><th>Grupa proizvoda</th><th style={{ textAlign: "right" }}>Kom</th><th style={{ textAlign: "right" }}>kg/kom</th><th style={{ textAlign: "right" }}>min/kom</th><th></th></tr></thead>
+                        <tbody>
+                          {(r.ponuda.pozicije || []).map((p) => {
+                            const kg = masaFn(p);
+                            const min = minuteZaKomad(p, opKljucevi);
+                            const minKom = min ? Object.values(min).reduce((s, v) => s + v, 0) : 0;
+                            const ob = obiteljPozicije(p, r.ponuda).key;
+                            return (
+                              <tr key={p.id}>
+                                <td className="f-mono">{p.oznaka || "—"}</td>
+                                <td>{p.naziv || "—"}</td>
+                                <td>{ob ? nazivObitelji(ob) : "—"}</td>
+                                <td className="f-mono" style={{ textAlign: "right" }}>{fmtBroj(p.kolicina, 2)}</td>
+                                <td className="f-mono" style={{ textAlign: "right" }}>{fmtBroj(kg, 1)}</td>
+                                <td className="f-mono" style={{ textAlign: "right" }}>{fmtBroj(minKom, 1)}</td>
+                                <td style={{ textAlign: "right" }}><Btn size="sm" icon={Copy} onClick={() => onKopiraj(p)}>Kopiraj u ovu ponudu</Btn></td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </td></tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </Modal>
+  );
+}
+
+function PozicijeEditor({ pozicije = [], setPozicije: setPozicijeVanjski, laserCtx = null, cjenikRada, katalog = [], kvalitete = [], satnicaMontaza = 0, calc, azurirajOtpadLima, azurirajDuljinuSipke, materijaliSkladiste, narudzbenice, napomenaNjemacki, setNapomenaNjemacki, napomenaEngleski, setNapomenaEngleski, poznateOperacije = [], zadanaCijenaZa = () => null, prijedloziOstalih = null, normeObitelji = null, ponudaZaObitelj = null }) {
   // Svaka promjena pozicija upisuje izračunate minute lasera (rez + priprema) u operacije laserLimovi/laserProfili — osim kad je na poziciji odabran ručni unos
   // ili kad nekoj stavci nedostaju debljina ili parametri. Pozicije bez podataka za laser ostaju nepromijenjene.
   // Preračunavaju se samo pozicije koje su se promijenile (nova referenca), da izmjena jedne pozicije ne mijenja cijenu drugih.
@@ -15081,6 +15158,28 @@ function PozicijeEditor({ pozicije = [], setPozicije: setPozicijeVanjski, laserC
   const prijedlogOtpada = calc ? prijedlogOtpadaPoTipu(calc.potrebanMaterijal) : {};
   const brojOdstupanjaOtpada = brojStavkiSOdstupanjemOtpada(pozicije, prijedlogOtpada);
   const bezCijene = stavkeMaseBezCijene(pozicije, (s) => masaStavkePozicije(s, katalog, kvalitete));
+  // Prijedlog minuta po grupi proizvoda (K3): min/kg iz ranijih ponuda iste grupe × masa komada. Laser izračunat iz reza se ne predlaže
+  // (ostaje kakav jest); stavke u satima (stare ponude) nemaju prijedlog.
+  const OP_KLJUCEVI = OPERACIJE.map((o) => o.key);
+  const LASER_OPERACIJE = LASERI.map((l) => l.operacija);
+  // Laser s podacima o rezu (i nepotpunima) računa se iz reza — prijedlog ga ne dira, osim kad je na ručnom unosu.
+  const laserIzReza = (p) => { const izr = laserCtx ? laserMinPozicije(p, laserCtx) : {}; return Object.keys(izr).filter((k) => izr[k] && !laserRucnoZa(p, k)); };
+  const stanjeObitelji = normeObitelji ? pozicije.map((p) => {
+    const preskoci = minPoKomadu(p) ? laserIzReza(p) : [];
+    const pr = minPoKomadu(p) ? prijedlogMinuta(p, ponudaZaObitelj, normeObitelji, masaPozicije(p, katalog, kvalitete), OP_KLJUCEVI, preskoci) : null;
+    // Zašto nema prijedloga (grupa je poznata): bez mase ili premalo ranijih stavki te grupe.
+    const ob = minPoKomadu(p) && !pr ? obiteljPozicije(p, ponudaZaObitelj).key : null;
+    const norma = ob ? normeObitelji[ob] : null;
+    const dovoljno = norma && norma.n >= MIN_UZORAK && norma.ponuda >= 2;
+    const bezPrijedloga = ob && !(dovoljno && masaPozicije(p, katalog, kvalitete) > 0) ? (masaPozicije(p, katalog, kvalitete) > 0 ? `Za grupu proizvoda „${nazivObitelji(ob)}” još nema dovoljno ranijih ponuda za prijedlog minuta (dosad stavki: ${norma?.n || 0}, ponuda: ${norma?.ponuda || 0}; potrebno barem 3 stavke iz 2 različite ponude).` : `Upišite masu stavke — prijedlog minuta za grupu proizvoda „${nazivObitelji(ob)}” računa se iz min/kg.`) : null;
+    return { id: p.id, oznaka: p.oznaka, pr, preskoci, bezPrijedloga, usp: usporedbaSPrijedlogom(p, pr, OP_KLJUCEVI, preskoci) };
+  }) : [];
+  const obiteljStavke = (id) => stanjeObitelji.find((x) => x.id === id) || null;
+  const odstupajuObitelji = stanjeObitelji.filter((x) => x.usp?.odstupa);
+  const bezMinutaSPrijedlogom = stanjeObitelji.filter((x) => x.usp?.prazno);
+  const primijeniPrijedlogStavke = (id) => { const x = obiteljStavke(id); if (x?.pr) setPozicije(pozicije.map((p) => (p.id === id ? primijeniPrijedlog(p, x.pr, OP_KLJUCEVI, x.preskoci, LASER_OPERACIJE) : p))); };
+  const popuniPraznePrijedlogom = () => setPozicije(pozicije.map((p) => { const x = obiteljStavke(p.id); return x?.usp?.prazno ? primijeniPrijedlog(p, x.pr, OP_KLJUCEVI, x.preskoci, LASER_OPERACIJE) : p; }));
+  const postotakRazlike = (r) => `${r > 0 ? "+" : ""}${Math.round(r * 100)} %`;
   const [otvorene, setOtvorene] = useState(() => Object.fromEntries(pozicije.map((p) => [p.id, true])));
   const toggle = (id) => setOtvorene((o) => ({ ...o, [id]: !o[id] }));
   const grupe = katalogPoTipu(katalog);
@@ -15132,7 +15231,13 @@ function PozicijeEditor({ pozicije = [], setPozicije: setPozicijeVanjski, laserC
   };
   const updatePoz = (id, patch) => setPozicije(pozicije.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   const updateOp = (id, key, val) => setPozicije(pozicije.map((p) => (p.id === id ? { ...p, operacije: { ...p.operacije, [key]: val } } : p)));
-  const updateOpMin = (id, key, val) => setPozicije(pozicije.map((p) => (p.id === id ? { ...p, operacijeMin: { ...p.operacijeMin, [key]: val } } : p)));
+  // Ručno upisane minute lasera koje su došle iz prijedloga grupe postaju ručne (oznaka procjene se briše — izračun ih više ne prepisuje).
+  const updateOpMin = (id, key, val) => setPozicije(pozicije.map((p) => {
+    if (p.id !== id) return p;
+    const novo = { ...p, operacijeMin: { ...p.operacijeMin, [key]: val } };
+    if (p.laserRucno?.[key] === LASER_PROCJENA) { const lr = { ...p.laserRucno }; delete lr[key]; novo.laserRucno = lr; }
+    return novo;
+  }));
   const removePoz = (id) => {
     setPozicije(pozicije.filter((p) => p.id !== id));
     if (aktivnaKartica === id) {
@@ -15240,6 +15345,12 @@ function PozicijeEditor({ pozicije = [], setPozicije: setPozicijeVanjski, laserC
           <strong>Masa bez cijene:</strong> {bezCijene.length} {bezCijene.length === 1 ? "stavka materijala ima" : "stavki materijala ima"} masu, a cijena je 0 €/kg — materijal se ne bi naplatio ({[...new Set(bezCijene.map((x) => x.oznaka || "—"))].join(", ")}).
         </div>
       )}
+      {odstupajuObitelji.length > 0 && (
+        <div className="card" style={{ padding: "7px 12px", marginBottom: 10, background: "var(--info-soft)", fontSize: 12.5, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <span style={{ flex: 1 }}><strong>Prijedlog minuta po grupi proizvoda:</strong> {odstupajuObitelji.length} {odstupajuObitelji.length === 1 ? "stavka odstupa" : "stavki odstupa"} više od 25 % od ranijih ponuda iste grupe proizvoda ili {odstupajuObitelji.length === 1 ? "nema" : "nemaju"} upisanih minuta ({odstupajuObitelji.map((x) => x.oznaka || "—").join(", ")}). Prijedlog je na kartici stavke, iznad minuta po operaciji.</span>
+          {bezMinutaSPrijedlogom.length > 0 && <Btn size="sm" onClick={popuniPraznePrijedlogom} title="Upisuje prijedlog samo u stavke koje još nemaju upisanih minuta — upisane minute se ne mijenjaju">Popuni prazne prijedlogom ({bezMinutaSPrijedlogom.length})</Btn>}
+        </div>
+      )}
       {pozicije.length === 0 && aktivnaKartica !== "materijal" && aktivnaKartica !== "rekap" && <div style={{ textAlign: "center", color: "var(--ink-faint)", padding: "16px 0", fontSize: 13 }}>Nema stavki. Dodajte prvu stavku konstrukcije.</div>}
 
       {aktivnaPozicija && (() => {
@@ -15251,6 +15362,18 @@ function PozicijeEditor({ pozicije = [], setPozicije: setPozicijeVanjski, laserC
             <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
               <div style={{ width: 62 }}><label className="label">Oznaka</label><input className="input f-mono" value={p.oznaka} onChange={(e) => updatePoz(p.id, { oznaka: e.target.value })} /></div>
               <div style={{ flex: "2 1 220px" }}><label className="label">Naziv stavke</label><input className="input" placeholder="npr. Glavni nosači rešetke" value={p.naziv} onChange={(e) => updatePoz(p.id, { naziv: e.target.value })} /></div>
+              {normeObitelji && (() => {
+                const auto = obiteljPozicije({ ...p, grupaProizvoda: undefined }, ponudaZaObitelj).key;
+                return (
+                  <div style={{ width: 200 }}><label className="label">Grupa proizvoda</label>
+                    <select className="select" aria-label="Grupa proizvoda" title="Iz grupe proizvoda se predlažu minute rada (min/kg iz ranijih ponuda iste grupe)" value={p.grupaProizvoda || ""} onChange={(e) => updatePoz(p.id, { grupaProizvoda: e.target.value || undefined })}>
+                      <option value="">{auto ? `Automatski: ${nazivObitelji(auto)}` : "Automatski (nije prepoznato)"}</option>
+                      {OBITELJI.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+                      <option value={BEZ_OBITELJI}>Bez grupe (bez prijedloga)</option>
+                    </select>
+                  </div>
+                );
+              })()}
               <div style={{ width: 90 }}><label className="label">Količina</label><input className="input f-mono" type="number" min="0" value={p.kolicina} onChange={(e) => updatePoz(p.id, { kolicina: e.target.value })} /></div>
               <button className="btn btn-icon btn-ghost" onClick={() => toggle(p.id)} title="Prikaži/sakrij sate po operaciji">{otvorene[p.id] ? <ChevronUp size={15} /> : <ChevronDown size={15} />}</button>
               <button className="btn btn-icon btn-ghost" onClick={() => kopirajPoz(p.id)} title="Kopiraj stavku" aria-label="Kopiraj stavku"><Copy size={14} /></button>
@@ -15279,6 +15402,22 @@ function PozicijeEditor({ pozicije = [], setPozicije: setPozicijeVanjski, laserC
                 {minPoKomadu(p) ? (
                   <>
                     <div className="label" style={{ marginBottom: 8 }}>Predviđeni rad po operaciji — minute za 1 komad</div>
+                    {(() => {
+                      const x = obiteljStavke(p.id);
+                      if (x?.bezPrijedloga) return <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginBottom: 8 }}>{x.bezPrijedloga}</div>;
+                      if (!x?.pr) return null;
+                      const { pr, usp } = x;
+                      return (
+                        <div className="card" style={{ padding: "6px 10px", marginBottom: 8, maxWidth: 760, fontSize: 12, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", background: usp?.odstupa ? "var(--info-soft)" : "var(--surface)" }}>
+                          <span style={{ flex: 1 }}>
+                            <strong>Prijedlog ({nazivObitelji(pr.obitelj)}{pr.auto ? ", prepoznato iz naziva" : ""}):</strong> {fmtSatiPonude(pr.minPoKg)} min/kg × {fmtSatiPonude(pr.kg)} kg = <strong className="f-mono">{fmtSatiPonude(x.preskoci.length ? pr.ukupnoSve : pr.ukupno)} min/kom</strong>{x.preskoci.length ? <>, bez lasera iz reza <strong className="f-mono">{fmtSatiPonude(pr.ukupno)} min/kom</strong></> : null}
+                            {" "}— iz {pr.n} stavki u {pr.ponuda} ranijih ponuda (uobičajeno {fmtSatiPonude(pr.p25)}–{fmtSatiPonude(pr.p75)} min/kg).
+                            {" "}Upisano: <span className="f-mono">{fmtSatiPonude(usp?.upisano)} min/kom</span>{usp && !usp.prazno ? ` (${postotakRazlike(usp.razlika)})` : ""}.
+                          </span>
+                          <Btn size="sm" onClick={() => primijeniPrijedlogStavke(p.id)} title="Upisuje predložene minute u operacije ove stavke (operacije bez prijedloga postaju 0; laser izračunat iz reza i dodatne operacije ostaju)">Primijeni</Btn>
+                        </div>
+                      );
+                    })()}
                     <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 600 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 11, fontWeight: 600, color: "var(--ink-faint)", textTransform: "uppercase", letterSpacing: "0.03em" }}>
                         <span style={{ flex: 1 }}>Operacija</span><span style={{ width: 100 }}>min / kom</span><span style={{ width: 110, textAlign: "right" }}>ukupno ({fmtSatiPonude(p.kolicina)} kom)</span>
@@ -15292,6 +15431,7 @@ function PozicijeEditor({ pozicije = [], setPozicije: setPozicijeVanjski, laserC
                           <label style={{ fontSize: 12, color: "var(--ink-soft)", flex: 1 }}>{o.label}</label>
                           <input className="input f-mono" style={{ width: 100, ...(automatski ? { background: "var(--surface)", color: "var(--ink-soft)" } : {}) }} type="number" min="0" step="any" disabled={automatski} title={automatski ? "Izračunato iz reza, probijanja i pripreme lima — za ručni unos maknite kvačicu „iz reza”" : undefined} aria-label={`${o.label} — minuta po komadu`} value={p.operacijeMin?.[o.key] ?? 0} onChange={(e) => updateOpMin(p.id, o.key, e.target.value)} />
                           <span className="f-mono" style={{ width: 110, textAlign: "right", fontSize: 12.5, color: satiOperacijePozicije(p, o.key) > 0 ? "var(--ink)" : "var(--ink-faint)" }}>= {fmtSatiPonude(satiOperacijePozicije(p, o.key))} h</span>
+                          {(() => { const v = obiteljStavke(p.id)?.pr?.poOperaciji?.[o.key]; return <span className="f-mono" style={{ width: 70, fontSize: 11, color: "var(--ink-faint)" }} title="Prijedlog iz ranijih ponuda iste grupe proizvoda">{v ? `≈ ${fmtSatiPonude(v)}` : ""}</span>; })()}
                           <span style={{ width: 120, fontSize: 11 }}>{izrOp ? (
                             <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: izrOp.nedostaje > 0 && !laserRucnoZa(p, o.key) ? "var(--rust)" : "var(--ink-soft)" }} title={izrOp.nedostaje > 0 ? `${izrOp.nedostaje} stavki bez reza, debljine ili parametara — minute se ne računaju dok ih ne dopunite` : laserRucnoZa(p, o.key) ? `Izračunato iz reza: ${fmtMinLasera(izrOp.min)} min/kom — kvačicom zamijenite ručno upisane minute` : `Izračunato: ${fmtMinLasera(izrOp.min)} min/kom`}>
                               <input type="checkbox" checked={!laserRucnoZa(p, o.key)} onChange={(e) => updatePoz(p.id, { laserRucno: { ...(p.laserRucno || {}), [o.key]: !e.target.checked } })} />
@@ -19484,6 +19624,19 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
   const [cjenikOpen, setCjenikOpen] = useState(false);
   const [cjenikLaseraOpen, setCjenikLaseraOpen] = useState(false);
   const [parametriLaseraOpen, setParametriLaseraOpen] = useState(false);
+  const [slicneOtvoreno, setSlicneOtvoreno] = useState(false);
+  // Norme grupa proizvoda (min/kg po operaciji) iz ranijih ponuda — bez ponude koja se uređuje (i njezinih revizija).
+  const normeObitelji = useMemo(() => izracunajNormeObitelji(db.ponude || [], (p) => masaPozicije(p, db.katalogProfila || [], db.kvaliteteMaterijala || []), OPERACIJE.map((o) => o.key), ponForm.broj || null),
+    [db.ponude, db.katalogProfila, db.kvaliteteMaterijala, ponForm.broj]);
+  const kopirajStavkuUPonudu = (izvor) => {
+    const postojece = ponForm.pozicije || [];
+    const uMinutama = postojece.length === 0 || postojece.some(minPoKomadu);
+    const osnovna = kopijaPozicijeIzPonude(izvor, { uMinutama, zauzeteOznake: postojece.map((x) => x.oznaka), noviId: uid, opKeys: OPERACIJE.map((o) => o.key) });
+    // isti preračun lasera (rez + priprema, trenutni parametri) kao kad se stavka mijenja u uređivaču
+    const kopija = minPoKomadu(osnovna) ? pozicijaSLaserom(osnovna, laserCtxPonude) : osnovna;
+    setPonForm((f) => ({ ...f, pozicije: [...(f.pozicije || []), kopija] }));
+    showToast(`Stavka ${kopija.oznaka || ""} kopirana na kraj ove ponude — provjerite cijene materijala.`);
+  };
   const [zadaciOpen, setZadaciOpen] = useState(false);
   const [detalj, setDetalj] = useState(null);
   // Klik na zadatak na nadzornoj ploči otvara detalje baš tog projekta (a ne samo popis projekata).
@@ -20160,7 +20313,10 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
             </Field>
 
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 6 }}>
-              <label className="label" style={{ marginBottom: 0 }}>Pozicije i kalkulacija sati</label>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <label className="label" style={{ marginBottom: 0 }}>Pozicije i kalkulacija sati</label>
+                <Btn size="sm" icon={Search} onClick={() => setSlicneOtvoreno(true)} title="Ranije ponude slične ovoj (kupac, grupa proizvoda, masa, naziv) — stavku se može kopirati u ovu ponudu">Nađi sličnu ponudu</Btn>
+              </div>
               <span style={{ fontSize: 11, color: "var(--ink-faint)" }}>Zadane satnice uređuju se gumbom "Cjenik rada"; za samo ovu ponudu mogu se promijeniti niže ("Satnice rada za ovu ponudu")</span>
             </div>
             <div style={{ marginTop: 8, marginBottom: 16 }}>
@@ -20169,7 +20325,8 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
                 materijaliSkladiste={db.materijali} narudzbenice={db.narudzbenice}
                 napomenaNjemacki={ponForm.napomenaNjemacki} setNapomenaNjemacki={(v) => setPonForm({ ...ponForm, napomenaNjemacki: v })}
                 napomenaEngleski={ponForm.napomenaEngleski} setNapomenaEngleski={(v) => setPonForm({ ...ponForm, napomenaEngleski: v })}
-                poznateOperacije={poznateOperacije} zadanaCijenaZa={zadanaCijenaStavke} prijedloziOstalih={prijedloziOstalih} laserCtx={laserCtxPonude} />
+                poznateOperacije={poznateOperacije} zadanaCijenaZa={zadanaCijenaStavke} prijedloziOstalih={prijedloziOstalih} laserCtx={laserCtxPonude}
+                normeObitelji={normeObitelji} ponudaZaObitelj={{ naziv: ponForm.naziv }} />
             </div>
 
             <Field label="Napomena"><textarea className="textarea" rows={2} value={ponForm.napomena} onChange={(e) => setPonForm({ ...ponForm, napomena: e.target.value })} /></Field>
@@ -20230,6 +20387,7 @@ function ProjektiPage({ modul = "projekti", db, update, spremiNormativ, patchPro
         );
       })()}
 
+      {modal === "pon" && slicneOtvoreno && <SlicnePonudeModal trenutna={ponForm} db={db} onKopiraj={kopirajStavkuUPonudu} onClose={() => setSlicneOtvoreno(false)} />}
       {cjenikOpen && <CjenikRadaModal cjenikRada={db.cjenikRada} onSave={saveCjenik} onClose={() => setCjenikOpen(false)} />}
       {cjenikLaseraOpen && <CjenikLaseraModal cjenikLasera={db.cjenikLasera} onSave={saveCjenikLasera} onClose={() => setCjenikLaseraOpen(false)} />}
       {parametriLaseraOpen && <ParametriLaseraModal parametri={db.parametriLasera} onSave={saveParametriLasera} onClose={() => setParametriLaseraOpen(false)} />}
